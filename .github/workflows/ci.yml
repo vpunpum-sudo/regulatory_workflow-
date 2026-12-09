@@ -37,3 +37,30 @@ jobs:
           MAILPIT_URL: http://localhost:8025
       - name: Validate Dev/Test compose and Keycloak realm
         run: docker compose config -q && node -e "JSON.parse(require('fs').readFileSync('dev/keycloak/workflow-dev-realm.json','utf8'))"
+
+  e2e:
+    # Browser end-to-end run with real sign-in (Keycloak), worker and notifications (Mailpit). Dev/Test only.
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/workflow_test
+      NO_PROXY: localhost,127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Start Dev/Test Postgres, Keycloak and Mailpit
+        run: docker compose up -d --wait postgres keycloak mail
+      - run: npm run migrate && npm run seed
+      - run: scripts/e2e.sh e2e-shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots-and-logs
+          path: |
+            e2e-shots
+            e2e-logs
+          retention-days: 7

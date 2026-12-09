@@ -98,3 +98,9 @@
 - สิ่งที่ทำ: `008_loops_returns.sql` (rt.forks, fork_path/branch_path ของ Token, join_fired ต่อ Fork, rt.node_visits), Engine + Validation + Builder
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` → 139/139 ผ่าน
 - จุดเริ่มงานถัดไป: E2E (Browser) ใน CI
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 9)
+- Phase / งาน: Phase 2 — E2E ผ่าน Browser ใน CI
+- สิ่งที่ทำ: `scripts/e2e.sh`, `scripts/ui-smoke.ts` (ตรวจอีเมลใน Mailpit, Login ล่วงหน้าเพราะ JIT), CI Job `e2e` + Artifact, `playwright` devDependency
+- คำสั่งทดสอบที่รัน + ผลจริง: `scripts/e2e.sh` กับฐานข้อมูลใหม่ `workflow_e2e` ผ่านครบทุกขั้น
+- จุดเริ่มงานถัดไป: Scenario A และ B จาก Builder
