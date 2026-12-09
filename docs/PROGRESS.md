@@ -10,3 +10,12 @@
 - ปัญหาค้าง / ความเสี่ยงใหม่: ดู DEVELOPMENT_PLAN §6
 - การตัดสินใจที่รอรายละเอียด: D03 (Hosting), D05 (IdP), D06 (AI Provider), D10 (NFR จริง), D12 (ทีม/งบ)
 - จุดเริ่มงานถัดไป: รอการยืนยันให้เริ่ม Phase 1 (POC-1 Engine, POC-2 Dynamic UI, POC-3 AI Change Set) และเขียน ADR-001..008
+
+## 2026-12-09 — Claude (AI), project thread "Draft AI Dynamic Workflow Platform spec" (ต่อ)
+- Phase / งาน: Phase 1 — ตัดสินใจที่เหลือ, ADR, POC-1 Engine
+- สิ่งที่ทำ: ผู้ใช้มอบให้ตัดสินใจ D03/D05/D06/D10/D12 → เลือกค่าเริ่มต้นที่เปลี่ยนได้; เขียน ADR-001..008; สร้าง POC-1 (`src/runtime/`, schema `rt`) พร้อม `ExecutionBackend` Interface และ Conformance Suite; เพิ่ม CI
+- ไฟล์ที่แก้: `db/migrations/002_runtime_poc.sql`, `src/runtime/*`, `test/runtime/*`, `test/helpers.ts` (ล้าง schema `rt` ด้วย), `package.json` (+json-logic-js MIT), `docs/adr/*`, `docs/poc/POC-1-engine.md`, `docs/spec/PROJECT_OVERVIEW.md`, `docs/spec/AGENTS.md`, `.github/workflows/ci.yml`, README
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` (PostgreSQL 16 local) → tests 32, pass 32, fail 0
+- ปัญหาค้าง / ความเสี่ยงใหม่: ยังไม่ได้รัน Temporal จริง (ตรวจเฉพาะ Interface Mapping); ยังไม่ได้ทดสอบโหลด
+- การตัดสินใจที่รอ: ยืนยันกับ IT/กฎหมายก่อน Production (D03, D05, D06), ปริมาณงานจริง (D10), ทีม/งบจริง (D12)
+- จุดเริ่มงานถัดไป: POC-2 Dynamic UI (JSON Schema + UI Schema + Field Permission + Responsive Grid) และ POC-3 AI Change Set; จากนั้น Gate สิ้น Phase 1

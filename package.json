@@ -17,9 +17,11 @@
   },
   "homepage": "https://github.com/vpunpum-sudo/regulatory_workflow-#readme",
   "dependencies": {
+    "json-logic-js": "^2.0.5",
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/json-logic-js": "^2.0.8",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "tsx": "^4.23.15",

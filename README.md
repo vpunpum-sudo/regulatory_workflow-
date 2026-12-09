@@ -40,3 +40,12 @@ npm test            # drops and recreates the public schema; refuses unless the 
 The platform specification (Thai, V0.2) is in [`docs/spec/`](docs/spec/): start with
 [`PROJECT_OVERVIEW.md`](docs/spec/PROJECT_OVERVIEW.md). Rules for developers and AI agents are in
 [`docs/spec/AGENTS.md`](docs/spec/AGENTS.md); the progress log is [`docs/PROGRESS.md`](docs/PROGRESS.md).
+Architecture decisions are in [`docs/adr/`](docs/adr/).
+
+## Runtime POC (Phase 1)
+
+`src/runtime/` is the POC-1 execution engine (approach A, ADR-001): token-based execution with
+parallel split/join, durable timers, service steps with retry/timeout, and lease-based crash recovery,
+behind the `ExecutionBackend` interface. Its schema is `rt` (`db/migrations/002_runtime_poc.sql`).
+Results: [`docs/poc/POC-1-engine.md`](docs/poc/POC-1-engine.md). The original prototype in
+`src/engine/` is unchanged.
