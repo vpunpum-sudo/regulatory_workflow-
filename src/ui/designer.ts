@@ -1,0 +1,118 @@
+/**
+ * Screen Designer model (UI_UX_SPEC S4). Pure functions shared by the web designer and the tests:
+ * the designer edits fields; the data schema of the screen's own node is derived from the fields,
+ * and schema nodes of data from earlier steps are kept as they were imported.
+ */
+import { schemaAt } from './screen.js';
+import type { FieldDef, ScreenDefinition } from './types.js';
+
+export type ScreenBody = Omit<ScreenDefinition, 'key' | 'version'>;
+
+const point = {
+  'x-kind': 'geojson-point',
+  type: 'object',
+  properties: { type: { const: 'Point' }, coordinates: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
+  required: ['type', 'coordinates'],
+};
+
+/** JSON Schema of the value a component writes, given its configuration. */
+export function schemaForComponent(component: string, config: Record<string, unknown> = {}): Record<string, unknown> {
+  switch (component) {
+    case 'core.number':
+      return { type: 'number' };
+    case 'core.date':
+      return { type: 'string', format: 'date' };
+    case 'core.checkbox':
+      return { type: 'boolean' };
+    case 'core.select':
+    case 'core.radio': {
+      const values = ((config.options as Array<{ value: string }> | undefined) ?? []).map((o) => o.value);
+      return values.length ? { type: 'string', enum: values } : { type: 'string' };
+    }
+    case 'doc.file':
+      return { type: 'array', items: { type: 'string' } };
+    case 'eng.map_point':
+      return structuredClone(point);
+    default:
+      return { type: 'string' };
+  }
+}
+
+const isOwn = (nodeId: string, path: string) => path.startsWith(`${nodeId}.`);
+
+/**
+ * Rebuilds `dataSchema` from the fields. Own fields get the component's schema, keeping extra
+ * constraints already in the schema (minLength, pattern, minimum…) unless the type changed.
+ * Fields of other steps keep their imported schema node (`external`, else the current schema).
+ */
+export function rebuildSchema(body: ScreenBody, external: Record<string, Record<string, unknown>> = {}): Record<string, unknown> {
+  const root: Record<string, unknown> = { type: 'object', properties: {} };
+  for (const f of body.fields) {
+    const current = schemaAt(body.dataSchema, f.path);
+    let node: Record<string, unknown>;
+    if (isOwn(body.nodeId, f.path)) {
+      const generated = schemaForComponent(f.component, f.config);
+      node = current && current.type === generated.type ? { ...current, ...generated } : generated;
+      if (generated.enum === undefined) delete node.enum;
+    } else {
+      node = external[f.path] ?? current ?? { type: 'string' };
+    }
+    let cur = root;
+    const parts = f.path.split('.');
+    for (const part of parts.slice(0, -1)) {
+      const props = cur.properties as Record<string, Record<string, unknown>>;
+      props[part] ??= { type: 'object', properties: {} };
+      cur = props[part]!;
+    }
+    (cur.properties as Record<string, unknown>)[parts.at(-1)!] = node;
+  }
+  return root;
+}
+
+/** A path name that is free under the node, e.g. "a_request.field_3". */
+export function freePath(body: ScreenBody, base = 'field'): string {
+  const taken = new Set(body.fields.map((f) => f.path));
+  for (let i = 1; ; i++) {
+    const p = `${body.nodeId}.${base}_${i}`;
+    if (!taken.has(p)) return p;
+  }
+}
+
+/** New field for the palette: editable for `roles`, half width on desktop. */
+export function newField(body: ScreenBody, component: string, label: string, roles: string[]): FieldDef {
+  const config = component === 'core.select' || component === 'core.radio' ? { options: [{ value: 'option_1', label: 'ตัวเลือก 1' }] } : undefined;
+  return {
+    path: freePath(body),
+    component,
+    label: { th: label },
+    ...(config ? { config } : {}),
+    access: Object.fromEntries(roles.map((r) => [r, 'edit' as const])),
+    layout: { desktop: { span: 6 }, tablet: { span: 12 } },
+  };
+}
+
+/** Renames a field's path (own namespace only); returns null if the new path is taken or invalid. */
+export function renameField(body: ScreenBody, from: string, name: string): ScreenBody | null {
+  if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) return null;
+  const to = `${body.nodeId}.${name}`;
+  if (to === from) return body;
+  if (body.fields.some((f) => f.path === to)) return null;
+  return { ...body, fields: body.fields.map((f) => (f.path === from ? { ...f, path: to } : f)) };
+}
+
+/** Moves a field one place up (-1) or down (+1); the grid places cells in this order. */
+export function moveField(body: ScreenBody, path: string, by: -1 | 1): ScreenBody {
+  const i = body.fields.findIndex((f) => f.path === path);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= body.fields.length) return body;
+  const fields = [...body.fields];
+  [fields[i], fields[j]] = [fields[j]!, fields[i]!];
+  return { ...body, fields };
+}
+
+/** Fields that other screens write (their own node), for "add data from an earlier step". */
+export function ownFieldsOf(screenKey: string, body: ScreenBody) {
+  return body.fields
+    .filter((f) => isOwn(body.nodeId, f.path))
+    .map((f) => ({ screen: screenKey, path: f.path, component: f.component, label: f.label, config: f.config, schema: schemaAt(body.dataSchema, f.path) ?? { type: 'string' } }));
+}

@@ -40,3 +40,14 @@ table { border-collapse: collapse; width: 100%; background: #fff; } th, td { tex
 .diff { font-family: ui-monospace, monospace; font-size: 13px; list-style: none; padding: 0; }
 .diff .add { color: #1d7a3a; } .diff .del { color: #b00020; } .diff .chg { color: #8a5a00; }
 .start-new { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; border-bottom: 1px solid #e3e6ea; }
+.designer { display: flex; flex-direction: column; height: calc(100vh - 53px); }
+.designer-area { flex: 1; display: flex; min-height: 0; }
+.designer .palette { width: 230px; padding: 8px 12px; background: #fff; border-right: 1px solid #e2e5e9; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.designer .palette button { text-align: left; }
+.designer .preview { flex: 1; padding: 12px 16px; overflow: auto; background: #f4f5f7; }
+.designer .frame { flex-shrink: 0; margin: 12px 0; background: #fff; border: 1px solid #d5d9de; border-radius: 6px; padding: 12px; box-sizing: border-box; }
+.designer .preview textarea { width: 100%; font-family: monospace; }
+.segmented { display: inline-flex; } .segmented button { border-radius: 0; } .segmented button.active { background: #1f5fbf; color: #fff; }
+.access td { padding: 2px 6px; } .options .row input { width: 40%; }
+.action { border-bottom: 1px solid #eef0f3; padding-bottom: 8px; margin-bottom: 8px; }
+button.danger { color: #b42318; } .small { font-size: 12px; }

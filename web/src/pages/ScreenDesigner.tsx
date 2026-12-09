@@ -1,0 +1,328 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, ApiError } from '../api';
+import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
+import { ComponentRegistry, coreComponents } from '../../../src/ui/registry';
+import { project } from '../../../src/ui/screen';
+import { moveField, newField, rebuildSchema, renameField, type ScreenBody } from '../../../src/ui/designer';
+import type { Device, FieldAccess, FieldDef } from '../../../src/ui/types';
+
+/**
+ * Screen Designer (UI_UX_SPEC S4): palette on the left, live preview in the middle (the real
+ * renderer, per role and device), properties of the selected field or of the screen on the right.
+ */
+
+interface Version { id: string; kind: string; key: string; version: number; status: string; body: ScreenBody; rowVersion: number; lock: { username: string } | null }
+interface ExternalField { screen: string; path: string; component: string; label: { th: string; en?: string }; config?: Record<string, unknown>; schema: Record<string, unknown> }
+
+const registry = new ComponentRegistry();
+const DEVICE_WIDTH: Record<Device, number> = { desktop: 1240, tablet: 820, mobile: 380 };
+const DEVICE_TH: Record<Device, string> = { desktop: 'คอมพิวเตอร์', tablet: 'แท็บเล็ต', mobile: 'มือถือ' };
+const ALL = '*';
+
+export function ScreenDesigner({ versionId }: { versionId: string }) {
+  const [v, setV] = useState<Version | null>(null);
+  const [body, setBody] = useState<ScreenBody | null>(null);
+  const [external, setExternal] = useState<Record<string, Record<string, unknown>>>({});
+  const [available, setAvailable] = useState<ExternalField[]>([]);
+  const [teams, setTeams] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [role, setRole] = useState<string>(ALL);
+  const [device, setDevice] = useState<Device>('desktop');
+  const [sample, setSample] = useState('{}');
+  const [problems, setProblems] = useState<string[] | null>(null);
+  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [me, setMe] = useState('');
+  // The frame keeps the device's real width (container queries pick the layout) and is zoomed to fit.
+  const previewRef = useRef<HTMLElement>(null);
+  const [avail, setAvail] = useState(10000);
+  useEffect(() => {
+    const el = previewRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setAvail(el.clientWidth - 32));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  const load = useCallback(async () => {
+    const [ver, who] = await Promise.all([api<Version>('GET', `/api/versions/${versionId}`), api('GET', '/api/me')]);
+    setMe(who.username);
+    if (ver.status === 'draft' && (!ver.lock || ver.lock.username === who.username)) {
+      await api('POST', `/api/versions/${versionId}/lock`).catch(() => undefined);
+      ver.lock = { username: who.username };
+    }
+    setV(ver);
+    setBody(ver.body);
+    setDirty(false);
+  }, [versionId]);
+  useEffect(() => { load().catch((e) => setMsg({ text: e.message, error: true })); }, [load]);
+  useEffect(() => {
+    api<{ key: string }[]>('GET', '/api/teams').then((t) => setTeams(t.map((x) => x.key))).catch(() => setTeams([]));
+    api<ExternalField[]>('GET', '/api/screen-fields').then(setAvailable).catch(() => setAvailable([]));
+  }, []);
+
+  const editable = v?.status === 'draft' && v.lock?.username === me;
+  const change = (next: ScreenBody) => {
+    setBody({ ...next, dataSchema: rebuildSchema(next, external) });
+    setDirty(true);
+  };
+  const field = body?.fields.find((f) => f.path === selected);
+  const patchField = (patch: Partial<FieldDef>) => {
+    if (!body || !field) return;
+    change({ ...body, fields: body.fields.map((f) => (f.path === field.path ? { ...f, ...patch } : f)) });
+  };
+  const roles = useMemo(() => {
+    const used = new Set<string>(teams);
+    body?.fields.forEach((f) => Object.keys(f.access).forEach((r) => used.add(r)));
+    body?.actions.forEach((a) => a.roles.forEach((r) => used.add(r)));
+    return [...used].sort();
+  }, [teams, body]);
+  const ownerRoles = useMemo(() => body?.actions.flatMap((a) => a.roles) ?? [], [body]);
+
+  const preview = useMemo(() => {
+    if (!body || !v) return null;
+    let data: Record<string, unknown> = {};
+    try { data = JSON.parse(sample || '{}'); } catch { /* keep empty while typing */ }
+    const screen = { ...body, key: v.key, version: v.version };
+    if (role === ALL) {
+      return project({ ...screen, fields: screen.fields.map((f) => ({ ...f, access: { [ALL]: f.path.startsWith(`${body.nodeId}.`) ? 'edit' : 'read' } })), actions: screen.actions.map((a) => ({ ...a, roles: [ALL] })) }, ALL, data);
+    }
+    return project(screen, role, data);
+  }, [body, v, role, sample]);
+
+  const run = async (label: string, fn: () => Promise<unknown>) => {
+    try { setMsg(null); await fn(); setMsg({ text: label }); }
+    catch (e) { setMsg({ text: e instanceof ApiError && e.status === 409 ? `${e.message} — โหลดใหม่เพื่อดูฉบับล่าสุด` : (e as Error).message, error: true }); }
+  };
+  const save = () => run('บันทึกแล้ว', async () => {
+    const saved = await api<Version>('PUT', `/api/versions/${versionId}`, { body, rowVersion: v!.rowVersion });
+    setV({ ...v!, rowVersion: saved.rowVersion, body: body! });
+    setDirty(false);
+  });
+  const validate = () => run('ตรวจแล้ว', async () => {
+    if (dirty) await save();
+    setProblems((await api('POST', `/api/versions/${versionId}/validate`)).problems);
+  });
+  const submit = () => run('ส่งขออนุมัติแล้ว', async () => {
+    if (dirty) throw new Error('บันทึกก่อนส่ง');
+    const title = window.prompt('ชื่อคำขอเปลี่ยนแปลง', `หน้าจอ ${v!.key} v${v!.version}`);
+    if (!title) return;
+    await api('POST', `/api/versions/${versionId}/submit`, { title });
+    await load();
+  });
+
+  if (!v || !body) return <p className="pad">{msg?.text ?? 'กำลังโหลด…'}</p>;
+
+  const addComponent = (key: string, name: string) => {
+    const f = newField(body, key, name, ownerRoles.length ? [...new Set(ownerRoles)] : []);
+    change({ ...body, fields: [...body.fields, f] });
+    setSelected(f.path);
+  };
+  const addExternal = (x: ExternalField) => {
+    if (body.fields.some((f) => f.path === x.path)) return;
+    setExternal((e) => ({ ...e, [x.path]: x.schema }));
+    const readers = Object.fromEntries((ownerRoles.length ? ownerRoles : roles).map((r) => [r, 'read' as const]));
+    const f: FieldDef = { path: x.path, component: x.component, label: x.label, ...(x.config ? { config: x.config } : {}), access: readers, layout: { desktop: { span: 6 }, tablet: { span: 12 } } };
+    const next = { ...body, fields: [...body.fields, f] };
+    setBody({ ...next, dataSchema: rebuildSchema(next, { ...external, [x.path]: x.schema }) });
+    setDirty(true);
+    setSelected(f.path);
+  };
+  const unused = available.filter((x) => !x.path.startsWith(`${body.nodeId}.`) && !body.fields.some((f) => f.path === x.path));
+
+  return (
+    <div className="designer">
+      <div className="toolbar">
+        <a href="#/builder">← รายการ</a>
+        <strong>หน้าจอ {v.key} v{v.version}</strong>
+        <span className={`badge ${v.status}`}>{v.status}</span>
+        <span className="muted">ขั้นตอน: <code>{body.nodeId}</code></span>
+        {v.lock && v.lock.username !== me && <span className="badge warn">{v.lock.username} กำลังแก้ไข (อ่านอย่างเดียว)</span>}
+        <span className="spacer" />
+        {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}
+        <button onClick={validate}>ตรวจความถูกต้อง</button>
+        {editable && <button className="primary" onClick={submit}>ส่งขออนุมัติ</button>}
+      </div>
+      {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
+      <div className="designer-area">
+        <aside className="palette">
+          <h4>Component</h4>
+          {coreComponents.map((c) => (
+            <button key={c.key} disabled={!editable} onClick={() => addComponent(c.key, c.name.th)} title={c.devices.includes('mobile') ? '' : 'ไม่รองรับมือถือ'}>
+              + {c.name.th}{c.devices.includes('mobile') ? '' : ' (ไม่รองรับมือถือ)'}
+            </button>
+          ))}
+          <h4>ข้อมูลจากขั้นตอนก่อนหน้า</h4>
+          {unused.length === 0 && <p className="muted small">ไม่มี</p>}
+          {unused.map((x) => (
+            <button key={x.path} disabled={!editable} className="small" onClick={() => addExternal(x)} title={x.screen}>
+              + {x.label.th} <span className="muted">({x.path})</span>
+            </button>
+          ))}
+        </aside>
+        <main className="preview" ref={previewRef}>
+          <div className="row">
+            <label>มุมมองของ <select value={role} onChange={(e) => setRole(e.target.value)}>
+              <option value={ALL}>ทุกช่อง (ออกแบบ)</option>
+              {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select></label>
+            <span className="segmented">
+              {(Object.keys(DEVICE_WIDTH) as Device[]).map((d) => <button key={d} className={device === d ? 'active' : ''} onClick={() => setDevice(d)}>{DEVICE_TH[d]}</button>)}
+            </span>
+          </div>
+          <div className="frame" style={{ width: DEVICE_WIDTH[device], zoom: Math.min(1, avail / DEVICE_WIDTH[device]) }} data-device={device}>
+            {preview && preview.fields.length === 0 && <p className="muted pad">ยังไม่มีช่องที่บทบาทนี้เห็น — เพิ่ม Component จากด้านซ้าย</p>}
+            {preview && <ScreenRenderer projection={preview} registry={registry} onSelectField={setSelected} selectedPath={selected ?? undefined} />}
+          </div>
+          <details>
+            <summary>ข้อมูลตัวอย่างสำหรับ Preview (JSON)</summary>
+            <textarea rows={6} value={sample} onChange={(e) => setSample(e.target.value)} />
+          </details>
+        </main>
+        <aside className="inspector">
+          {field ? (
+            <FieldPanel key={field.path} f={field} body={body} roles={roles} disabled={!editable}
+              onPatch={patchField}
+              onRename={(name) => { const next = renameField(body, field.path, name); if (!next) { setMsg({ text: 'ชื่อช่องต้องเป็น a-z 0-9 _ และไม่ซ้ำ', error: true }); return; } change(next); setSelected(`${body.nodeId}.${name}`); }}
+              onMove={(by) => change(moveField(body, field.path, by))}
+              onDelete={() => { change({ ...body, fields: body.fields.filter((f) => f.path !== field.path) }); setSelected(null); }}
+              onClose={() => setSelected(null)} />
+          ) : (
+            <ScreenPanel body={body} roles={roles} disabled={!editable} onChange={change} />
+          )}
+          {problems && (
+            <div className={problems.length ? 'problems' : 'ok'}>
+              <h4>{problems.length ? `พบ ${problems.length} ปัญหา` : 'ไม่พบปัญหา'}</h4>
+              <ul>{problems.map((p) => <li key={p}>{p}</li>)}</ul>
+            </div>
+          )}
+        </aside>
+      </div>
+      <style>{screenCss}</style>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="field"><span>{label}</span>{children}</label>;
+}
+
+function FieldPanel({ f, body, roles, disabled, onPatch, onRename, onMove, onDelete, onClose }: {
+  f: FieldDef; body: ScreenBody; roles: string[]; disabled: boolean;
+  onPatch: (p: Partial<FieldDef>) => void; onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onDelete: () => void; onClose: () => void;
+}) {
+  const own = f.path.startsWith(`${body.nodeId}.`);
+  const [name, setName] = useState(f.path.slice(body.nodeId.length + 1));
+  const manifest = coreComponents.find((c) => c.key === f.component);
+  const props = ((manifest?.configSchema as { properties?: Record<string, any> })?.properties) ?? {};
+  const config = f.config ?? {};
+  const setConfig = (k: string, val: unknown) => {
+    const next = { ...config, [k]: val };
+    if (val === undefined || val === '' || val === false) delete next[k];
+    onPatch({ config: Object.keys(next).length ? next : undefined });
+  };
+  const [cond, setCond] = useState(f.visibleWhen !== undefined ? JSON.stringify(f.visibleWhen) : '');
+  const [condErr, setCondErr] = useState<string | null>(null);
+  const span = (d: Device) => f.layout[d]?.span ?? (d === 'mobile' ? 12 : f.layout.desktop.span);
+  const setSpan = (d: Device, n: number) => onPatch({ layout: { ...f.layout, [d]: { span: Math.min(12, Math.max(1, n)) } } });
+
+  return (
+    <div>
+      <div className="row"><h4>{manifest?.name.th ?? f.component}</h4><span className="spacer" /><button className="small" onClick={onClose}>ปิด</button></div>
+      {own ? (
+        <Field label={`ชื่อช่อง (${body.nodeId}.…)`}>
+          <input disabled={disabled} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => onRename(name.trim())} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+        </Field>
+      ) : <p className="muted small">ข้อมูลจากขั้นตอนก่อนหน้า: <code>{f.path}</code></p>}
+      <Field label="ป้ายชื่อ (ไทย)"><input disabled={disabled} value={f.label.th} onChange={(e) => onPatch({ label: { ...f.label, th: e.target.value } })} /></Field>
+      <Field label="ป้ายชื่อ (อังกฤษ)"><input disabled={disabled} value={f.label.en ?? ''} onChange={(e) => onPatch({ label: { ...f.label, en: e.target.value || undefined } })} /></Field>
+
+      {Object.entries(props).map(([k, s]) => {
+        if (k === 'options') return <OptionsEditor key={k} disabled={disabled} options={(config.options as any[]) ?? []} onChange={(o) => setConfig('options', o)} />;
+        if (s.type === 'boolean') return <Field key={k} label={k}><input type="checkbox" disabled={disabled} checked={!!config[k]} onChange={(e) => setConfig(k, e.target.checked)} /></Field>;
+        if (s.enum) return <Field key={k} label={k}><select disabled={disabled} value={(config[k] as string) ?? ''} onChange={(e) => setConfig(k, e.target.value || undefined)}><option value="">—</option>{s.enum.map((x: string) => <option key={x}>{x}</option>)}</select></Field>;
+        if (s.type === 'number' || s.type === 'integer') return <Field key={k} label={k}><input type="number" disabled={disabled} value={(config[k] as number) ?? ''} onChange={(e) => setConfig(k, e.target.value === '' ? undefined : Number(e.target.value))} /></Field>;
+        if (s.type === 'array') return <Field key={k} label={`${k} (คั่นด้วย ,)`}><input disabled={disabled} value={((config[k] as string[]) ?? []).join(', ')} onChange={(e) => setConfig(k, e.target.value ? e.target.value.split(',').map((x) => x.trim()).filter(Boolean) : undefined)} /></Field>;
+        return <Field key={k} label={k}><input disabled={disabled} value={(config[k] as string) ?? ''} onChange={(e) => setConfig(k, e.target.value || undefined)} /></Field>;
+      })}
+
+      {own && <Field label="ต้องกรอก"><input type="checkbox" disabled={disabled} checked={f.required === true} onChange={(e) => onPatch({ required: e.target.checked || undefined })} /></Field>}
+      <Field label='แสดงเมื่อ (JSON Logic) เช่น {"==":[{"var":"x.y"},true]}'>
+        <textarea rows={2} disabled={disabled} value={cond} onChange={(e) => setCond(e.target.value)}
+          onBlur={() => { if (!cond.trim()) { setCondErr(null); onPatch({ visibleWhen: undefined }); return; } try { onPatch({ visibleWhen: JSON.parse(cond) }); setCondErr(null); } catch { setCondErr('JSON ไม่ถูกต้อง'); } }} />
+      </Field>
+      {condErr && <p className="error">{condErr}</p>}
+
+      <h4>สิทธิ์ต่อทีม</h4>
+      <table className="access">
+        <tbody>
+          {roles.map((r) => (
+            <tr key={r}><td>{r}</td><td>
+              <select aria-label={`สิทธิ์ ${r}`} disabled={disabled} value={f.access[r] ?? 'hidden'} onChange={(e) => {
+                const access = { ...f.access };
+                if (e.target.value === 'hidden') delete access[r]; else access[r] = e.target.value as FieldAccess;
+                onPatch({ access });
+              }}>
+                {own && <option value="edit">แก้ไขได้</option>}
+                <option value="read">อ่านอย่างเดียว</option>
+                <option value="hidden">ซ่อน</option>
+              </select>
+            </td></tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h4>ขนาดช่อง (จาก 12 คอลัมน์)</h4>
+      {(['desktop', 'tablet', 'mobile'] as Device[]).map((d) => (
+        <Field key={d} label={DEVICE_TH[d]}><input type="number" min={1} max={12} disabled={disabled} value={span(d)} onChange={(e) => setSpan(d, Number(e.target.value))} /></Field>
+      ))}
+      <div className="row">
+        <button disabled={disabled} onClick={() => onMove(-1)}>↑ เลื่อนขึ้น</button>
+        <button disabled={disabled} onClick={() => onMove(1)}>↓ เลื่อนลง</button>
+        <span className="spacer" />
+        <button disabled={disabled} className="danger" onClick={onDelete}>ลบช่อง</button>
+      </div>
+    </div>
+  );
+}
+
+function OptionsEditor({ options, disabled, onChange }: { options: Array<{ value: string; label: string }>; disabled: boolean; onChange: (o: Array<{ value: string; label: string }>) => void }) {
+  const set = (i: number, k: 'value' | 'label', val: string) => onChange(options.map((o, j) => (j === i ? { ...o, [k]: val } : o)));
+  return (
+    <div className="options">
+      <span>ตัวเลือก (ค่า / ข้อความ)</span>
+      {options.map((o, i) => (
+        <div className="row" key={i}>
+          <input aria-label={`ค่าตัวเลือก ${i + 1}`} disabled={disabled} value={o.value} onChange={(e) => set(i, 'value', e.target.value)} />
+          <input aria-label={`ข้อความตัวเลือก ${i + 1}`} disabled={disabled} value={o.label} onChange={(e) => set(i, 'label', e.target.value)} />
+          <button disabled={disabled} className="small" onClick={() => onChange(options.filter((_, j) => j !== i))}>ลบ</button>
+        </div>
+      ))}
+      <button disabled={disabled} className="small" onClick={() => onChange([...options, { value: `option_${options.length + 1}`, label: `ตัวเลือก ${options.length + 1}` }])}>+ เพิ่มตัวเลือก</button>
+    </div>
+  );
+}
+
+function ScreenPanel({ body, roles, disabled, onChange }: { body: ScreenBody; roles: string[]; disabled: boolean; onChange: (b: ScreenBody) => void }) {
+  const setAction = (i: number, patch: Partial<ScreenBody['actions'][number]>) =>
+    onChange({ ...body, actions: body.actions.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
+  return (
+    <div>
+      <h4>ปุ่มของหน้าจอ</h4>
+      <p className="muted small">ทีมที่มีปุ่มคือทีมที่ทำขั้นตอนนี้ · คลิกช่องในหน้าจอเพื่อแก้คุณสมบัติ</p>
+      {body.actions.map((a, i) => (
+        <div key={a.id} className="action">
+          <Field label="ข้อความบนปุ่ม"><input disabled={disabled} value={a.label.th} onChange={(e) => setAction(i, { label: { ...a.label, th: e.target.value } })} /></Field>
+          <Field label="ทีมที่กดได้">
+            <select aria-label="ทีมที่กดได้" disabled={disabled} value={a.roles[0] ?? ''} onChange={(e) => setAction(i, { roles: e.target.value ? [e.target.value] : [] })}>
+              <option value="">—</option>
+              {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </Field>
+          <button disabled={disabled || body.actions.length < 2} className="small" onClick={() => onChange({ ...body, actions: body.actions.filter((_, j) => j !== i) })}>ลบปุ่ม</button>
+        </div>
+      ))}
+      <button disabled={disabled} onClick={() => onChange({ ...body, actions: [...body.actions, { id: `action_${body.actions.length + 1}`, label: { th: 'ส่งงาน' }, roles: [] }] })}>+ เพิ่มปุ่ม</button>
+    </div>
+  );
+}

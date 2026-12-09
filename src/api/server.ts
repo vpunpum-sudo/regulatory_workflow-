@@ -7,6 +7,7 @@ import { AuthenticationError, bearerToken, type TokenVerifier } from '../iam/oid
 import { ForbiddenError, Policy } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected } from '../ui/task-screens.js';
+import { ownFieldsOf } from '../ui/designer.js';
 import type { TaskInbox } from '../work/inbox.js';
 import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/artifacts.js';
 import { describeDiff, diffGraphs } from '../ai/changeset.js';
@@ -41,6 +42,7 @@ export function createApi(deps: ApiDeps): Server {
   const route = (method: string, path: string, h: Handler) =>
     routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h]);
 
+  route('GET', '/api/teams', async () => (await deps.db.query('SELECT key, name FROM iam.teams ORDER BY key')).rows);
   route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort() }));
   route('GET', '/api/tasks', async ({ p, query }) => (query.get('view') === 'team' ? deps.inbox.team(p) : deps.inbox.mine(p)));
   route('GET', '/api/tasks/:id/screen', async ({ p, params }) => deps.inbox.open(p, params.id!));
@@ -114,6 +116,15 @@ export function createApi(deps: ApiDeps): Server {
         [query.get('kind')],
       );
       return rows;
+    });
+    // Fields that published screens write, offered by the Screen Designer as data from earlier steps.
+    route('GET', '/api/screen-fields', async ({ p }) => {
+      await policy.enforce(p, 'workflow.read', { type: 'artifact' });
+      const { rows } = await deps.db.query(
+        `SELECT DISTINCT ON (a.key) a.key, v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+          WHERE a.kind = 'screen' AND v.status = 'published' ORDER BY a.key, v.version DESC`,
+      );
+      return rows.flatMap((r) => ownFieldsOf(r.key, r.body));
     });
     route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), str(body, 'key'), str(body, 'name'), str(body, 'ownerTeam'), obj(body, 'body') as never));
     route('POST', '/api/artifacts/import', async ({ p, body }) => a.import(p, obj(body, 'file') as unknown as ExportedVersion, str(body, 'ownerTeam')));
