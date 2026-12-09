@@ -104,7 +104,7 @@ try {
   {
     const { ctx, page } = await signIn('dana');
     await page.goto(`${WEB}/#/builder`);
-    await page.getByRole('button', { name: /สร้างฉบับร่างใหม่|แก้ไขต่อ/ }).first().click();
+    await page.locator('tr', { hasText: 'engineering' }).getByRole('button', { name: /สร้างฉบับร่างใหม่|แก้ไขต่อ/ }).click();
     await page.waitForSelector('.react-flow__node');
     await page.locator('.react-flow__node', { hasText: 'b_design' }).click();
     await page.getByLabel('SLA (ชั่วโมง)').fill('72');
