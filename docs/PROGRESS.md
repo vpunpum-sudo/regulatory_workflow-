@@ -45,3 +45,10 @@
 - คำสั่งทดสอบที่รัน + ผลจริง: `docker compose up -d --wait` ทุก Service Healthy; `npm test` บน PostgreSQL ของ Compose → 69/69 ผ่าน; ขอ Token (bob) ได้ `sub`, `groups: [/org/team_b]`, `roles: [task_worker]`, `aud: workflow-api`; S3 PUT 200, อ่านแบบไม่ยืนยันตัวตน 403
 - ปัญหาค้าง: quay.io ถูกบล็อกในสภาพแวดล้อม AI จึงใช้ Image ของ Keycloak จาก Docker Hub (`keycloak/keycloak`)
 - จุดเริ่มงานถัดไป: Engine production-grade (Worker loop, graceful shutdown, metrics, property-based test)
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ)
+- Phase / งาน: Phase 2 — Engine ระดับ Production (ส่วนแรก)
+- สิ่งที่ทำ: WorkerRunner (Loop, Backoff, Graceful Stop, Metrics), Worker Process + `/metrics` `/health`, Property-based Test (fast-check); พบ Join `all` รอตลอดไปเมื่อรับทางเลือกของ Exclusive โดยตรง → เพิ่มกฎใน `validateGraph`
+- ไฟล์ที่แก้: `src/runtime/worker-runner.ts`, `src/runtime/worker-main.ts`, `src/runtime/definition.ts`, `test/runtime/property.test.ts`, `test/runtime/worker-runner.test.ts`, `package.json` (+fast-check MIT, script `worker`), `docs/phase2/01-engine-hardening.md`, `docs/spec/ARCHITECTURE.md` §5.3
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` → 76/76 ผ่าน; Property 400 กรณีผ่าน
+- จุดเริ่มงานถัดไป: Artifact/Version/Release Model + เก็บ Screen Definition ในฐานข้อมูล
