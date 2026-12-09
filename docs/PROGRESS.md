@@ -110,3 +110,9 @@
 - สิ่งที่ทำ: `scenarios/`, `scripts/scenario-files.ts`, `scripts/scenarios-e2e.ts` (ใน CI), Builder (แก้รหัส, ผูกหน้าจอ, วางตำแหน่ง), Inbox "เริ่มงานใหม่", `GET /api/workflows`, หน้าจอพื้นฐาน, ทีม D + dave
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` → 143/143 ผ่าน; `scripts/scenarios-e2e.ts` กับฐานข้อมูลใหม่ผ่านครบ 12 ขั้น
 - จุดเริ่มงานถัดไป: สรุป Gate Phase 2
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 11)
+- Phase / งาน: สรุป Gate ปิด Phase 2
+- สิ่งที่ทำ: `docs/PHASE-2-GATE.md` — เกณฑ์ Gate ผ่านครบ, เสนอปิด Phase 2 และเริ่ม Phase 3 แบบมีเงื่อนไข
+- คำสั่งทดสอบที่รัน + ผลจริง: main หลัง PR #16 — `npm test` 143/143 ผ่าน, CI Job `test` และ `e2e` ผ่าน
+- จุดเริ่มงานถัดไป: รอผู้ใช้อนุมัติ Gate Phase 2
