@@ -29,10 +29,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:web
-      - name: Start Dev/Test Keycloak for OIDC integration tests
-        run: POSTGRES_PORT=5433 docker compose up -d --wait keycloak
+      - name: Start Dev/Test Keycloak and Mailpit for integration tests
+        run: POSTGRES_PORT=5433 docker compose up -d --wait keycloak mail
       - run: npm test
         env:
           KEYCLOAK_URL: http://localhost:8080
+          MAILPIT_URL: http://localhost:8025
       - name: Validate Dev/Test compose and Keycloak realm
         run: docker compose config -q && node -e "JSON.parse(require('fs').readFileSync('dev/keycloak/workflow-dev-realm.json','utf8'))"

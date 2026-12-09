@@ -6,6 +6,8 @@
 import { createServer } from 'node:http';
 import { hostname } from 'node:os';
 import { createPool } from '../db/pool.js';
+import { SmtpMailer } from '../notify/mailer.js';
+import { Notifier } from '../notify/notifier.js';
 import type { HandlerRegistry } from './backend.js';
 import { PgExecutionBackend, PgExecutionWorker } from './pg-backend.js';
 import { WorkerRunner, prometheusText } from './worker-runner.js';
@@ -21,9 +23,27 @@ const runner = new WorkerRunner(new PgExecutionWorker(db, new PgExecutionBackend
   onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, msg: (err as Error).message })),
 });
 
+// Notifications (Dev/Test: Mailpit). Set NOTIFY=off to run without e-mail.
+const notifier =
+  process.env.NOTIFY === 'off'
+    ? null
+    : new WorkerRunner(
+        new Notifier(
+          db,
+          new SmtpMailer({
+            host: process.env.SMTP_HOST ?? '127.0.0.1',
+            port: Number(process.env.SMTP_PORT ?? 1025),
+            from: process.env.MAIL_FROM ?? 'workflow-dev@example.test',
+            insecure: process.env.SMTP_INSECURE !== 'false',
+          }),
+          { appUrl: process.env.APP_URL ?? 'http://localhost:5173' },
+        ),
+        { idleMs: 2_000, onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, part: 'notifier', msg: (err as Error).message })) },
+      );
+
 const metrics = createServer((req, res) => {
   if (req.url === '/metrics') {
-    res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4' }).end(prometheusText(runner.metrics, { worker: id }));
+    res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4' }).end(prometheusText(runner.metrics, { worker: id }) + (notifier ? prometheusText(notifier.metrics, { worker: id, part: 'notifier' }).split('\n').filter((l) => !l.startsWith('#')).join('\n') : ''));
   } else if (req.url === '/health') {
     res.writeHead(runner.metrics.running ? 200 : 503).end(runner.metrics.running ? 'ok' : 'stopped');
   } else res.writeHead(404).end();
@@ -35,7 +55,7 @@ async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   console.log(JSON.stringify({ level: 'info', worker: id, msg: `${signal}: stopping` }));
-  await runner.stop();
+  await Promise.all([runner.stop(), notifier?.stop()]);
   metrics.close();
   await db.end();
   console.log(JSON.stringify({ level: 'info', worker: id, msg: 'stopped', ...runner.metrics }));
@@ -44,4 +64,5 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 
 runner.start();
+notifier?.start();
 console.log(JSON.stringify({ level: 'info', worker: id, msg: 'started' }));

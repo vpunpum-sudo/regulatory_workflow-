@@ -80,3 +80,9 @@
 - ไฟล์ที่แก้: `src/api/*`, `web/**`, `scripts/dev-seed.ts`, `scripts/ui-smoke.ts`, `test/api/design-api.test.ts`, `docs/phase2/05-workflow-builder.md`, `docs/phase2/img/*`, CI (Build Web)
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` (Backend + Web) ผ่าน; `npm run build:web` ผ่าน; `npm test` → 113/113 ผ่าน; `ui-smoke` กับ Keycloak จริงผ่านครบ 4 บทบาท
 - จุดเริ่มงานถัดไป: ปิดงานที่เหลือของ Phase 2 (Notification, Calendar/Escalation, Loop/Return ใน Parallel, E2E ใน CI) แล้วสรุป Gate Phase 2
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 6)
+- Phase / งาน: Phase 2 — Notification ทางอีเมล (Mailpit)
+- สิ่งที่ทำ: `db/migrations/006_notify.sql` (Outbox), `src/notify/{mailer,notifier}.ts` (nodemailer MIT-0), รันใน Worker, CI เปิด Mailpit
+- คำสั่งทดสอบที่รัน + ผลจริง: `test/notify/notifier.test.ts` 6/6 ผ่าน (รวมส่งจริงไป Mailpit); ทดสอบ Worker จริงกับ `workflow_dev` ได้อีเมลงานใหม่ใน Mailpit
+- จุดเริ่มงานถัดไป: Business Calendar + Escalation

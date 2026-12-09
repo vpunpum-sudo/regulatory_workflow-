@@ -10,7 +10,7 @@ export async function freshDb(): Promise<Db> {
     await db.end();
     throw new Error(`refusing to wipe database "${rows[0]?.name}": tests only run on a database whose name ends in _test`);
   }
-  await db.query('DROP SCHEMA IF EXISTS rt, iam, audit, design, work CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await db.query('DROP SCHEMA IF EXISTS rt, iam, audit, design, work, notify CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
   await migrate(db);
   return db;
 }
