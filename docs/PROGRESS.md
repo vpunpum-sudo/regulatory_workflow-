@@ -59,3 +59,10 @@
 - ไฟล์ที่แก้: `db/migrations/003_iam.sql`, `src/iam/*`, `test/iam/iam.test.ts`, `test/helpers.ts` (ล้าง schema ใหม่), `.github/workflows/ci.yml` (Keycloak ใน CI), `docs/phase2/02-iam.md`, `package.json` (+jose)
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; IAM tests 25/25 ผ่าน (รวม Keycloak จริง)
 - จุดเริ่มงานถัดไป: Artifact/Version/Release Model
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 3)
+- Phase / งาน: Phase 2 — Artifact/Version/Release
+- สิ่งที่ทำ: Schema `design` (artifacts, versions, draft_locks, change_requests, change_reviews, releases, release_items) พร้อม Trigger Immutability และ SoD; `ArtifactService` (create, newDraft, lock, saveDraft, validate, submit, review/publish, export/import); `TaskScreenService` ดึงหน้าจอจาก Release
+- ไฟล์ที่แก้: `db/migrations/004_design.sql`, `src/design/artifacts.ts`, `src/ui/task-screens.ts`, `test/design/artifacts.test.ts`, `docs/phase2/03-artifacts-releases.md`
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` → 110/110 ผ่าน
+- จุดเริ่มงานถัดไป: HTTP API + Task Inbox (My/Team Tasks, Claim, Reassign, Delegate, Comment, SLA)

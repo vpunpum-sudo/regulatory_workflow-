@@ -1,0 +1,331 @@
+import { createHash } from 'node:crypto';
+import { withTransaction, type Db, type Tx } from '../db/pool.js';
+import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
+import type { Principal } from '../iam/directory.js';
+import { Policy } from '../iam/policy.js';
+import type { ExecutionBackend } from '../runtime/backend.js';
+import { validateGraph } from '../runtime/definition.js';
+import type { WorkflowGraph } from '../runtime/types.js';
+import type { ComponentRegistry } from '../ui/registry.js';
+import { validateScreen } from '../ui/screen.js';
+import type { ScreenDefinition } from '../ui/types.js';
+
+/**
+ * Design-time artifacts (Phase 2): workflows and screens are versioned. A version is edited as a
+ * draft under a lock, submitted as a change request, reviewed by someone else, and published.
+ * Publishing a workflow creates a release that pins the exact screen versions it uses and
+ * registers the graph with the execution backend. Published versions never change.
+ */
+
+export type ArtifactKind = 'workflow' | 'screen';
+
+export interface WorkflowBody {
+  graph: WorkflowGraph;
+  /** Task node id → screen artifact key. The release pins the screen's published version. */
+  screens?: Record<string, string>;
+}
+
+export type ScreenBody = Omit<ScreenDefinition, 'key' | 'version'>;
+
+export interface VersionView {
+  id: string;
+  artifactId: string;
+  kind: ArtifactKind;
+  key: string;
+  version: number;
+  status: 'draft' | 'in_review' | 'published' | 'rejected' | 'archived';
+  body: WorkflowBody | ScreenBody;
+  checksum: string;
+  rowVersion: number;
+  createdBy: string;
+}
+
+export interface ExportedVersion {
+  format: 'workflow-platform/artifact@1';
+  kind: ArtifactKind;
+  key: string;
+  name: string;
+  version: number;
+  checksum: string;
+  body: unknown;
+}
+
+const LOCK_MS = 15 * 60_000;
+
+export function checksum(body: unknown): string {
+  const canon = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(canon)
+      : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])]))
+        : v;
+  return `sha256:${createHash('sha256').update(JSON.stringify(canon(body))).digest('hex')}`;
+}
+
+export class ArtifactService {
+  private readonly policy: Policy;
+
+  constructor(
+    private readonly db: Db,
+    private readonly backend: ExecutionBackend,
+    private readonly registry: ComponentRegistry,
+  ) {
+    this.policy = new Policy(db);
+  }
+
+  /** Creates an artifact with version 1 as a draft, locked by its creator. */
+  async create(p: Principal, kind: ArtifactKind, key: string, name: string, ownerTeam: string, body: WorkflowBody | ScreenBody): Promise<VersionView> {
+    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, team: ownerTeam });
+    return withTransaction(this.db, async (tx) => {
+      const team = await tx.query<{ id: string; org_unit_id: string }>('SELECT id, org_unit_id FROM iam.teams WHERE key = $1', [ownerTeam]);
+      if (!team.rowCount) throw new ValidationError(`unknown team "${ownerTeam}"`);
+      const a = await tx.query<{ id: string }>(
+        `INSERT INTO design.artifacts (kind, key, name, owner_team_id, org_unit_id, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, key) DO NOTHING RETURNING id`,
+        [kind, key, name, team.rows[0]!.id, team.rows[0]!.org_unit_id, p.userId],
+      );
+      if (!a.rowCount) throw new ConflictError(`${kind} "${key}" already exists`);
+      const v = await this.insertVersion(tx, a.rows[0]!.id, 1, body, null, p.userId);
+      await this.lock(tx, a.rows[0]!.id, p.userId);
+      await audit(tx, p, 'artifact.create', kind, v.id, { key, version: 1 });
+      return v;
+    });
+  }
+
+  /** Starts a new draft from the latest published version. */
+  async newDraft(p: Principal, kind: ArtifactKind, key: string): Promise<VersionView> {
+    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key });
+    return withTransaction(this.db, async (tx) => {
+      const latest = await tx.query<{ artifact_id: string; id: string; version: number; body: WorkflowBody | ScreenBody }>(
+        `SELECT v.artifact_id, v.id, v.version, v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+          WHERE a.kind = $1 AND a.key = $2 ORDER BY v.version DESC LIMIT 1 FOR UPDATE OF v`,
+        [kind, key],
+      );
+      if (!latest.rowCount) throw new NotFoundError(`${kind} "${key}" not found`);
+      const open = await tx.query(`SELECT 1 FROM design.artifact_versions WHERE artifact_id = $1 AND status IN ('draft', 'in_review')`, [latest.rows[0]!.artifact_id]);
+      if (open.rowCount) throw new ConflictError(`${kind} "${key}" already has a draft or a version in review`);
+      const pub = await tx.query<{ id: string; body: WorkflowBody | ScreenBody }>(
+        `SELECT id, body FROM design.artifact_versions WHERE artifact_id = $1 AND status = 'published' ORDER BY version DESC LIMIT 1`,
+        [latest.rows[0]!.artifact_id],
+      );
+      const base = pub.rows[0] ?? latest.rows[0]!;
+      await this.lock(tx, latest.rows[0]!.artifact_id, p.userId);
+      const v = await this.insertVersion(tx, latest.rows[0]!.artifact_id, latest.rows[0]!.version + 1, base.body, base.id, p.userId);
+      await audit(tx, p, 'artifact.new_draft', kind, v.id, { key, version: v.version, basedOn: base.id });
+      return v;
+    });
+  }
+
+  /** Takes or renews the edit lock of an artifact (FR-WF-16). */
+  async acquireLock(p: Principal, versionId: string): Promise<void> {
+    const v = await this.get(versionId);
+    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
+    await withTransaction(this.db, (tx) => this.lock(tx, v.artifactId, p.userId));
+  }
+
+  async releaseLock(p: Principal, versionId: string): Promise<void> {
+    const v = await this.get(versionId);
+    await this.db.query('DELETE FROM design.draft_locks WHERE artifact_id = $1 AND locked_by = $2', [v.artifactId, p.userId]);
+  }
+
+  /** Saves a draft. Needs the lock and the row version last read (optimistic concurrency). */
+  async saveDraft(p: Principal, versionId: string, body: WorkflowBody | ScreenBody, expectedRowVersion: number): Promise<VersionView> {
+    const current = await this.get(versionId);
+    await this.policy.enforce(p, 'workflow.edit', { type: current.kind, id: current.key });
+    return withTransaction(this.db, async (tx) => {
+      const lock = await tx.query<{ locked_by: string }>(
+        'SELECT locked_by FROM design.draft_locks WHERE artifact_id = $1 AND expires_at > now()', [current.artifactId],
+      );
+      if (lock.rows[0]?.locked_by !== p.userId) throw new ConflictError('take the edit lock before saving; someone else may be editing');
+      const r = await tx.query(
+        `UPDATE design.artifact_versions SET body = $2, checksum = $3, row_version = row_version + 1, updated_at = now()
+          WHERE id = $1 AND status = 'draft' AND row_version = $4`,
+        [versionId, body, checksum(body), expectedRowVersion],
+      );
+      if (!r.rowCount) throw new ConflictError('the draft changed since it was read, or it is no longer a draft');
+      await this.lock(tx, current.artifactId, p.userId);
+      return this.get(versionId, tx);
+    });
+  }
+
+  /** Design-time validation with the same rules the runtime and the AI path use. */
+  async validate(versionId: string): Promise<string[]> {
+    const v = await this.get(versionId);
+    try {
+      if (v.kind === 'workflow') {
+        const body = v.body as WorkflowBody;
+        validateGraph(body.graph);
+        const problems: string[] = [];
+        for (const [nodeId, screenKey] of Object.entries(body.screens ?? {})) {
+          const node = body.graph.nodes.find((n) => n.id === nodeId);
+          if (!node || node.type !== 'task') problems.push(`screen "${screenKey}" is bound to "${nodeId}", which is not a task node`);
+          const pub = await this.db.query<{ body: ScreenBody }>(
+            `SELECT v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+              WHERE a.kind = 'screen' AND a.key = $1 AND v.status = 'published' ORDER BY v.version DESC LIMIT 1`,
+            [screenKey],
+          );
+          if (!pub.rowCount) problems.push(`screen "${screenKey}" has no published version`);
+          else if (pub.rows[0]!.body.nodeId !== nodeId) problems.push(`screen "${screenKey}" is for node "${pub.rows[0]!.body.nodeId}", not "${nodeId}"`);
+        }
+        if (problems.length) throw new ValidationError(problems.join('\n'));
+      } else {
+        validateScreen({ ...(v.body as ScreenBody), key: v.key, version: v.version }, this.registry);
+      }
+      return [];
+    } catch (err) {
+      if (err instanceof ValidationError) return err.message.split('\n').filter(Boolean);
+      throw err;
+    }
+  }
+
+  /** Submits a valid draft for review; content is frozen while in review. */
+  async submit(p: Principal, versionId: string, title: string, source: 'human' | 'ai' = 'human'): Promise<string> {
+    const v = await this.get(versionId);
+    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
+    const problems = await this.validate(versionId);
+    if (problems.length) throw new ValidationError(`cannot submit an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
+    return withTransaction(this.db, async (tx) => {
+      const r = await tx.query(`UPDATE design.artifact_versions SET status = 'in_review', updated_at = now() WHERE id = $1 AND status = 'draft'`, [versionId]);
+      if (!r.rowCount) throw new ConflictError(`version is ${v.status}, not a draft`);
+      const cr = await tx.query<{ id: string }>(
+        `INSERT INTO design.change_requests (artifact_version_id, title, source, requested_by) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [versionId, title, source, p.userId],
+      );
+      await tx.query('DELETE FROM design.draft_locks WHERE artifact_id = $1', [v.artifactId]);
+      await audit(tx, p, 'change.submit', v.kind, cr.rows[0]!.id, { versionId, source });
+      return cr.rows[0]!.id;
+    });
+  }
+
+  /**
+   * Review by someone other than the requester. Reject sends the version back as rejected.
+   * Approve publishes: screens become usable; workflows get a release and a runtime definition.
+   */
+  async review(p: Principal, changeRequestId: string, decision: 'approve' | 'reject', comment?: string): Promise<{ releaseId?: string; definitionId?: string }> {
+    const cr = await this.db.query<{ artifact_version_id: string; requested_by: string; status: string }>(
+      'SELECT artifact_version_id, requested_by, status FROM design.change_requests WHERE id = $1', [changeRequestId],
+    );
+    if (!cr.rowCount) throw new NotFoundError(`change request ${changeRequestId} not found`);
+    const v = await this.get(cr.rows[0]!.artifact_version_id);
+    await this.policy.enforce(p, 'workflow.publish', { type: 'change_request', id: changeRequestId, authorUserId: cr.rows[0]!.requested_by });
+    if (decision === 'approve') {
+      const problems = await this.validate(v.id);
+      if (problems.length) throw new ValidationError(`cannot publish an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
+    }
+
+    // The runtime definition is registered first; if the design transaction below then fails,
+    // an unused definition remains, which is harmless (no release points at it).
+    let definitionId: string | undefined;
+    if (decision === 'approve' && v.kind === 'workflow') {
+      definitionId = (await this.backend.publish(v.key, (v.body as WorkflowBody).graph)).definitionId;
+    }
+
+    return withTransaction(this.db, async (tx) => {
+      const locked = await tx.query<{ status: string }>('SELECT status FROM design.change_requests WHERE id = $1 FOR UPDATE', [changeRequestId]);
+      if (locked.rows[0]!.status !== 'open') throw new ConflictError(`change request is already ${locked.rows[0]!.status}`);
+      await tx.query('INSERT INTO design.change_reviews (change_request_id, reviewer_id, decision, comment) VALUES ($1, $2, $3, $4)',
+        [changeRequestId, p.userId, decision, comment ?? null]);
+      if (decision === 'reject') {
+        await tx.query(`UPDATE design.artifact_versions SET status = 'rejected', updated_at = now() WHERE id = $1`, [v.id]);
+        await tx.query(`UPDATE design.change_requests SET status = 'rejected', closed_at = now() WHERE id = $1`, [changeRequestId]);
+        await audit(tx, p, 'change.reject', v.kind, changeRequestId, { versionId: v.id, comment });
+        return {};
+      }
+      await tx.query(
+        `UPDATE design.artifact_versions SET status = 'archived', updated_at = now()
+          WHERE artifact_id = $1 AND status = 'published'`, [v.artifactId],
+      );
+      await tx.query(
+        `UPDATE design.artifact_versions SET status = 'published', published_at = now(), published_by = $2, updated_at = now() WHERE id = $1`,
+        [v.id, p.userId],
+      );
+      await tx.query(`UPDATE design.change_requests SET status = 'published', closed_at = now() WHERE id = $1`, [changeRequestId]);
+      let releaseId: string | undefined;
+      if (v.kind === 'workflow') {
+        const no = await tx.query<{ n: number }>('SELECT coalesce(max(release_no), 0) + 1 AS n FROM design.releases WHERE workflow_artifact_id = $1', [v.artifactId]);
+        const rel = await tx.query<{ id: string }>(
+          `INSERT INTO design.releases (workflow_artifact_id, release_no, change_request_id, runtime_definition_id, published_by)
+           VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+          [v.artifactId, no.rows[0]!.n, changeRequestId, definitionId, p.userId],
+        );
+        releaseId = rel.rows[0]!.id;
+        await tx.query('INSERT INTO design.release_items (release_id, artifact_version_id) VALUES ($1, $2)', [releaseId, v.id]);
+        for (const [nodeId, screenKey] of Object.entries((v.body as WorkflowBody).screens ?? {})) {
+          await tx.query(
+            `INSERT INTO design.release_items (release_id, artifact_version_id, node_id)
+             SELECT $1, v.id, $3 FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+              WHERE a.kind = 'screen' AND a.key = $2 AND v.status = 'published'`,
+            [releaseId, screenKey, nodeId],
+          );
+        }
+      }
+      await audit(tx, p, 'change.publish', v.kind, changeRequestId, { versionId: v.id, releaseId, definitionId });
+      return { releaseId, definitionId };
+    });
+  }
+
+  /** Screens pinned by the release behind a runtime definition, keyed by node id. */
+  async screensForDefinition(definitionId: string): Promise<Map<string, ScreenDefinition>> {
+    const { rows } = await this.db.query<{ node_id: string; key: string; version: number; body: ScreenBody }>(
+      `SELECT i.node_id, a.key, v.version, v.body FROM design.releases r
+         JOIN design.release_items i ON i.release_id = r.id
+         JOIN design.artifact_versions v ON v.id = i.artifact_version_id
+         JOIN design.artifacts a ON a.id = v.artifact_id
+        WHERE r.runtime_definition_id = $1 AND a.kind = 'screen'`,
+      [definitionId],
+    );
+    return new Map(rows.map((r) => [r.node_id, { ...r.body, key: r.key, version: r.version }]));
+  }
+
+  async export(p: Principal, versionId: string): Promise<ExportedVersion> {
+    const v = await this.get(versionId);
+    await this.policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
+    const a = await this.db.query<{ name: string }>('SELECT name FROM design.artifacts WHERE id = $1', [v.artifactId]);
+    return { format: 'workflow-platform/artifact@1', kind: v.kind, key: v.key, name: a.rows[0]!.name, version: v.version, checksum: v.checksum, body: v.body };
+  }
+
+  /** Imports an exported version as a new draft (new artifact, or next draft of an existing one). */
+  async import(p: Principal, file: ExportedVersion, ownerTeam: string): Promise<VersionView> {
+    if (file?.format !== 'workflow-platform/artifact@1') throw new ValidationError('not an exported artifact file');
+    if (checksum(file.body) !== file.checksum) throw new ValidationError('checksum does not match the content; the file was changed or damaged');
+    const exists = await this.db.query('SELECT 1 FROM design.artifacts WHERE kind = $1 AND key = $2', [file.kind, file.key]);
+    if (!exists.rowCount) return this.create(p, file.kind, file.key, file.name, ownerTeam, file.body as WorkflowBody);
+    const draft = await this.newDraft(p, file.kind, file.key);
+    return this.saveDraft(p, draft.id, file.body as WorkflowBody, draft.rowVersion);
+  }
+
+  async get(versionId: string, q: Db | Tx = this.db): Promise<VersionView> {
+    const { rows } = await q.query(
+      `SELECT v.id, v.artifact_id, a.kind, a.key, v.version, v.status, v.body, v.checksum, v.row_version, v.created_by
+         FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id WHERE v.id = $1`,
+      [versionId],
+    );
+    const r = rows[0];
+    if (!r) throw new NotFoundError(`version ${versionId} not found`);
+    return { id: r.id, artifactId: r.artifact_id, kind: r.kind, key: r.key, version: r.version, status: r.status, body: r.body, checksum: r.checksum, rowVersion: r.row_version, createdBy: r.created_by };
+  }
+
+  private async insertVersion(tx: Tx, artifactId: string, version: number, body: unknown, basedOn: string | null, userId: string): Promise<VersionView> {
+    const r = await tx.query<{ id: string }>(
+      `INSERT INTO design.artifact_versions (artifact_id, version, body, checksum, based_on_version_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [artifactId, version, body, checksum(body), basedOn, userId],
+    );
+    return this.get(r.rows[0]!.id, tx);
+  }
+
+  private async lock(tx: Tx, artifactId: string, userId: string): Promise<void> {
+    const r = await tx.query(
+      `INSERT INTO design.draft_locks (artifact_id, locked_by, expires_at) VALUES ($1, $2, now() + $3 * interval '1 millisecond')
+       ON CONFLICT (artifact_id) DO UPDATE SET locked_by = EXCLUDED.locked_by, expires_at = EXCLUDED.expires_at
+        WHERE design.draft_locks.locked_by = EXCLUDED.locked_by OR design.draft_locks.expires_at <= now()`,
+      [artifactId, userId, LOCK_MS],
+    );
+    if (!r.rowCount) throw new ConflictError('someone else is editing this artifact');
+  }
+}
+
+async function audit(tx: Tx, p: Principal, action: string, type: string, id: string, data: Record<string, unknown>) {
+  await tx.query(
+    `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, $3, $4, $5, 'info', $6)`,
+    [p.userId, p.subject, action, type, id, data],
+  );
+}
