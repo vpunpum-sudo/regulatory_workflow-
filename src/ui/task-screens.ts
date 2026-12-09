@@ -1,0 +1,51 @@
+import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
+import type { ExecutionBackend } from '../runtime/backend.js';
+import type { ComponentRegistry } from './registry.js';
+import { applySubmission, project, validateScreen } from './screen.js';
+import type { FieldError, ScreenDefinition, ScreenProjection } from './types.js';
+
+export class SubmissionRejected extends ValidationError {
+  constructor(readonly errors: FieldError[]) {
+    super(`submission rejected: ${errors.map((e) => `${e.path} (${e.code})`).join(', ')}`);
+  }
+}
+
+/**
+ * Joins tasks to their screens. This is the server-side gate between the Task UI and the engine:
+ * the client only ever receives a projection, and only a validated submission reaches the engine.
+ */
+export class TaskScreenService {
+  private readonly screens = new Map<string, ScreenDefinition>();
+
+  constructor(
+    private readonly backend: ExecutionBackend,
+    private readonly registry: ComponentRegistry,
+  ) {}
+
+  /** Bind a validated screen to a node of a published definition. */
+  bind(definitionId: string, screen: ScreenDefinition): void {
+    validateScreen(screen, this.registry);
+    this.screens.set(`${definitionId}:${screen.nodeId}`, screen);
+  }
+
+  async open(taskId: string, role: string): Promise<ScreenProjection> {
+    const { screen, data } = await this.context(taskId);
+    return project(screen, role, data);
+  }
+
+  async submit(taskId: string, actor: string, role: string, payload: Record<string, unknown>) {
+    const { screen, data, task } = await this.context(taskId);
+    if (task.status !== 'open') throw new ConflictError(`task ${taskId} is ${task.status}`);
+    const result = applySubmission(screen, role, data, payload);
+    if (!result.ok) throw new SubmissionRejected(result.errors);
+    return this.backend.completeTask(taskId, actor, result.output);
+  }
+
+  private async context(taskId: string) {
+    const task = await this.backend.getTask(taskId);
+    const inst = await this.backend.getInstance(task.instanceId);
+    const screen = this.screens.get(`${inst.definitionId}:${task.nodeId}`);
+    if (!screen) throw new NotFoundError(`no screen bound to node ${task.nodeId}`);
+    return { task, screen, data: inst.data };
+  }
+}

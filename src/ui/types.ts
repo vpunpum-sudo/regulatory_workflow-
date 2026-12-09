@@ -1,0 +1,75 @@
+import type { Condition } from '../runtime/types.js';
+
+/** Who may see / change a field on a screen. Anything not listed is hidden (deny by default). */
+export type FieldAccess = 'edit' | 'read' | 'hidden';
+
+export type Device = 'desktop' | 'tablet' | 'mobile';
+
+/** Placement on a 12-column grid. */
+export interface Cell {
+  /** 1-based start column. Omitted: placed after the previous cell. */
+  col?: number;
+  span: number;
+}
+
+export interface FieldDef {
+  /** Dot path into instance data, e.g. "a_submit.customer.name". */
+  path: string;
+  /** Component key from the component registry, e.g. "core.text". */
+  component: string;
+  label: { th: string; en?: string };
+  /** Component configuration, validated against the component's configSchema. */
+  config?: Record<string, unknown>;
+  /** Access per role. Roles not listed get "hidden". */
+  access: Record<string, FieldAccess>;
+  /** true, or a JSON Logic condition on the data being submitted. */
+  required?: boolean | Condition;
+  /** Show the field only when this JSON Logic condition holds. */
+  visibleWhen?: Condition;
+  /** Layout per device. desktop is required; tablet and mobile fall back to it (mobile stacks at full width). */
+  layout: { desktop: Cell; tablet?: Cell; mobile?: Cell };
+}
+
+export interface ActionDef {
+  id: string;
+  label: { th: string; en?: string };
+  roles: string[];
+}
+
+/**
+ * Screen definition for one workflow node: pure metadata, no code.
+ * `dataSchema` is a JSON Schema for the slice of instance data this screen reads and writes.
+ */
+export interface ScreenDefinition {
+  key: string;
+  version: number;
+  /** Node whose output this screen writes. Editable fields must live under this namespace. */
+  nodeId: string;
+  dataSchema: Record<string, unknown>;
+  fields: FieldDef[];
+  actions: ActionDef[];
+}
+
+/** What the server sends to the client for one user: only fields that user may see. */
+export interface ScreenProjection {
+  key: string;
+  version: number;
+  role: string;
+  fields: Array<{
+    path: string;
+    component: string;
+    label: { th: string; en?: string };
+    config: Record<string, unknown>;
+    mode: 'edit' | 'read';
+    required: boolean;
+    value: unknown;
+    layout: Record<Device, Cell & { col: number }>;
+  }>;
+  actions: Array<{ id: string; label: { th: string; en?: string } }>;
+}
+
+export interface FieldError {
+  path: string;
+  code: 'forbidden' | 'required' | 'invalid' | 'unknown_field';
+  message: string;
+}
