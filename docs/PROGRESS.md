@@ -128,3 +128,9 @@
 - สิ่งที่ทำ: `src/files/` (S3 SigV4, FileService), Migration `009_files.sql`, API ไฟล์, ตัวดูไฟล์ใน Renderer, ช่องใบเสนอราคาใน Scenario A; เดโม Cloudflare หยุดตามคำขอผู้ใช้ (ไม่ merge, เก็บ patch ไว้)
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` 153/153 ผ่าน; `scripts/e2e.sh` ผ่านครบ
 - จุดเริ่มงานถัดไป: Component แผนที่
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 14)
+- Phase / งาน: Phase 3 — Component แผนที่ + Component พื้นฐานเพิ่ม
+- สิ่งที่ทำ: `src/ui/geo.ts`, `src/ui/map.tsx` (MapLibre + Turf), `eng.map_point` 1.1.0, `eng.map_draw` 1.0.0, Scenario B วาดแนวสาย/พื้นที่; `core.radio`, `core.table`, `core.computed`, วันที่ พ.ศ., Validation ฝั่ง Client, ไทย/EN
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` 161/161 ผ่าน; `scripts/e2e.sh` ผ่านครบ
+- จุดเริ่มงานถัดไป: Component manifest ครบ + Contract tests

@@ -4,7 +4,7 @@
   "key": "scr_b_decide",
   "name": "B: พิจารณา",
   "version": 1,
-  "checksum": "sha256:7e425c56b0294ea08289b2b844accd42a88927228a0be7226917dc230b4fc779",
+  "checksum": "sha256:6416f348444819bd184ecce280c13afa51779371953d0688b486b6d3c684a4a6",
   "body": {
     "nodeId": "c_decide",
     "dataSchema": {
@@ -35,6 +35,147 @@
             },
             "obstacles": {
               "type": "string"
+            },
+            "sketch": {
+              "x-kind": "geojson-features",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "FeatureCollection"
+                },
+                "features": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "Feature"
+                      },
+                      "geometry": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "const": "Point"
+                              },
+                              "coordinates": {
+                                "type": "array",
+                                "items": [
+                                  {
+                                    "type": "number",
+                                    "minimum": -180,
+                                    "maximum": 180
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": -90,
+                                    "maximum": 90
+                                  }
+                                ],
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "coordinates"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "const": "LineString"
+                              },
+                              "coordinates": {
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "items": [
+                                    {
+                                      "type": "number",
+                                      "minimum": -180,
+                                      "maximum": 180
+                                    },
+                                    {
+                                      "type": "number",
+                                      "minimum": -90,
+                                      "maximum": 90
+                                    }
+                                  ],
+                                  "minItems": 2,
+                                  "maxItems": 2
+                                },
+                                "minItems": 2,
+                                "maxItems": 500
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "coordinates"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "const": "Polygon"
+                              },
+                              "coordinates": {
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "array",
+                                    "items": [
+                                      {
+                                        "type": "number",
+                                        "minimum": -180,
+                                        "maximum": 180
+                                      },
+                                      {
+                                        "type": "number",
+                                        "minimum": -90,
+                                        "maximum": 90
+                                      }
+                                    ],
+                                    "minItems": 2,
+                                    "maxItems": 2
+                                  },
+                                  "minItems": 4,
+                                  "maxItems": 500
+                                },
+                                "minItems": 1,
+                                "maxItems": 1
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "coordinates"
+                            ]
+                          }
+                        ]
+                      },
+                      "properties": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "geometry"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "type",
+                "features"
+              ]
             }
           }
         },
@@ -121,6 +262,29 @@
         },
         "config": {
           "multiline": true
+        },
+        "access": {
+          "team_c": "read"
+        },
+        "layout": {
+          "desktop": {
+            "span": 12
+          }
+        }
+      },
+      {
+        "path": "d_survey.sketch",
+        "component": "eng.map_draw",
+        "label": {
+          "th": "แนวเดินสายและพื้นที่หน้างาน"
+        },
+        "config": {
+          "geometryTypes": [
+            "point",
+            "line",
+            "polygon"
+          ],
+          "maxFeatures": 20
         },
         "access": {
           "team_c": "read"

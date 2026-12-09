@@ -69,7 +69,7 @@ const item = (page: any, workflow: string, nodeId: string) =>
   page.locator('.list li').filter({ hasText: workflow }).filter({ hasText: nodeId });
 
 /** Inbox: pick the task, claim it, fill the screen, press the action. */
-async function doTask(page: any, workflow: string, nodeId: string, fill: Record<string, string>, action: string, attach: Record<string, string[]> = {}) {
+async function doTask(page: any, workflow: string, nodeId: string, fill: Record<string, string>, action: string, attach: Record<string, string[]> = {}, before?: () => Promise<void>) {
   await page.goto(`${WEB}/#/inbox`);
   await item(page, workflow, nodeId).first().click();
   await page.getByRole('button', { name: 'รับงาน' }).click();
@@ -84,6 +84,7 @@ async function doTask(page: any, workflow: string, nodeId: string, fill: Record<
     if ((await el.evaluate((e: Element) => e.tagName)) === 'SELECT') await el.selectOption(value);
     else await el.fill(value);
   }
+  await before?.();
   await page.getByRole('button', { name: action }).click();
   await item(page, workflow, nodeId).first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => undefined);
 }
@@ -183,8 +184,23 @@ try {
   {
     const alice = await signIn('alice');
     await alice.page.getByRole('button', { name: '+ Scenario A: คำขอจัดซื้อ' }).click();
-    await doTask(alice.page, 'scenario_a', 'a_request', { 'a_request.subject': 'ขอซื้อเครื่องมือวัด', 'a_request.detail': 'ข้อมูลสังเคราะห์', 'a_request.amount_thb': '45000' }, 'ส่งให้ทีม B',
-      { 'ใบเสนอราคา (PDF/รูปภาพ)': ['scenarios/files/samples/quote.pdf', 'scenarios/files/samples/site-photo.png'] });
+    await doTask(alice.page, 'scenario_a', 'a_request', { 'a_request.subject': 'ขอซื้อเครื่องมือวัด', 'a_request.detail': 'ข้อมูลสังเคราะห์', 'a_request.amount_thb': '45000', 'a_request.needed_by': '2026-12-31' }, 'ส่งให้ทีม B',
+      { 'ใบเสนอราคา (PDF/รูปภาพ)': ['scenarios/files/samples/quote.pdf', 'scenarios/files/samples/site-photo.png'] }, async () => {
+        const p = alice.page;
+        // Client-side check first: the empty table and radio are flagged before anything is sent.
+        await p.getByRole('button', { name: 'ส่งให้ทีม B' }).click();
+        await p.locator('.wf-cell.wf-invalid[data-path="a_request.priority"]').waitFor();
+        await p.getByText('31 ธันวาคม 2569').waitFor();
+        await p.getByLabel('ด่วน', { exact: true }).check();
+        for (const [i, [name, qty, price]] of [['เครื่องวัดระยะ', '1', '42000'], ['ขาตั้ง', '2', '1500']].entries()) {
+          await p.getByRole('button', { name: '+ เพิ่มแถว' }).click();
+          await p.getByLabel(`รายการ แถว ${i + 1}`).fill(name!);
+          await p.getByLabel(`จำนวน แถว ${i + 1}`).fill(qty!);
+          await p.getByLabel(`ราคาต่อหน่วย (บาท) แถว ${i + 1}`).fill(price!);
+        }
+        await p.locator('output.wf-computed', { hasText: '45,000 บาท' }).waitFor();
+        await shot(p, 'scenario-a-request-components');
+      });
     step('alice started Scenario A from the inbox, attached a PDF and a photo, and submitted the request');
     const bob = await signIn('bob');
     await doTask(bob.page, 'scenario_a', 'b_review', { 'b_review.recommendation': 'approve', 'b_review.note': 'ครบถ้วน' }, 'ส่งให้ทีม C');
@@ -192,6 +208,8 @@ try {
     const carol = await signIn('carol');
     await item(carol.page, 'scenario_a', 'c_approve').first().click();
     await carol.page.getByText('ขอซื้อเครื่องมือวัด').first().waitFor();
+    await carol.page.getByText('31 ธันวาคม 2569').first().waitFor();
+    await carol.page.locator('output.wf-computed', { hasText: '45,000 บาท' }).waitFor();
     await shot(carol.page, 'scenario-a-approve');
     // Team C opens the attachments in the viewer (bytes come through the API with the user's token).
     await carol.page.locator('.wf-files button.wf-link', { hasText: 'site-photo.png' }).click();
@@ -212,8 +230,24 @@ try {
     const alice = await signIn('alice');
     await alice.page.getByRole('button', { name: '+ Scenario B: ขอใช้บริการ (คู่ขนาน)' }).click();
     const dave = await signIn('dave');
-    await doTask(dave.page, 'scenario_b', 'd_survey', { 'd_survey.distance_m': '350', 'd_survey.obstacles': 'ต้องข้ามถนน' }, 'ส่งผลสำรวจ');
-    step('dave (team D) submitted the survey in parallel');
+    await doTask(dave.page, 'scenario_b', 'd_survey', { 'd_survey.distance_m': '350', 'd_survey.obstacles': 'ต้องข้ามถนน' }, 'ส่งผลสำรวจ', {}, async () => {
+      // Draw a cable route (line) and the site area (polygon) by clicking on the map.
+      const p = dave.page;
+      const map = p.locator('.wf-map[data-ready="true"]');
+      await map.waitFor({ timeout: 30_000 });
+      await map.scrollIntoViewIfNeeded();
+      const clickAt = async (x: number, y: number) => { await map.click({ position: { x, y } }); await p.waitForTimeout(120); };
+      await p.getByRole('button', { name: 'วาดเส้น' }).click();
+      for (const [x, y] of [[80, 220], [240, 140], [420, 120]] as const) await clickAt(x, y);
+      await p.getByRole('button', { name: 'จบเส้น' }).click();
+      await p.getByRole('button', { name: 'วาดรูปปิด' }).click();
+      for (const [x, y] of [[480, 60], [620, 60], [620, 200], [480, 200]] as const) await clickAt(x, y);
+      await p.getByRole('button', { name: 'จบรูปปิด' }).click();
+      await p.locator('.wf-features li[data-kind="line"] .wf-measure').waitFor();
+      await p.locator('.wf-features li[data-kind="polygon"] .wf-measure').waitFor();
+      await shot(p, 'scenario-b-survey-map');
+    });
+    step('dave (team D) drew the route and site area on the map and submitted the survey in parallel');
     const early = await api('carol', 'GET', '/api/tasks?view=team');
     if (early.some((t: any) => t.nodeId === 'c_decide')) throw new Error('team C task started before both branches finished');
     step('team C has nothing yet: the join waits for team A');
@@ -222,6 +256,8 @@ try {
     const carol = await signIn('carol');
     await item(carol.page, 'scenario_b', 'c_decide').first().click();
     await carol.page.getByText('ต้องข้ามถนน').first().waitFor();
+    await carol.page.locator('.wf-features li[data-kind="line"] .wf-measure', { hasText: 'ยาว' }).waitFor();
+    await carol.page.locator('.wf-total', { hasText: 'พื้นที่' }).waitFor();
     await carol.page.getByText('บริษัท ตัวอย่าง จำกัด').first().waitFor();
     await shot(carol.page, 'scenario-b-decide');
     await doTask(carol.page, 'scenario_b', 'c_decide', { 'c_decide.decision': 'approved' }, 'บันทึกผล');

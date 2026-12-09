@@ -4,16 +4,10 @@
  * and schema nodes of data from earlier steps are kept as they were imported.
  */
 import { schemaAt } from './screen.js';
+import { featuresSchema, pointSchema, type GeometryType } from './geo.js';
 import type { FieldDef, ScreenDefinition } from './types.js';
 
 export type ScreenBody = Omit<ScreenDefinition, 'key' | 'version'>;
-
-const point = {
-  'x-kind': 'geojson-point',
-  type: 'object',
-  properties: { type: { const: 'Point' }, coordinates: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
-  required: ['type', 'coordinates'],
-};
 
 /** JSON Schema of the value a component writes, given its configuration. */
 export function schemaForComponent(component: string, config: Record<string, unknown> = {}): Record<string, unknown> {
@@ -29,10 +23,23 @@ export function schemaForComponent(component: string, config: Record<string, unk
       const values = ((config.options as Array<{ value: string }> | undefined) ?? []).map((o) => o.value);
       return values.length ? { type: 'string', enum: values } : { type: 'string' };
     }
+    case 'core.table': {
+      const cols = (config.columns as Array<{ key: string; type?: string }> | undefined) ?? [];
+      return {
+        type: 'array',
+        ...(typeof config.minRows === 'number' ? { minItems: config.minRows } : {}),
+        ...(typeof config.maxRows === 'number' ? { maxItems: config.maxRows } : {}),
+        items: { type: 'object', properties: Object.fromEntries(cols.map((c) => [c.key, { type: c.type === 'number' ? 'number' : 'string' }])), additionalProperties: false },
+      };
+    }
+    case 'core.computed':
+      return { type: 'number' };
     case 'doc.file':
       return { type: 'array', items: { type: 'string' } };
     case 'eng.map_point':
-      return structuredClone(point);
+      return pointSchema();
+    case 'eng.map_draw':
+      return featuresSchema(config.geometryTypes as GeometryType[] | undefined, config.maxFeatures as number | undefined);
     default:
       return { type: 'string' };
   }
@@ -80,7 +87,10 @@ export function freePath(body: ScreenBody, base = 'field'): string {
 
 /** New field for the palette: editable for `roles`, half width on desktop. */
 export function newField(body: ScreenBody, component: string, label: string, roles: string[]): FieldDef {
-  const config = component === 'core.select' || component === 'core.radio' ? { options: [{ value: 'option_1', label: 'ตัวเลือก 1' }] } : undefined;
+  const config = component === 'core.select' || component === 'core.radio' ? { options: [{ value: 'option_1', label: 'ตัวเลือก 1' }] }
+    : component === 'core.table' ? { columns: [{ key: 'item', label: 'รายการ', type: 'text' }, { key: 'qty', label: 'จำนวน', type: 'number' }] }
+      : component === 'core.computed' ? { expression: { '+': [0, 0] } }
+        : undefined;
   return {
     path: freePath(body),
     component,

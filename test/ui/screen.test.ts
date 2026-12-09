@@ -144,7 +144,7 @@ describe('POC-2 responsive layout and renderer', () => {
   test('renderer draws read-only values, inputs for editable fields, and no hidden data', () => {
     const html = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(designScreen, 'team_b', data), registry }));
     assert.match(html, /<div class="ro" id="f-a_request.customer.name" data-path="a_request.customer.name">บริษัท ตัวอย่าง จำกัด<\/div>/);
-    assert.match(html, /<input id="f-b_design.route_length_m" type="number" required="" name="b_design.route_length_m"\/>/);
+    assert.match(html, /<input id="f-b_design.route_length_m" type="number" required="" step="any" name="b_design.route_length_m"\/>/);
     assert.match(html, /<select id="f-b_design.cable_type"/);
     assert.match(html, /--d-span:4;--t-col:1;--t-span:6;--m-col:1;--m-span:12/);
     const forC = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(designScreen, 'team_c', data), registry }));

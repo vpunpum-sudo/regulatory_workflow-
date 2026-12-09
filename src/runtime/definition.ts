@@ -155,6 +155,16 @@ export function node(graph: WorkflowGraph, id: string): WorkflowNode {
 }
 
 /** Conditions are pure: JSON Logic over instance data, no I/O, no clock. */
+/** Value of a JSON Logic expression (computed fields); null when it cannot be evaluated. */
+export function compute(expression: unknown, data: Record<string, unknown>): unknown {
+  try {
+    const v = jsonLogic.apply(expression as never, data);
+    return typeof v === 'number' && !Number.isFinite(v) ? null : (v ?? null);
+  } catch {
+    return null;
+  }
+}
+
 export function evaluate(condition: Condition, data: Record<string, unknown>): boolean {
   return Boolean(jsonLogic.apply(condition as never, data));
 }

@@ -4,7 +4,7 @@
   "key": "scr_a_review",
   "name": "A: ตรวจสอบ",
   "version": 1,
-  "checksum": "sha256:41687b92c54dbc9882bad4c2f88ba56f31e9cdd0771027721f103b6bad6b56f7",
+  "checksum": "sha256:c97ed3f00d55847e25e53e40e5f6e0a6f53cbd74838084d9283d964151d6189c",
   "body": {
     "nodeId": "b_review",
     "dataSchema": {
@@ -23,6 +23,42 @@
             "amount_thb": {
               "type": "number",
               "minimum": 0
+            },
+            "needed_by": {
+              "type": "string",
+              "format": "date"
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "urgent"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "qty": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "price": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "number"
             },
             "quotes": {
               "type": "array",
@@ -112,6 +148,142 @@
           "team_c": "read"
         },
         "required": false,
+        "layout": {
+          "desktop": {
+            "span": 6
+          }
+        }
+      },
+      {
+        "path": "a_request.needed_by",
+        "component": "core.date",
+        "label": {
+          "th": "ต้องการภายในวันที่",
+          "en": "Needed by"
+        },
+        "config": {
+          "calendar": "buddhist"
+        },
+        "access": {
+          "team_b": "read",
+          "team_c": "read"
+        },
+        "required": false,
+        "layout": {
+          "desktop": {
+            "span": 6
+          }
+        }
+      },
+      {
+        "path": "a_request.priority",
+        "component": "core.radio",
+        "label": {
+          "th": "ความเร่งด่วน",
+          "en": "Priority"
+        },
+        "config": {
+          "options": [
+            {
+              "value": "normal",
+              "label": "ปกติ"
+            },
+            {
+              "value": "urgent",
+              "label": "ด่วน"
+            }
+          ],
+          "inline": true
+        },
+        "access": {
+          "team_b": "read",
+          "team_c": "read"
+        },
+        "required": false,
+        "layout": {
+          "desktop": {
+            "span": 6
+          }
+        }
+      },
+      {
+        "path": "a_request.items",
+        "component": "core.table",
+        "label": {
+          "th": "รายการที่ขอซื้อ",
+          "en": "Items"
+        },
+        "config": {
+          "columns": [
+            {
+              "key": "name",
+              "label": "รายการ",
+              "type": "text"
+            },
+            {
+              "key": "qty",
+              "label": "จำนวน",
+              "type": "number"
+            },
+            {
+              "key": "price",
+              "label": "ราคาต่อหน่วย (บาท)",
+              "type": "number"
+            }
+          ],
+          "minRows": 1,
+          "maxRows": 20
+        },
+        "access": {
+          "team_b": "read",
+          "team_c": "read"
+        },
+        "layout": {
+          "desktop": {
+            "span": 12
+          }
+        }
+      },
+      {
+        "path": "a_request.total",
+        "component": "core.computed",
+        "label": {
+          "th": "รวมเป็นเงิน",
+          "en": "Total"
+        },
+        "config": {
+          "expression": {
+            "reduce": [
+              {
+                "var": "a_request.items"
+              },
+              {
+                "+": [
+                  {
+                    "var": "accumulator"
+                  },
+                  {
+                    "*": [
+                      {
+                        "var": "current.qty"
+                      },
+                      {
+                        "var": "current.price"
+                      }
+                    ]
+                  }
+                ]
+              },
+              0
+            ]
+          },
+          "decimals": 2,
+          "unit": "บาท"
+        },
+        "access": {
+          "team_b": "read",
+          "team_c": "read"
+        },
         "layout": {
           "desktop": {
             "span": 6
