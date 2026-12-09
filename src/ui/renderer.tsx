@@ -350,7 +350,7 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
       onInput={(e) => update(e.currentTarget)} onChange={(e) => update(e.currentTarget)}
       ref={(el) => { if (el && hasComputed && live === null) queueMicrotask(() => update(el)); }}>
       {projection.fields.map((f) => {
-        const devices: Device[] = registry.get(f.component)?.devices ?? ['desktop', 'tablet', 'mobile'];
+        const devices: Device[] = registry.get(f.component)?.compatibility.devices ?? ['desktop', 'tablet', 'mobile'];
         const style = {
           '--d-col': f.layout.desktop.col, '--d-span': f.layout.desktop.span,
           '--t-col': f.layout.tablet.col, '--t-span': f.layout.tablet.span,

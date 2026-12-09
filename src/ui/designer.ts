@@ -5,12 +5,16 @@
  */
 import { schemaAt } from './screen.js';
 import { featuresSchema, pointSchema, type GeometryType } from './geo.js';
+import type { ComponentManifest } from './registry.js';
 import type { FieldDef, ScreenDefinition } from './types.js';
 
 export type ScreenBody = Omit<ScreenDefinition, 'key' | 'version'>;
 
-/** JSON Schema of the value a component writes, given its configuration. */
-export function schemaForComponent(component: string, config: Record<string, unknown> = {}): Record<string, unknown> {
+/**
+ * JSON Schema of the value a component writes, given its configuration. Core components derive
+ * it here; other components (extensions) use the outputSchema of their manifest.
+ */
+export function schemaForComponent(component: string, config: Record<string, unknown> = {}, manifest?: Pick<ComponentManifest, 'outputSchema'>): Record<string, unknown> {
   switch (component) {
     case 'core.number':
       return { type: 'number' };
@@ -40,8 +44,10 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return pointSchema();
     case 'eng.map_draw':
       return featuresSchema(config.geometryTypes as GeometryType[] | undefined, config.maxFeatures as number | undefined);
-    default:
+    case 'core.text':
       return { type: 'string' };
+    default:
+      return manifest?.outputSchema ?? { type: 'string' };
   }
 }
 

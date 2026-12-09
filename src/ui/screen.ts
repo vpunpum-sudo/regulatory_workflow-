@@ -68,6 +68,7 @@ export function validateScreen(screen: ScreenDefinition, registry: ComponentRegi
     const comp = registry.get(f.component);
     const node = schemaAt(screen.dataSchema, f.path);
     if (!comp) problems.push(`field "${f.path}": unknown component "${f.component}"`);
+    else if (comp.lifecycle.status === 'retired') problems.push(`field "${f.path}": component ${f.component} is retired${comp.lifecycle.replacement ? ` (use ${comp.lifecycle.replacement})` : ''}`);
     if (!node) problems.push(`field "${f.path}": not in dataSchema`);
     if (comp && node) {
       const kind = (node['x-kind'] as string | undefined) ?? (node.type as string | undefined);
