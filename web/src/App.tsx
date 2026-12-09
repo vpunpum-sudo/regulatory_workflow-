@@ -5,6 +5,7 @@ import { currentUser, userManager } from './auth';
 import { Builder } from './pages/Builder';
 import { Inbox } from './pages/Inbox';
 import { Reviews } from './pages/Reviews';
+import { useLocale } from './locale';
 
 interface Me { username: string; roles: string[]; teams: string[] }
 
@@ -23,6 +24,7 @@ export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   const hash = useHash();
+  const [locale, setLocale] = useLocale();
 
   useEffect(() => {
     currentUser().then(setUser).catch((e) => setError(String(e)));
@@ -55,6 +57,10 @@ export function App() {
           {can('change_approver') && <a href="#/reviews" className={page === 'reviews' ? 'active' : ''}>รออนุมัติ</a>}
         </nav>
         <span className="who">
+          <span className="segmented" role="group" aria-label="ภาษาของหน้าจองาน">
+            <button className={locale === 'th' ? 'active' : ''} onClick={() => setLocale('th')}>ไทย</button>
+            <button className={locale === 'en' ? 'active' : ''} onClick={() => setLocale('en')}>EN</button>
+          </span>
           {me?.username} {me?.teams.length ? `· ${me.teams.join(', ')}` : ''}
           <button onClick={() => userManager.signoutRedirect()}>ออกจากระบบ</button>
         </span>

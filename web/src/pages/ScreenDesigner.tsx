@@ -242,6 +242,15 @@ function FieldPanel({ f, body, roles, disabled, onPatch, onRename, onMove, onDel
         if (s.type === 'boolean') return <Field key={k} label={k}><input type="checkbox" disabled={disabled} checked={!!config[k]} onChange={(e) => setConfig(k, e.target.checked)} /></Field>;
         if (s.enum) return <Field key={k} label={k}><select disabled={disabled} value={(config[k] as string) ?? ''} onChange={(e) => setConfig(k, e.target.value || undefined)}><option value="">—</option>{s.enum.map((x: string) => <option key={x}>{x}</option>)}</select></Field>;
         if (s.type === 'number' || s.type === 'integer') return <Field key={k} label={k}><input type="number" disabled={disabled} value={(config[k] as number) ?? ''} onChange={(e) => setConfig(k, e.target.value === '' ? undefined : Number(e.target.value))} /></Field>;
+        if (s.type === 'object' || (s.type === 'array' && s.items?.type === 'object')) return <JsonConfig key={k} name={k} disabled={disabled} value={config[k]} onChange={(v) => setConfig(k, v)} />;
+        if (s.type === 'array' && s.items?.enum) return (
+          <Field key={k} label={k}>
+            <span className="row">{(s.items.enum as string[]).map((x) => (
+              <label key={x}><input type="checkbox" disabled={disabled} checked={((config[k] as string[]) ?? []).includes(x)}
+                onChange={(e) => { const cur = ((config[k] as string[]) ?? []).filter((y) => y !== x); setConfig(k, e.target.checked ? [...cur, x] : cur.length ? cur : undefined); }} /> {x}</label>
+            ))}</span>
+          </Field>
+        );
         if (s.type === 'array') return <Field key={k} label={`${k} (คั่นด้วย ,)`}><input disabled={disabled} value={((config[k] as string[]) ?? []).join(', ')} onChange={(e) => setConfig(k, e.target.value ? e.target.value.split(',').map((x) => x.trim()).filter(Boolean) : undefined)} /></Field>;
         return <Field key={k} label={k}><input disabled={disabled} value={(config[k] as string) ?? ''} onChange={(e) => setConfig(k, e.target.value || undefined)} /></Field>;
       })}
@@ -283,6 +292,19 @@ function FieldPanel({ f, body, roles, disabled, onPatch, onRename, onMove, onDel
         <button disabled={disabled} className="danger" onClick={onDelete}>ลบช่อง</button>
       </div>
     </div>
+  );
+}
+
+function JsonConfig({ name, value, disabled, onChange }: { name: string; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
+  const [text, setText] = useState(value === undefined ? '' : JSON.stringify(value, null, 1));
+  const [bad, setBad] = useState(false);
+  const hint = name === 'expression' ? ' (JSON Logic เช่น {"*":[{"var":"q.price"},1.07]})' : name === 'columns' ? ' (เช่น [{"key":"item","label":"รายการ","type":"text"}])' : ' (JSON)';
+  return (
+    <Field label={`${name}${hint}`}>
+      <textarea rows={4} disabled={disabled} value={text} onChange={(e) => setText(e.target.value)}
+        onBlur={() => { if (!text.trim()) { setBad(false); onChange(undefined); return; } try { onChange(JSON.parse(text)); setBad(false); } catch { setBad(true); } }} />
+      {bad && <span className="error">JSON ไม่ถูกต้อง</span>}
+    </Field>
   );
 }
 

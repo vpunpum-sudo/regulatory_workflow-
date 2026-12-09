@@ -67,7 +67,7 @@ const openNodes = async (id: string) => (await backend.listTasks(id)).filter((t)
 
 test('Scenario A (AT-10): A → B → C, with C returning it to A once', async () => {
   const id = await startWorkflow('scenario_a');
-  await work('alice', id, 'a_request', { a_request: { subject: 'ขอซื้อเครื่องมือวัด', detail: 'ข้อมูลสังเคราะห์', amount_thb: 45000 } });
+  await work('alice', id, 'a_request', { a_request: { subject: 'ขอซื้อเครื่องมือวัด', detail: 'ข้อมูลสังเคราะห์', amount_thb: 45000, needed_by: '2026-12-31', priority: 'normal', items: [{ name: 'เครื่องวัดระยะ', qty: 1, price: 42000 }, { name: 'ขาตั้ง', qty: 2, price: 1500 }] } });
   await work('bob', id, 'b_review', { b_review: { recommendation: 'approve', note: 'ครบถ้วน' } });
 
   const c = (await inbox.team(who.carol!)).find((t) => t.instanceId === id)!;
@@ -78,12 +78,13 @@ test('Scenario A (AT-10): A → B → C, with C returning it to A once', async (
 
   await work('carol', id, 'c_approve', { c_approve: { decision: 'rework', comment: 'ขอใบเสนอราคา 3 ราย' } });
   assert.deepEqual(await openNodes(id), ['a_request'], 'returned to team A');
-  await work('alice', id, 'a_request', { a_request: { subject: 'ขอซื้อเครื่องมือวัด', detail: 'แนบใบเสนอราคาแล้ว', amount_thb: 42000 } });
+  await work('alice', id, 'a_request', { a_request: { subject: 'ขอซื้อเครื่องมือวัด', detail: 'แนบใบเสนอราคาแล้ว', amount_thb: 42000, needed_by: '2026-12-31', priority: 'normal', items: [{ name: 'เครื่องวัดระยะ', qty: 1, price: 42000 }, { name: 'ขาตั้ง', qty: 0, price: 1500 }] } });
   await work('bob', id, 'b_review', { b_review: { recommendation: 'approve' } });
   await work('carol', id, 'c_approve', { c_approve: { decision: 'approved' } });
   const inst = await backend.getInstance(id);
   assert.equal(inst.status, 'completed');
   assert.equal((inst.data.a_request as any).amount_thb, 42000);
+  assert.equal((inst.data.a_request as any).total, 42000, 'computed on the server from the items');
 });
 
 test('Scenario A rejects bad input on the server', async () => {

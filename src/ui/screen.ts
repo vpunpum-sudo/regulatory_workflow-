@@ -1,7 +1,7 @@
 import { Ajv, type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
 import { ValidationError } from '../engine/errors.js';
-import { evaluate } from '../runtime/definition.js';
+import { compute, evaluate } from '../runtime/definition.js';
 import type { ComponentRegistry } from './registry.js';
 import type { Cell, Device, FieldDef, FieldError, ScreenDefinition, ScreenProjection } from './types.js';
 
@@ -113,6 +113,14 @@ function isVisible(f: FieldDef, data: Record<string, unknown>) {
   return f.visibleWhen === undefined || evaluate(f.visibleWhen, data);
 }
 
+/** Computed field (core.computed): JSON Logic over the data, rounded to config.decimals. Never taken from the client. */
+export function computedValue(f: Pick<FieldDef, 'config'>, data: Record<string, unknown>): unknown {
+  const v = compute(f.config?.expression, data);
+  const d = f.config?.decimals;
+  return typeof v === 'number' && typeof d === 'number' ? Number(v.toFixed(d)) : v;
+}
+const isComputed = (f: FieldDef) => f.component === 'core.computed';
+
 function isRequired(f: FieldDef, data: Record<string, unknown>) {
   return f.required === true || (typeof f.required === 'object' && evaluate(f.required, data));
 }
@@ -133,9 +141,9 @@ export function project(screen: ScreenDefinition, role: string, data: Record<str
       component: f.component,
       label: f.label,
       config: f.config ?? {},
-      mode: accessOf(f, role) === 'edit' ? 'edit' : 'read',
-      required: accessOf(f, role) === 'edit' && isRequired(f, data),
-      value: getPath(data, f.path),
+      mode: accessOf(f, role) === 'edit' && !isComputed(f) ? 'edit' : 'read',
+      required: accessOf(f, role) === 'edit' && !isComputed(f) && isRequired(f, data),
+      value: isComputed(f) ? computedValue(f, data) : getPath(data, f.path),
       layout: { desktop: layouts.desktop[i]!, tablet: layouts.tablet[i]!, mobile: layouts.mobile[i]! },
     })),
     actions: screen.actions.filter((a) => a.roles.includes(role)).map((a) => ({ id: a.id, label: a.label })),
@@ -178,11 +186,15 @@ export function applySubmission(
 
   const data = structuredClone(current);
   for (const [f, v] of writes) {
-    if (accessOf(f, role) !== 'edit') {
+    if (accessOf(f, role) !== 'edit' || isComputed(f)) {
       errors.push({ path: f.path, code: 'forbidden', message: `role "${role}" may not change "${f.path}"` });
       continue;
     }
     setPath(data, f.path, v);
+  }
+  // Computed fields of this node are calculated on the server from the submitted data.
+  for (const f of screen.fields) {
+    if (isComputed(f) && f.path.startsWith(`${screen.nodeId}.`)) setPath(data, f.path, computedValue(f, data));
   }
   // Visibility and requiredness are evaluated on the data as it would be after the submission.
   for (const [f] of writes) {

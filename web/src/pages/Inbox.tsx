@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, ApiError, download, upload } from '../api';
-import { ScreenRenderer, screenCss, type FileApi } from '../../../src/ui/renderer';
+import { ScreenRenderer, checkForm, collectForm, screenCss, type FileApi } from '../../../src/ui/renderer';
+import { useLocale } from '../locale';
 import { ComponentRegistry } from '../../../src/ui/registry';
 import type { ScreenProjection } from '../../../src/ui/types';
 
@@ -9,13 +10,6 @@ interface Comment { id: string; author: string; body: string; at: string }
 
 const registry = new ComponentRegistry();
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
-
-function setPath(obj: Record<string, any>, path: string, value: unknown) {
-  const parts = path.split('.');
-  let o = obj;
-  for (const p of parts.slice(0, -1)) o = o[p] ??= {};
-  o[parts.at(-1)!] = value;
-}
 
 export function Inbox() {
   const [view, setView] = useState<'mine' | 'team'>('team');
@@ -84,6 +78,7 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
   const [comments, setComments] = useState<Comment[]>([]);
   const [text, setText] = useState('');
   const [errors, setErrors] = useState<Array<{ path: string; message: string }>>([]);
+  const [locale] = useLocale();
   const [msg, setMsg] = useState<string | null>(null);
   const load = () => {
     api<ScreenProjection>('GET', `/api/tasks/${item.taskId}/screen`).then(setScreen).catch((e) => setMsg(e.message));
@@ -97,15 +92,9 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
   }), [item.taskId]);
 
   const submit = async (form: HTMLFormElement) => {
-    const data: Record<string, any> = {};
-    for (const f of screen!.fields.filter((x) => x.mode === 'edit')) {
-      const el = form.elements.namedItem(f.path) as HTMLInputElement | HTMLSelectElement | null;
-      if (!el) continue;
-      if (el instanceof HTMLInputElement && el.type === 'checkbox') setPath(data, f.path, el.checked);
-      else if (el instanceof HTMLInputElement && el.type === 'number') { if (el.value !== '') setPath(data, f.path, Number(el.value)); }
-      else if (el instanceof HTMLInputElement && el.dataset.kind === 'file-ids') setPath(data, f.path, JSON.parse(el.value));
-      else if (el.value !== '') setPath(data, f.path, el.value);
-    }
+    const data = collectForm(form, screen!);
+    const local = checkForm(screen!, data, locale);
+    if (local.length) { setErrors(local); return; }
     try {
       setErrors([]);
       await api('POST', `/api/tasks/${item.taskId}/complete`, { data });
@@ -127,8 +116,8 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
       {msg && <p className="error">{msg}</p>}
       {errors.length > 0 && <ul className="error">{errors.map((e) => <li key={e.path}><code>{e.path}</code>: {e.message}</li>)}</ul>}
       {screen && (
-        <div onSubmit={(e) => { e.preventDefault(); submit(e.target as HTMLFormElement); }}>
-          <ScreenRenderer projection={screen} registry={registry} files={files} />
+        <div onSubmit={(e) => { e.preventDefault(); submit(e.target as HTMLFormElement); }} onInput={() => { if (errors.length) setErrors([]); }}>
+          <ScreenRenderer projection={screen} registry={registry} files={files} errors={errors} locale={locale} />
         </div>
       )}
       <h4>ความคิดเห็น</h4>

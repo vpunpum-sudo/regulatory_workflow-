@@ -7,6 +7,7 @@
  */
 import type { WorkflowGraph } from '../src/runtime/types.js';
 import type { ScreenDefinition } from '../src/ui/types.js';
+import { featuresSchema } from '../src/ui/geo.js';
 
 type ScreenBody = Omit<ScreenDefinition, 'key' | 'version'>;
 const text = { type: 'string' };
@@ -15,7 +16,10 @@ const text = { type: 'string' };
 const aSchema = {
   type: 'object',
   properties: {
-    a_request: { type: 'object', properties: { subject: { type: 'string', minLength: 3 }, detail: text, amount_thb: { type: 'number', minimum: 0 }, quotes: { type: 'array', items: { type: 'string' } } } },
+    a_request: { type: 'object', properties: { subject: { type: 'string', minLength: 3 }, detail: text, amount_thb: { type: 'number', minimum: 0 },
+      needed_by: { type: 'string', format: 'date' }, priority: { type: 'string', enum: ['normal', 'urgent'] },
+      items: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { name: { type: 'string' }, qty: { type: 'number', minimum: 0 }, price: { type: 'number', minimum: 0 } }, additionalProperties: false } },
+      total: { type: 'number' }, quotes: { type: 'array', items: { type: 'string' } } } },
     b_review: { type: 'object', properties: { recommendation: { type: 'string', enum: ['approve', 'reject'] }, note: text } },
     c_approve: { type: 'object', properties: { decision: { type: 'string', enum: ['approved', 'rework'] }, comment: text } },
   },
@@ -24,6 +28,10 @@ const aRequestFields = (edit: boolean) => [
   { path: 'a_request.subject', component: 'core.text', label: { th: 'เรื่อง' }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, required: edit, layout: { desktop: { span: 12 } } },
   { path: 'a_request.detail', component: 'core.text', label: { th: 'รายละเอียด' }, config: { multiline: true }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 12 } } },
   { path: 'a_request.amount_thb', component: 'core.number', label: { th: 'งบประมาณ (บาท)' }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, required: edit, layout: { desktop: { span: 6 } } },
+  { path: 'a_request.needed_by', component: 'core.date', label: { th: 'ต้องการภายในวันที่', en: 'Needed by' }, config: { calendar: 'buddhist' }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, required: edit, layout: { desktop: { span: 6 } } },
+  { path: 'a_request.priority', component: 'core.radio', label: { th: 'ความเร่งด่วน', en: 'Priority' }, config: { options: [{ value: 'normal', label: 'ปกติ' }, { value: 'urgent', label: 'ด่วน' }], inline: true }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, required: edit, layout: { desktop: { span: 6 } } },
+  { path: 'a_request.items', component: 'core.table', label: { th: 'รายการที่ขอซื้อ', en: 'Items' }, config: { columns: [{ key: 'name', label: 'รายการ', type: 'text' }, { key: 'qty', label: 'จำนวน', type: 'number' }, { key: 'price', label: 'ราคาต่อหน่วย (บาท)', type: 'number' }], minRows: 1, maxRows: 20 }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 12 } } },
+  { path: 'a_request.total', component: 'core.computed', label: { th: 'รวมเป็นเงิน', en: 'Total' }, config: { expression: { reduce: [{ var: 'a_request.items' }, { '+': [{ var: 'accumulator' }, { '*': [{ var: 'current.qty' }, { var: 'current.price' }] }] }, 0] }, decimals: 2, unit: 'บาท' }, access: edit ? { team_a: 'read' } : { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 6 } } },
   { path: 'a_request.quotes', component: 'doc.file', label: { th: 'ใบเสนอราคา (PDF/รูปภาพ)' }, config: { accept: ['application/pdf', 'image/png', 'image/jpeg'], maxSizeMb: 10 }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 12 } } },
 ];
 
@@ -82,7 +90,7 @@ const bSchema = {
   type: 'object',
   properties: {
     a_info: { type: 'object', properties: { customer: { type: 'string', minLength: 2 }, service: { type: 'string', enum: ['fiber', 'wireless'] } } },
-    d_survey: { type: 'object', properties: { distance_m: { type: 'number', minimum: 0 }, obstacles: text } },
+    d_survey: { type: 'object', properties: { distance_m: { type: 'number', minimum: 0 }, obstacles: text, sketch: featuresSchema(['point', 'line', 'polygon'], 20) } },
     c_decide: { type: 'object', properties: { decision: { type: 'string', enum: ['approved', 'rejected'] } } },
   },
 };
@@ -93,6 +101,7 @@ const aInfo = (edit: boolean) => [
 const dSurvey = (edit: boolean) => [
   { path: 'd_survey.distance_m', component: 'core.number', label: { th: 'ระยะจากจุดเชื่อม (ม.)' }, access: edit ? { team_d: 'edit' } : { team_c: 'read' }, required: edit, layout: { desktop: { span: 6 } } },
   { path: 'd_survey.obstacles', component: 'core.text', label: { th: 'อุปสรรคหน้างาน' }, config: { multiline: true }, access: edit ? { team_d: 'edit' } : { team_c: 'read' }, layout: { desktop: { span: 12 } } },
+  { path: 'd_survey.sketch', component: 'eng.map_draw', label: { th: 'แนวเดินสายและพื้นที่หน้างาน' }, config: { geometryTypes: ['point', 'line', 'polygon'], maxFeatures: 20 }, access: edit ? { team_d: 'edit' } : { team_c: 'read' }, layout: { desktop: { span: 12 } } },
 ];
 
 export const scenarioBScreens: Record<string, ScreenBody> = {

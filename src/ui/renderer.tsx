@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { ComponentRegistry } from './registry.js';
+import { computedValue, getPath } from './screen.js';
+import { MapDrawControl, MapPointControl } from './map.js';
 import type { Device, ScreenProjection } from './types.js';
 
 /**
@@ -35,6 +37,24 @@ export const screenCss = `
 .wf-viewer-spacer { flex: 1; }
 .wf-viewer-pdf { flex: 1; border: 0; width: 100%; }
 .wf-viewer-img { flex: 1; min-height: 0; object-fit: contain; width: 100%; background: #f4f4f4; }
+.wf-map-wrap { position: relative; }
+.wf-map { height: 320px; border: 1px solid #bbb; border-radius: 4px; }
+.wf-map-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,.8); font-size: 14px; }
+.wf-map-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.wf-map-row input { flex: 1; min-width: 220px; }
+.wf-map-row button { font: inherit; padding: 4px 10px; border: 1px solid #999; border-radius: 4px; background: #fff; cursor: pointer; }
+.wf-map-row button.wf-on { background: #1f5fbf; color: #fff; border-color: #1f5fbf; }
+.wf-features { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
+.wf-measure { color: #1f5fbf; }
+.wf-total { font-weight: 600; font-size: 14px; margin-top: 4px; }
+.wf-cell.wf-invalid input, .wf-cell.wf-invalid select, .wf-cell.wf-invalid textarea { border-color: #b00020; }
+.wf-radio { display: flex; flex-direction: column; gap: 4px; } .wf-radio.wf-inline { flex-direction: row; flex-wrap: wrap; gap: 16px; }
+.wf-radio label { font-size: 15px; color: #111; }
+.wf-date { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.wf-table table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.wf-table th, .wf-table td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; }
+.wf-table td input { width: 100%; box-sizing: border-box; }
+.wf-computed { font-weight: 600; }
 .wf-cell.wf-selected { outline: 2px solid #1f5fbf; outline-offset: 4px; border-radius: 4px; }
 `;
 
@@ -122,35 +142,171 @@ function FileControl({ f }: { f: Field }) {
 const show = (v: unknown) =>
   v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
 
+export type Locale = 'th' | 'en';
+const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null }>({ locale: 'th', live: null });
+export const labelOf = (l: { th: string; en?: string }, locale: Locale) => (locale === 'en' && l.en ? l.en : l.th);
+
+const TEXT = {
+  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว` },
+  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows` },
+};
+
+/** Thai date with the Buddhist year (th-TH uses the Buddhist calendar), or the Gregorian date. */
+export function formatDate(iso: unknown, calendar: unknown = 'buddhist', locale: Locale = 'th'): string {
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '—';
+  const d = new Date(`${iso}T00:00:00Z`);
+  const tag = calendar === 'gregorian' ? (locale === 'th' ? 'th-TH-u-ca-gregory' : 'en-GB') : (locale === 'th' ? 'th-TH-u-ca-buddhist' : 'en-GB-u-ca-buddhist');
+  return d.toLocaleDateString(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+type Option = { value: string; label: string };
+type Column = { key: string; label: string; type?: 'text' | 'number' };
+
+function TableControl({ f }: { f: Field }) {
+  const { locale } = useContext(Ctx);
+  const t = TEXT[locale];
+  const cols = (f.config.columns as Column[] | undefined) ?? [];
+  const max = typeof f.config.maxRows === 'number' ? f.config.maxRows : 500;
+  const [rows, setRows] = useState<Array<Record<string, unknown>>>(Array.isArray(f.value) ? (f.value as Array<Record<string, unknown>>) : []);
+  const edit = f.mode === 'edit';
+  const set = (i: number, c: Column, raw: string) => setRows((r) => r.map((row, j) => {
+    if (j !== i) return row;
+    const next = { ...row };
+    if (raw === '') delete next[c.key];
+    else next[c.key] = c.type === 'number' ? Number(raw) : raw;
+    return next;
+  }));
+  return (
+    <div className="wf-table" id={`f-${f.path}`} data-path={f.path}>
+      {edit && <input type="hidden" name={f.path} data-kind="json" value={JSON.stringify(rows)} />}
+      <table>
+        <thead><tr><th>#</th>{cols.map((c) => <th key={c.key}>{c.label}</th>)}{edit && <th />}</tr></thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              <td>{i + 1}</td>
+              {cols.map((c) => (
+                <td key={c.key}>
+                  {edit
+                    ? <input aria-label={`${c.label} แถว ${i + 1}`} type={c.type === 'number' ? 'number' : 'text'} value={r[c.key] === undefined ? '' : String(r[c.key])} onChange={(e) => set(i, c, e.target.value)} />
+                    : show(r[c.key])}
+                </td>
+              ))}
+              {edit && <td><button type="button" className="wf-link" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>{t.remove}</button></td>}
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan={cols.length + 2} className="na">{t.noRows}</td></tr>}
+        </tbody>
+      </table>
+      {edit && <button type="button" className="wf-link" disabled={rows.length >= max} onClick={() => setRows((x) => [...x, {}])}>{t.addRow}</button>}
+    </div>
+  );
+}
+
+function ComputedControl({ f }: { f: Field }) {
+  const { live } = useContext(Ctx);
+  const v = live ? computedValue(f, live) : f.value;
+  const unit = typeof f.config.unit === 'string' ? ` ${f.config.unit}` : '';
+  const text = typeof v === 'number' ? v.toLocaleString('th-TH', { maximumFractionDigits: typeof f.config.decimals === 'number' ? f.config.decimals : 2 }) : show(v);
+  return <output className="ro wf-computed" id={`f-${f.path}`} data-path={f.path}>{text}{v === null || v === undefined || v === '' ? '' : unit}</output>;
+}
+
 function Control({ f }: { f: Field }): ReactElement {
+  const { locale } = useContext(Ctx);
   const id = `f-${f.path}`;
   if (f.component === 'doc.file') return <FileControl f={f} />;
-  if (f.mode === 'read') return <div className="ro" id={id} data-path={f.path}>{show(f.value)}</div>;
+  if (f.component === 'eng.map_point') return <MapPointControl f={f} />;
+  if (f.component === 'eng.map_draw') return <MapDrawControl f={f} />;
+  if (f.component === 'core.table') return <TableControl f={f} />;
+  if (f.component === 'core.computed') return <ComputedControl f={f} />;
+  const options = (f.config.options as Option[] | undefined) ?? [];
+  if (f.mode === 'read') {
+    const text = f.component === 'core.date' ? formatDate(f.value, f.config.calendar, locale)
+      : f.component === 'core.select' || f.component === 'core.radio' ? (options.find((o) => o.value === f.value)?.label ?? show(f.value))
+        : f.component === 'core.checkbox' ? (f.value === true ? '✓' : f.value === false ? '✗' : '—')
+          : f.component === 'core.number' && typeof f.value === 'number' ? `${f.value.toLocaleString('th-TH')}${f.config.unit ? ` ${f.config.unit}` : ''}`
+            : show(f.value);
+    return <div className="ro" id={id} data-path={f.path}>{text}</div>;
+  }
   switch (f.component) {
     case 'core.number':
-      return <input id={id} name={f.path} type="number" defaultValue={f.value as number | undefined} required={f.required} />;
+      return <input id={id} name={f.path} type="number" defaultValue={f.value as number | undefined} required={f.required}
+        min={f.config.min as number | undefined} max={f.config.max as number | undefined} step={(f.config.step as number | undefined) ?? 'any'} />;
     case 'core.date':
-      return <input id={id} name={f.path} type="date" defaultValue={f.value as string | undefined} required={f.required} />;
+      return <DateInput f={f} />;
     case 'core.checkbox':
       return <input id={id} name={f.path} type="checkbox" defaultChecked={Boolean(f.value)} />;
-    case 'core.select': {
-      const options = (f.config.options as Array<{ value: string; label: string }>) ?? [];
+    case 'core.select':
       return (
-        <select id={id} name={f.path} defaultValue={f.value as string | undefined} required={f.required}>
+        <select id={id} name={f.path} defaultValue={(f.value as string | undefined) ?? ''} required={f.required}>
+          <option value="">—</option>
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
-    }
-    case 'eng.map_point':
-      return <div id={id} data-path={f.path} className="map" role="application" aria-label={f.label.th}>[แผนที่] {show(f.value)}</div>;
+    case 'core.radio':
+      return (
+        <div id={id} role="radiogroup" aria-label={labelOf(f.label, locale)} className={`wf-radio${f.config.inline ? ' wf-inline' : ''}`}>
+          {options.map((o) => (
+            <label key={o.value}><input type="radio" name={f.path} value={o.value} defaultChecked={f.value === o.value} required={f.required} /> {o.label}</label>
+          ))}
+        </div>
+      );
     default:
       return f.config.multiline
-        ? <textarea id={id} name={f.path} defaultValue={f.value as string | undefined} required={f.required} />
-        : <input id={id} name={f.path} type="text" defaultValue={f.value as string | undefined} required={f.required} />;
+        ? <textarea id={id} name={f.path} defaultValue={f.value as string | undefined} required={f.required} maxLength={f.config.maxLength as number | undefined} />
+        : <input id={id} name={f.path} type="text" defaultValue={f.value as string | undefined} required={f.required} maxLength={f.config.maxLength as number | undefined} placeholder={f.config.placeholder as string | undefined} />;
   }
 }
 
-export function ScreenRenderer({ projection, registry, onSelectField, selectedPath, files }: {
+function DateInput({ f }: { f: Field }) {
+  const { locale } = useContext(Ctx);
+  const [v, setV] = useState((f.value as string | undefined) ?? '');
+  return (
+    <div className="wf-date">
+      <input id={`f-${f.path}`} name={f.path} type="date" value={v} onChange={(e) => setV(e.target.value)} required={f.required}
+        min={f.config.min as string | undefined} max={f.config.max as string | undefined} />
+      {v && <span className="na" data-testid="date-text">{formatDate(v, f.config.calendar, locale)}</span>}
+    </div>
+  );
+}
+
+/** Reads the editable fields of a rendered screen into instance-data shape (what the submit sends). */
+export function collectForm(form: HTMLFormElement, projection: ScreenProjection): Record<string, unknown> {
+  const data: Record<string, unknown> = {};
+  for (const f of projection.fields.filter((x) => x.mode === 'edit')) {
+    const el = form.elements.namedItem(f.path) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | RadioNodeList | null;
+    if (!el) continue;
+    if (el instanceof RadioNodeList || (el instanceof HTMLInputElement && el.type === 'radio')) {
+      const v = el instanceof RadioNodeList ? el.value : el.checked ? el.value : '';
+      if (v) setPath(data, f.path, v);
+    } else if (el instanceof HTMLInputElement && el.type === 'checkbox') setPath(data, f.path, el.checked);
+    else if (el instanceof HTMLInputElement && el.type === 'number') { if (el.value !== '') setPath(data, f.path, Number(el.value)); }
+    else if (el instanceof HTMLInputElement && (el.dataset.kind === 'file-ids' || el.dataset.kind === 'json')) { if (el.value) setPath(data, f.path, JSON.parse(el.value)); }
+    else if (el.value !== '') setPath(data, f.path, el.value);
+  }
+  return data;
+}
+
+/** Checks a client can make before sending (the server checks everything again). */
+export function checkForm(projection: ScreenProjection, data: Record<string, unknown>, locale: Locale = 'th'): Array<{ path: string; message: string }> {
+  const t = TEXT[locale];
+  const errors: Array<{ path: string; message: string }> = [];
+  for (const f of projection.fields.filter((x) => x.mode === 'edit')) {
+    const v = getPath(data, f.path);
+    if (f.required && (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))) errors.push({ path: f.path, message: t.required });
+    if (f.component === 'core.table' && typeof f.config.minRows === 'number' && (Array.isArray(v) ? v.length : 0) < f.config.minRows) errors.push({ path: f.path, message: t.minRows(f.config.minRows) });
+  }
+  return errors;
+}
+
+function setPath(data: Record<string, unknown>, path: string, value: unknown) {
+  const parts = path.split('.');
+  let cur = data;
+  for (const p of parts.slice(0, -1)) cur = (cur[p] ??= {}) as Record<string, unknown>;
+  cur[parts.at(-1)!] = value;
+}
+
+export function ScreenRenderer({ projection, registry, onSelectField, selectedPath, files, errors, locale = 'th' }: {
   projection: ScreenProjection;
   registry: ComponentRegistry;
   /** Attachments of the task on screen; without it doc.file fields show a placeholder. */
@@ -158,11 +314,41 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
   /** Screen Designer: clicking a cell selects its field. */
   onSelectField?: (path: string) => void;
   selectedPath?: string;
+  /** Field errors to show under each field (from the client check or the server). */
+  errors?: Array<{ path: string; message: string }>;
+  locale?: Locale;
 }) {
+  const t = TEXT[locale];
+  // Values on screen, kept current while the user types, so computed fields update live.
+  const base = () => {
+    const d: Record<string, unknown> = {};
+    for (const f of projection.fields) if (f.component !== 'core.computed' && f.value !== undefined) setPath(d, f.path, f.value);
+    return d;
+  };
+  const [live, setLive] = useState<Record<string, unknown> | null>(null);
+  const hasComputed = projection.fields.some((f) => f.component === 'core.computed');
+  const update = (form: HTMLFormElement) => {
+    if (!hasComputed) return;
+    // After React has committed the change (tables and maps write their hidden inputs on render).
+    setTimeout(() => recompute(form), 0);
+  };
+  const recompute = (form: HTMLFormElement) => {
+    const d = base();
+    const edits = collectForm(form, projection);
+    for (const f of projection.fields.filter((x) => x.mode === 'edit')) {
+      const v = getPath(edits, f.path);
+      setPath(d, f.path, v);
+    }
+    setLive(d);
+  };
+  const errorFor = (path: string) => errors?.filter((e) => e.path === path || e.path.startsWith(`${path}.`)).map((e) => e.message).join(' · ');
   return (
+    <Ctx.Provider value={{ locale, live }}>
     <Files.Provider value={files ?? null}>
     <div className="wf-host">
-    <form className="wf-screen" data-screen={projection.key} data-version={projection.version}>
+    <form className="wf-screen" data-screen={projection.key} data-version={projection.version} noValidate
+      onInput={(e) => update(e.currentTarget)} onChange={(e) => update(e.currentTarget)}
+      ref={(el) => { if (el && hasComputed && live === null) queueMicrotask(() => update(el)); }}>
       {projection.fields.map((f) => {
         const devices: Device[] = registry.get(f.component)?.devices ?? ['desktop', 'tablet', 'mobile'];
         const style = {
@@ -171,29 +357,32 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
           '--m-col': f.layout.mobile.col, '--m-span': f.layout.mobile.span,
         } as CSSProperties;
         const mobileUnsupported = !devices.includes('mobile') && f.mode === 'edit';
+        const err = errorFor(f.path);
         return (
-          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode}
+          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}${err ? ' wf-invalid' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode}
             onClickCapture={onSelectField ? (e) => { e.preventDefault(); onSelectField(f.path); } : undefined}>
             <label htmlFor={`f-${f.path}`}>
-              {f.label.th}
+              {labelOf(f.label, locale)}
               {f.required && <span className="req"> *</span>}
             </label>
             {mobileUnsupported ? (
               <>
-                <div className="na not-m">ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น</div>
+                <div className="na not-m">{t.onlyLarge}</div>
                 <div className="only-t"><Control f={f} /></div>
               </>
             ) : (
               <Control f={f} />
             )}
+            {err && <div className="wf-error" role="alert">{err}</div>}
           </div>
         );
       })}
       <div className="wf-actions">
-        {projection.actions.map((a) => <button key={a.id} type="submit" name="action" value={a.id}>{a.label.th}</button>)}
+        {projection.actions.map((a) => <button key={a.id} type="submit" name="action" value={a.id}>{labelOf(a.label, locale)}</button>)}
       </div>
     </form>
     </div>
     </Files.Provider>
+    </Ctx.Provider>
   );
 }
