@@ -69,12 +69,16 @@ const item = (page: any, workflow: string, nodeId: string) =>
   page.locator('.list li').filter({ hasText: workflow }).filter({ hasText: nodeId });
 
 /** Inbox: pick the task, claim it, fill the screen, press the action. */
-async function doTask(page: any, workflow: string, nodeId: string, fill: Record<string, string>, action: string) {
+async function doTask(page: any, workflow: string, nodeId: string, fill: Record<string, string>, action: string, attach: Record<string, string[]> = {}) {
   await page.goto(`${WEB}/#/inbox`);
   await item(page, workflow, nodeId).first().click();
   await page.getByRole('button', { name: 'รับงาน' }).click();
   await page.waitForTimeout(300);
   await item(page, workflow, nodeId).first().click();
+  for (const [label, paths] of Object.entries(attach)) {
+    await page.getByLabel(`แนบไฟล์ ${label}`).setInputFiles(paths.map((x) => resolve(x)));
+    for (const x of paths) await page.locator('.wf-files button.wf-link', { hasText: x.split('/').pop()! }).waitFor();
+  }
   for (const [name, value] of Object.entries(fill)) {
     const el = page.locator(`[name="${name}"]`);
     if ((await el.evaluate((e: Element) => e.tagName)) === 'SELECT') await el.selectOption(value);
@@ -179,8 +183,9 @@ try {
   {
     const alice = await signIn('alice');
     await alice.page.getByRole('button', { name: '+ Scenario A: คำขอจัดซื้อ' }).click();
-    await doTask(alice.page, 'scenario_a', 'a_request', { 'a_request.subject': 'ขอซื้อเครื่องมือวัด', 'a_request.detail': 'ข้อมูลสังเคราะห์', 'a_request.amount_thb': '45000' }, 'ส่งให้ทีม B');
-    step('alice started Scenario A from the inbox and submitted the request');
+    await doTask(alice.page, 'scenario_a', 'a_request', { 'a_request.subject': 'ขอซื้อเครื่องมือวัด', 'a_request.detail': 'ข้อมูลสังเคราะห์', 'a_request.amount_thb': '45000' }, 'ส่งให้ทีม B',
+      { 'ใบเสนอราคา (PDF/รูปภาพ)': ['scenarios/files/samples/quote.pdf', 'scenarios/files/samples/site-photo.png'] });
+    step('alice started Scenario A from the inbox, attached a PDF and a photo, and submitted the request');
     const bob = await signIn('bob');
     await doTask(bob.page, 'scenario_a', 'b_review', { 'b_review.recommendation': 'approve', 'b_review.note': 'ครบถ้วน' }, 'ส่งให้ทีม C');
     step('bob reviewed');
@@ -188,6 +193,16 @@ try {
     await item(carol.page, 'scenario_a', 'c_approve').first().click();
     await carol.page.getByText('ขอซื้อเครื่องมือวัด').first().waitFor();
     await shot(carol.page, 'scenario-a-approve');
+    // Team C opens the attachments in the viewer (bytes come through the API with the user's token).
+    await carol.page.locator('.wf-files button.wf-link', { hasText: 'site-photo.png' }).click();
+    await carol.page.locator('.wf-viewer img').waitFor();
+    await carol.page.waitForFunction(() => (document.querySelector('.wf-viewer img') as HTMLImageElement | null)?.naturalWidth! > 0);
+    await shot(carol.page, 'scenario-a-attachment-image');
+    await carol.page.getByRole('button', { name: 'ปิด' }).click();
+    await carol.page.locator('.wf-files button.wf-link', { hasText: 'quote.pdf' }).click();
+    await carol.page.locator('.wf-viewer iframe').waitFor();
+    await carol.page.getByRole('button', { name: 'ปิด' }).click();
+    step('carol viewed the photo and the PDF attached by team A');
     await doTask(carol.page, 'scenario_a', 'c_approve', { 'c_approve.decision': 'approved' }, 'บันทึกผลการพิจารณา');
     step('carol saw A and B data and approved: Scenario A complete');
     for (const s of [alice, bob, carol]) await s.ctx.close();

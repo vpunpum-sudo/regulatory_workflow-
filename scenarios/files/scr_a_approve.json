@@ -4,7 +4,7 @@
   "key": "scr_a_approve",
   "name": "A: อนุมัติ",
   "version": 1,
-  "checksum": "sha256:517e80c2bce6e0cf61d161a2dbbc8c06c7a9ba9356e50117e56da965952efa19",
+  "checksum": "sha256:dd702ead6395cddddd167200006caaf07bfb7a3a8e69da673098c3e0f3cdfbdf",
   "body": {
     "nodeId": "c_approve",
     "dataSchema": {
@@ -23,6 +23,12 @@
             "amount_thb": {
               "type": "number",
               "minimum": 0
+            },
+            "quotes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         },
@@ -109,6 +115,30 @@
         "layout": {
           "desktop": {
             "span": 6
+          }
+        }
+      },
+      {
+        "path": "a_request.quotes",
+        "component": "doc.file",
+        "label": {
+          "th": "ใบเสนอราคา (PDF/รูปภาพ)"
+        },
+        "config": {
+          "accept": [
+            "application/pdf",
+            "image/png",
+            "image/jpeg"
+          ],
+          "maxSizeMb": 10
+        },
+        "access": {
+          "team_b": "read",
+          "team_c": "read"
+        },
+        "layout": {
+          "desktop": {
+            "span": 12
           }
         }
       },

@@ -122,3 +122,9 @@
 - สิ่งที่ทำ: `docs/phase3/00-plan.md`, `web/src/pages/ScreenDesigner.tsx`, `src/ui/designer.ts`, Renderer ใช้ Container query, `GET /api/teams`, `GET /api/screen-fields`, `scripts/designer-e2e.ts` ใน CI
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` → 150/150 ผ่าน; `scripts/designer-e2e.ts` ผ่านครบ 6 ขั้น
 - จุดเริ่มงานถัดไป: แนบไฟล์ผ่าน SeaweedFS + ตัวดู PDF/รูปภาพ
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 13)
+- Phase / งาน: Phase 3 — Screen Designer (PR #18), คู่มือรันในเครื่อง, แนบไฟล์ + ตัวดู PDF/รูปภาพ
+- สิ่งที่ทำ: `src/files/` (S3 SigV4, FileService), Migration `009_files.sql`, API ไฟล์, ตัวดูไฟล์ใน Renderer, ช่องใบเสนอราคาใน Scenario A; เดโม Cloudflare หยุดตามคำขอผู้ใช้ (ไม่ merge, เก็บ patch ไว้)
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` 153/153 ผ่าน; `scripts/e2e.sh` ผ่านครบ
+- จุดเริ่มงานถัดไป: Component แผนที่

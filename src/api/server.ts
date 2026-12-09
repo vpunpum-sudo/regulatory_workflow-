@@ -11,6 +11,7 @@ import { ownFieldsOf } from '../ui/designer.js';
 import type { TaskInbox } from '../work/inbox.js';
 import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/artifacts.js';
 import { describeDiff, diffGraphs } from '../ai/changeset.js';
+import { MAX_UPLOAD_BYTES, type FileService } from '../files/service.js';
 
 /**
  * HTTP API (Phase 2). Every request carries an OIDC bearer token; the principal is synced from
@@ -24,11 +25,18 @@ export interface ApiDeps {
   inbox: TaskInbox;
   backend: ExecutionBackend;
   artifacts?: ArtifactService;
+  /** File attachments (doc.file); without it the file routes answer 404. */
+  files?: FileService;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
 
 type Handler = (ctx: { p: Principal; params: Record<string, string>; body: any; query: URLSearchParams }) => Promise<unknown>;
+
+/** A non-JSON answer (file download). */
+class Binary {
+  constructor(readonly bytes: Buffer, readonly contentType: string, readonly filename: string) {}
+}
 
 const MAX_BODY = 1_000_000;
 
@@ -38,9 +46,9 @@ export function createApi(deps: ApiDeps): Server {
   const cache = new Map<string, { p: Principal; until: number }>();
   const ttl = deps.principalTtlMs ?? 60_000;
 
-  const routes: Array<[string, RegExp, Handler]> = [];
-  const route = (method: string, path: string, h: Handler) =>
-    routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h]);
+  const routes: Array<[string, RegExp, Handler, boolean]> = [];
+  const route = (method: string, path: string, h: Handler, raw = false) =>
+    routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h, raw]);
 
   route('GET', '/api/teams', async () => (await deps.db.query('SELECT key, name FROM iam.teams ORDER BY key')).rows);
   route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort() }));
@@ -54,9 +62,22 @@ export function createApi(deps: ApiDeps): Server {
   route('POST', '/api/tasks/:id/comments', async ({ p, params, body }) => (await deps.inbox.addComment(p, params.id!, str(body, 'body')), { ok: true }));
   route('POST', '/api/tasks/:id/complete', async ({ p, params, body }) => {
     if (!body || typeof body.data !== 'object' || Array.isArray(body.data)) throw new ValidationError('body.data must be an object');
+    const attaching = deps.files ? await deps.files.checkSubmission(p, params.id!, body.data) : [];
     const t = await deps.inbox.complete(p, params.id!, body.data);
+    await deps.files?.markAttached(attaching);
     return { taskId: t.id, status: t.status };
   });
+  if (deps.files) {
+    const files = deps.files;
+    // Upload: raw bytes in the body, ?field=<doc.file path>&name=<file name>.
+    route('POST', '/api/tasks/:id/files', async ({ p, params, body, query }) =>
+      files.upload(p, params.id!, query.get('field') ?? '', query.get('name') ?? 'file', body as Buffer), true);
+    route('GET', '/api/tasks/:id/files', async ({ p, params }) => files.list(p, params.id!));
+    route('GET', '/api/tasks/:id/files/:fileId', async ({ p, params }) => {
+      const f = await files.read(p, params.id!, params.fileId!);
+      return new Binary(f.bytes, f.meta.contentType, f.meta.name);
+    });
+  }
   // Published workflows with the team of their first task, so the inbox can offer "start new work".
   route('GET', '/api/workflows', async ({ p }) => {
     await policy.enforce(p, 'instance.start', { type: 'workflow' });
@@ -195,22 +216,26 @@ export function createApi(deps: ApiDeps): Server {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
       let handler: Handler | undefined;
+      let raw = false;
       let params: Record<string, string> = {};
       let pathKnown = false;
-      for (const [m, re, h] of routes) {
+      for (const [m, re, h, isRaw] of routes) {
         const match = re.exec(url.pathname);
         if (!match) continue;
         pathKnown = true;
         if (m === req.method) {
           handler = h;
+          raw = isRaw;
           params = { ...match.groups };
           break;
         }
       }
       if (!handler) return send(res, pathKnown ? 405 : 404, { error: pathKnown ? 'method not allowed' : 'not found' });
       const p = await principal(req);
-      const body = req.method === 'POST' || req.method === 'PUT' ? await readJson(req) : undefined;
-      send(res, 200, await handler({ p, params, body, query: url.searchParams }));
+      const body = raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' ? await readJson(req) : undefined;
+      const out = await handler({ p, params, body, query: url.searchParams });
+      if (out instanceof Binary) return sendBinary(res, out);
+      send(res, 200, out);
     } catch (err) {
       const [status, code] =
         err instanceof AuthenticationError ? [401, 'unauthenticated']
@@ -240,6 +265,29 @@ function str(body: any, key: string): string {
   const v = body?.[key];
   if (typeof v !== 'string' || !v.trim()) throw new ValidationError(`body.${key} is required`);
   return v;
+}
+
+async function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > max) throw new ValidationError('file too large');
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+function sendBinary(res: ServerResponse, b: Binary) {
+  res.writeHead(200, {
+    'content-type': b.contentType,
+    'content-length': String(b.bytes.length),
+    'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(b.filename)}`,
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox",
+  });
+  res.end(b.bytes);
 }
 
 async function readJson(req: IncomingMessage): Promise<unknown> {

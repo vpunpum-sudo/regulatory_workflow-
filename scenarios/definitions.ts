@@ -15,7 +15,7 @@ const text = { type: 'string' };
 const aSchema = {
   type: 'object',
   properties: {
-    a_request: { type: 'object', properties: { subject: { type: 'string', minLength: 3 }, detail: text, amount_thb: { type: 'number', minimum: 0 } } },
+    a_request: { type: 'object', properties: { subject: { type: 'string', minLength: 3 }, detail: text, amount_thb: { type: 'number', minimum: 0 }, quotes: { type: 'array', items: { type: 'string' } } } },
     b_review: { type: 'object', properties: { recommendation: { type: 'string', enum: ['approve', 'reject'] }, note: text } },
     c_approve: { type: 'object', properties: { decision: { type: 'string', enum: ['approved', 'rework'] }, comment: text } },
   },
@@ -24,6 +24,7 @@ const aRequestFields = (edit: boolean) => [
   { path: 'a_request.subject', component: 'core.text', label: { th: 'เรื่อง' }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, required: edit, layout: { desktop: { span: 12 } } },
   { path: 'a_request.detail', component: 'core.text', label: { th: 'รายละเอียด' }, config: { multiline: true }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 12 } } },
   { path: 'a_request.amount_thb', component: 'core.number', label: { th: 'งบประมาณ (บาท)' }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, required: edit, layout: { desktop: { span: 6 } } },
+  { path: 'a_request.quotes', component: 'doc.file', label: { th: 'ใบเสนอราคา (PDF/รูปภาพ)' }, config: { accept: ['application/pdf', 'image/png', 'image/jpeg'], maxSizeMb: 10 }, access: edit ? { team_a: 'edit' } : { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 12 } } },
 ];
 
 export const scenarioAScreens: Record<string, ScreenBody> = {

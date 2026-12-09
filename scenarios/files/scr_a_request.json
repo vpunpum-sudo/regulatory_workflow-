@@ -4,7 +4,7 @@
   "key": "scr_a_request",
   "name": "A: ยื่นคำขอ",
   "version": 1,
-  "checksum": "sha256:0fd79cf29c317ac5e458539eb1e4215d25cfc759dc8f4a97267f968edfb67143",
+  "checksum": "sha256:01f7526b7317738fbd3d7493281d008fb5c364589d2077483929322d0e3d8691",
   "body": {
     "nodeId": "a_request",
     "dataSchema": {
@@ -23,6 +23,12 @@
             "amount_thb": {
               "type": "number",
               "minimum": 0
+            },
+            "quotes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         },
@@ -106,6 +112,29 @@
         "layout": {
           "desktop": {
             "span": 6
+          }
+        }
+      },
+      {
+        "path": "a_request.quotes",
+        "component": "doc.file",
+        "label": {
+          "th": "ใบเสนอราคา (PDF/รูปภาพ)"
+        },
+        "config": {
+          "accept": [
+            "application/pdf",
+            "image/png",
+            "image/jpeg"
+          ],
+          "maxSizeMb": 10
+        },
+        "access": {
+          "team_a": "edit"
+        },
+        "layout": {
+          "desktop": {
+            "span": 12
           }
         }
       }
