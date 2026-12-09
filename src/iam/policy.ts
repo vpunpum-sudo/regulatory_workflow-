@@ -11,6 +11,7 @@ export type Action =
   | 'workflow.read' | 'workflow.edit' | 'workflow.publish'
   | 'task.read' | 'task.claim' | 'task.complete' | 'task.reassign'
   | 'instance.start'
+  | 'data.read' | 'data.manage'
   | 'iam.manage' | 'audit.read';
 
 export interface Resource {
@@ -58,6 +59,14 @@ export function decide(p: Principal, action: Action, r: Resource): Decision {
       if (r.team && p.teams.has(r.team)) return { allow: true, reason: `member of ${r.team}` };
       return { allow: false, reason: r.team ? `not a member of ${r.team}` : 'task has no assignee team' };
     }
+    case 'data.read':
+      return has('workflow_designer') || has('change_approver')
+        ? { allow: true, reason: 'designer or approver' } : { allow: false, reason: 'needs workflow_designer or change_approver' };
+    case 'data.manage':
+      // Shared data belongs to a team: a designer may change only what their team owns.
+      if (!has('workflow_designer')) return { allow: false, reason: 'needs workflow_designer' };
+      if (r.team && !p.teams.has(r.team)) return { allow: false, reason: `owned by ${r.team}` };
+      return { allow: true, reason: r.team ? `workflow_designer in ${r.team}` : 'workflow_designer' };
     case 'instance.start':
       return has('task_worker') ? { allow: true, reason: 'task_worker' } : { allow: false, reason: 'needs task_worker' };
     case 'task.reassign':

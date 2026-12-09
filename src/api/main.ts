@@ -6,6 +6,7 @@
  */
 import { createPool } from '../db/pool.js';
 import { ArtifactService } from '../design/artifacts.js';
+import { DataService } from '../data/service.js';
 import { OidcVerifier } from '../iam/oidc.js';
 import { PgExecutionBackend } from '../runtime/pg-backend.js';
 import { ComponentRegistry } from '../ui/registry.js';
@@ -18,8 +19,9 @@ import { S3Store } from '../files/s3.js';
 const db = createPool();
 const backend = new PgExecutionBackend(db);
 const registry = new ComponentRegistry();
-const artifacts = new ArtifactService(db, backend, registry);
-const screens = new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id));
+const data = new DataService(db);
+const artifacts = new ArtifactService(db, backend, registry, data);
+const screens = new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id), (ds) => data.options(ds));
 const inbox = new TaskInbox(db, backend, screens);
 // Attachments: S3-compatible storage (SeaweedFS in Dev/Test; S3_* variables, see .env.example).
 const store = S3Store.fromEnv();
@@ -30,6 +32,7 @@ const server = createApi({
   inbox,
   files: new FileService(db, store, inbox),
   artifacts,
+  data,
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
 });
 const port = Number(process.env.PORT ?? 3001);

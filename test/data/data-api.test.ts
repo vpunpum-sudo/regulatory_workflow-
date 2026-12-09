@@ -1,0 +1,146 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
+import { createApi } from '../../src/api/server.js';
+import type { Db } from '../../src/db/pool.js';
+import { DataService } from '../../src/data/service.js';
+import { ArtifactService } from '../../src/design/artifacts.js';
+import { Directory } from '../../src/iam/directory.js';
+import { OidcVerifier } from '../../src/iam/oidc.js';
+import { PgExecutionBackend } from '../../src/runtime/pg-backend.js';
+import { rebuildSchema, type ScreenBody } from '../../src/ui/designer.js';
+import { ComponentRegistry } from '../../src/ui/registry.js';
+import { SubmissionRejected, TaskScreenService } from '../../src/ui/task-screens.js';
+import { TaskInbox } from '../../src/work/inbox.js';
+import { freshDb } from '../helpers.js';
+
+const ISSUER = 'http://idp.test/realms/workflow-dev';
+let db: Db;
+let server: Server;
+let base: string;
+let data: DataService;
+let backend: PgExecutionBackend;
+let token: (user: string) => Promise<string>;
+const users: Record<string, [string[], string[]]> = {
+  dana: [['workflow_designer'], ['/org/platform']],
+  gus: [['workflow_designer'], ['/org/team_gis']],
+  erin: [['change_approver'], ['/org/platform']],
+  bob: [['task_worker'], ['/org/team_b']],
+};
+
+async function call(user: string, method: string, path: string, body?: unknown) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${await token(user)}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: (await res.json()) as any };
+}
+
+before(async () => {
+  db = await freshDb();
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'k', alg: 'RS256' };
+  token = (u) => new SignJWT({ preferred_username: u, groups: users[u]![1], roles: users[u]![0] })
+    .setProtectedHeader({ alg: 'RS256', kid: 'k' }).setSubject(`sub-${u}`).setIssuer(ISSUER).setAudience('workflow-api')
+    .setIssuedAt().setExpirationTime('5m').sign(privateKey);
+  const dir = new Directory(db);
+  await dir.ensureOrgUnit('org', 'Org');
+  for (const t of ['platform', 'team_gis', 'team_b']) await dir.ensureTeam(t, t, 'org');
+  backend = new PgExecutionBackend(db);
+  const registry = new ComponentRegistry();
+  data = new DataService(db);
+  const artifacts = new ArtifactService(db, backend, registry, data);
+  server = createApi({
+    db, backend, artifacts, data,
+    inbox: new TaskInbox(db, backend, new TaskScreenService(backend, registry, undefined, (ds) => data.options(ds))),
+    verifier: new OidcVerifier({ issuer: ISSUER, audience: 'workflow-api', keys: createLocalJWKSet({ keys: [jwk] }) }),
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(async () => {
+  await new Promise((r) => server.close(r));
+  await db.end();
+});
+
+const phone = { labelTh: 'เบอร์โทรลูกค้า', labelEn: 'Customer phone', dataType: 'string', classification: 'personal', ownerTeam: 'platform', description: 'เบอร์ติดต่อ (ข้อมูลส่วนบุคคล)' };
+
+test('Data Dictionary: designers of the owner team change entries; others read or are refused', async () => {
+  assert.equal((await call('bob', 'GET', '/api/data/fields')).status, 403, 'task workers do not browse the dictionary');
+  assert.equal((await call('dana', 'PUT', '/api/data/fields/customer.phone', phone)).status, 200);
+  assert.equal((await call('dana', 'PUT', '/api/data/fields/Bad%20Key', phone)).status, 422);
+  assert.equal((await call('dana', 'PUT', '/api/data/fields/customer.x', { ...phone, dataType: 'text' })).status, 422);
+  assert.equal((await call('gus', 'PUT', '/api/data/fields/customer.phone', { ...phone, ownerTeam: 'team_gis' })).status, 403, 'not the owner team');
+  assert.equal((await call('gus', 'PUT', '/api/data/fields/site.area', { ...phone, ownerTeam: 'platform' })).status, 403, 'cannot create for another team');
+  assert.equal((await call('gus', 'PUT', '/api/data/fields/site.location', { labelTh: 'พิกัดหน้างาน', dataType: 'geojson-point', classification: 'internal', ownerTeam: 'team_gis' })).status, 200);
+  const list = (await call('erin', 'GET', '/api/data/fields')).body;
+  assert.deepEqual(list.map((f: any) => [f.key, f.dataType, f.classification, f.ownerTeam]), [
+    ['customer.phone', 'string', 'personal', 'platform'], ['site.location', 'geojson-point', 'internal', 'team_gis'],
+  ]);
+  const audit = await db.query(`SELECT action FROM audit.log WHERE resource_type = 'data_dictionary' AND decision = 'info' ORDER BY id`);
+  assert.deepEqual(audit.rows.map((r) => r.action), ['data.field.create', 'data.field.create']);
+});
+
+test('Reference Data: records change from a date and keep their history', async () => {
+  const ds = { key: 'districts', name: 'เขต', recordSchema: { type: 'object', properties: { name: { type: 'string' }, province: { type: 'string' } }, required: ['name'] }, classification: 'public', ownerTeam: 'team_gis' };
+  assert.equal((await call('dana', 'POST', '/api/data/datasets', ds)).status, 403, 'dataset belongs to team_gis');
+  assert.equal((await call('gus', 'POST', '/api/data/datasets', { ...ds, recordSchema: { type: 'object', properties: { code: { type: 'string' } } } })).status, 422, 'needs a name to show');
+  assert.equal((await call('gus', 'POST', '/api/data/datasets', ds)).status, 200);
+  assert.equal((await call('gus', 'POST', '/api/data/datasets', ds)).status, 409);
+
+  const put = (code: string, body: unknown) => call('gus', 'PUT', `/api/data/datasets/districts/records/${code}`, body);
+  assert.equal((await put('BKK-01', { data: { name: 'พระนคร', province: 'กรุงเทพฯ' }, validFrom: '2026-01-01' })).status, 200);
+  assert.equal((await put('BKK-02', { data: { name: 'ดุสิต' }, validFrom: '2026-01-01' })).status, 200);
+  assert.equal((await put('BKK-03', { data: { province: 'กรุงเทพฯ' } })).status, 422, 'record must match the schema');
+  assert.equal((await call('dana', 'PUT', '/api/data/datasets/districts/records/BKK-09', { data: { name: 'x' } })).status, 403);
+  // Renamed from 2027; retired from 2028.
+  assert.equal((await put('BKK-02', { data: { name: 'ดุสิต (ใหม่)' }, validFrom: '2027-01-01' })).status, 200);
+  assert.equal((await put('BKK-02', { data: null, validFrom: '2028-01-01' })).status, 200);
+  assert.equal((await put('BKK-02', { data: { name: 'ย้อนหลัง' }, validFrom: '2026-06-01' })).status, 409, 'later versions exist');
+
+  const on = async (day: string) => (await call('erin', 'GET', `/api/data/datasets/districts/records?on=${day}`)).body.map((r: any) => `${r.code}:${r.data.name}`);
+  assert.deepEqual(await on('2026-12-09'), ['BKK-01:พระนคร', 'BKK-02:ดุสิต']);
+  assert.deepEqual(await on('2027-03-01'), ['BKK-01:พระนคร', 'BKK-02:ดุสิต (ใหม่)']);
+  assert.deepEqual(await on('2028-03-01'), ['BKK-01:พระนคร']);
+  const all = (await call('erin', 'GET', '/api/data/datasets/districts/records?all=true')).body;
+  assert.deepEqual(all.filter((r: any) => r.code === 'BKK-02').map((r: any) => [r.validFrom, r.validTo]), [['2026-01-01', '2027-01-01'], ['2027-01-01', '2028-01-01']]);
+  assert.deepEqual([...(await data.options(['districts'], '2027-03-01')).get('districts')!], [{ value: 'BKK-02', label: 'ดุสิต (ใหม่)' }, { value: 'BKK-01', label: 'พระนคร' }]);
+});
+
+test('screens: dictionary links must match the data type; dropdowns take current reference records', async () => {
+  const body: ScreenBody = {
+    nodeId: 'a_request',
+    dataSchema: {},
+    fields: [
+      { path: 'a_request.phone', component: 'core.text', dictionaryKey: 'customer.phone', label: { th: 'เบอร์โทร' }, access: { team_b: 'edit' }, layout: { desktop: { span: 6 } } },
+      { path: 'a_request.district', component: 'core.select', label: { th: 'เขต' }, config: { reference: 'districts' }, access: { team_b: 'edit' }, required: true, layout: { desktop: { span: 6 } } },
+    ],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_b'] }],
+  };
+  const screen = { ...body, dataSchema: rebuildSchema(body) };
+  const create = async (key: string, b: ScreenBody) => (await call('dana', 'POST', '/api/artifacts', { kind: 'screen', key, name: key, ownerTeam: 'platform', body: b })).body.id;
+  const problems = async (id: string) => (await call('dana', 'POST', `/api/versions/${id}/validate`)).body.problems;
+  assert.deepEqual(await problems(await create('scr_ok', screen)), []);
+  const wrongType = { ...screen, fields: screen.fields.map((f, i) => (i === 0 ? { ...f, dictionaryKey: 'site.location' } : f)) };
+  assert.match((await problems(await create('scr_bad_type', wrongType))).join('\n'), /holds string data, but dictionary "site.location" is geojson-point/);
+  const unknown = { ...screen, fields: screen.fields.map((f, i) => (i === 0 ? { ...f, dictionaryKey: 'nope' } : { ...f, config: { reference: 'nope' } })) };
+  assert.match((await problems(await create('scr_bad_refs', unknown))).join('\n'), /"nope" is not in the Data Dictionary[\s\S]*reference dataset "nope" does not exist/);
+
+  // At run time the dropdown shows today's districts and the server accepts only those codes.
+  const svc = new TaskScreenService(backend, new ComponentRegistry(), undefined, (ds) => data.options(ds));
+  const graph = { nodes: [{ id: 'start', type: 'start' as const }, { id: 'a_request', type: 'task' as const, assignee: 'team_b' }, { id: 'end', type: 'end' as const }],
+    edges: [{ id: 'e1', from: 'start', to: 'a_request' }, { id: 'e2', from: 'a_request', to: 'end' }] };
+  const { definitionId } = await backend.publish('ref_demo', graph);
+  svc.bind(definitionId, { ...screen, key: 'scr_ok', version: 1 });
+  const inst = await backend.start(definitionId, {}, 'bob');
+  const task = (await backend.listTasks(inst.id))[0]!;
+  const view = await svc.open(task.id, 'team_b');
+  assert.deepEqual((view.fields[1]!.config.options as any[]).map((o) => o.value), ['BKK-02', 'BKK-01']);
+  await assert.rejects(svc.submit(task.id, 'bob', 'team_b', { a_request: { district: 'BKK-99' } }),
+    (e: unknown) => e instanceof SubmissionRejected && e.errors.some((x) => x.path === 'a_request.district' && x.code === 'invalid'));
+  await svc.submit(task.id, 'bob', 'team_b', { a_request: { district: 'BKK-01', phone: '021234567' } });
+  assert.equal((await backend.getInstance(inst.id)).status, 'completed');
+});

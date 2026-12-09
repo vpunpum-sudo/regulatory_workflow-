@@ -156,3 +156,17 @@
   - `npm test` 188/188 ผ่าน
   - `scripts/e2e.sh` ผ่านครบ
 - จุดเริ่มงานถัดไป: ผู้ใช้อนุมัติปิด Phase 3 แล้ว — เริ่ม Phase 4 (Data Mapping & Integration)
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 17)
+- Phase / งาน: Phase 4 — แผนงาน, Data Dictionary, Reference Data
+- สิ่งที่ทำ:
+  - เอกสาร: `docs/phase4/00-plan.md`, `01-shared-data.md`
+  - Migration `010_data.sql`, `src/data/` (service, checks)
+  - API `/api/data/*`, หน้า "ข้อมูลกลาง", ผูกช่องหน้าจอกับพจนานุกรม
+  - Dropdown จากข้อมูลอ้างอิง
+  - แก้ Spec D14 เป็น JSON Logic ตามที่ผู้ใช้เลือก
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 191/191 ผ่าน
+  - `scripts/data-e2e.ts` ผ่าน
+- จุดเริ่มงานถัดไป: Mapping + Expression + Lineage

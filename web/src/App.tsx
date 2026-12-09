@@ -5,6 +5,7 @@ import { currentUser, userManager } from './auth';
 import { Builder } from './pages/Builder';
 import { Inbox } from './pages/Inbox';
 import { Reviews } from './pages/Reviews';
+import { SharedData } from './pages/SharedData';
 import { useLocale } from './locale';
 
 interface Me { username: string; roles: string[]; teams: string[] }
@@ -54,6 +55,7 @@ export function App() {
         <nav>
           <a href="#/inbox" className={page === 'inbox' ? 'active' : ''}>งานของฉัน</a>
           {can('workflow_designer') && <a href="#/builder" className={page === 'builder' ? 'active' : ''}>ออกแบบ Workflow</a>}
+          {(can('workflow_designer') || can('change_approver')) && <a href="#/data" className={page === 'data' ? 'active' : ''}>ข้อมูลกลาง</a>}
           {can('change_approver') && <a href="#/reviews" className={page === 'reviews' ? 'active' : ''}>รออนุมัติ</a>}
         </nav>
         <span className="who">
@@ -70,6 +72,7 @@ export function App() {
         {page === 'inbox' && <Inbox />}
         {page === 'builder' && <Builder versionId={hash.split('/')[2]} />}
         {page === 'reviews' && <Reviews />}
+        {page === 'data' && <SharedData />}
       </main>
     </div>
   );

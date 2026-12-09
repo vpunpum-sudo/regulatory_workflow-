@@ -5,6 +5,8 @@
  *   npm run migrate && npx tsx scripts/dev-seed.ts
  */
 import { createPool } from '../src/db/pool.js';
+import type { Classification, DataType } from '../src/data/checks.js';
+import { DataService } from '../src/data/service.js';
 import { ArtifactService, type ScreenBody } from '../src/design/artifacts.js';
 import { Directory } from '../src/iam/directory.js';
 import { PgExecutionBackend } from '../src/runtime/pg-backend.js';
@@ -45,6 +47,29 @@ try {
     });
     await svc.review(approver, await svc.submit(designer, wf.id, 'งานติดตั้งสาย v1'), 'approve');
     console.log('seed: published screens scr_request, scr_design and workflow engineering');
+  }
+  // Shared data (Phase 4): a few dictionary entries and a reference dataset of districts (synthetic).
+  const seeded = await db.query(`SELECT 1 FROM design.data_dictionary_fields LIMIT 1`);
+  if (!seeded.rowCount) {
+    const data = new DataService(db);
+    const steward = (await dir.signIn({ subject: 'seed:data', username: 'seed.data', email: null, name: 'Seed data', groups: ['/org/platform'], roles: ['workflow_designer'] })).principal;
+    const entries: Array<[string, string, string, DataType, Classification, string]> = [
+      ['customer.name', 'ชื่อลูกค้า', 'Customer name', 'string', 'personal', 'ชื่อบุคคลหรือนิติบุคคลที่ขอใช้บริการ'],
+      ['customer.phone', 'เบอร์โทรลูกค้า', 'Customer phone', 'string', 'personal', 'เบอร์ติดต่อ 9–10 หลัก'],
+      ['site.location', 'พิกัดติดตั้ง', 'Site location', 'geojson-point', 'internal', 'จุดติดตั้ง (WGS84)'],
+      ['design.route_length_m', 'ความยาวแนวสาย (ม.)', 'Route length (m)', 'number', 'internal', 'ความยาวที่ออกแบบ หน่วยเมตร'],
+    ];
+    for (const [key, labelTh, labelEn, dataType, classification, description] of entries) {
+      await data.putField(steward, { key, labelTh, labelEn, dataType, format: null, classification, ownerTeam: 'platform', description });
+    }
+    await data.createDataset(steward, {
+      key: 'districts', name: 'เขต (ตัวอย่าง)', labelField: 'name', classification: 'public', ownerTeam: 'platform',
+      recordSchema: { type: 'object', properties: { name: { type: 'string' }, province: { type: 'string' } }, required: ['name'], additionalProperties: false },
+    });
+    for (const [code, name] of [['BKK-01', 'พระนคร'], ['BKK-02', 'ดุสิต'], ['BKK-03', 'หนองจอก']]) {
+      await data.putRecord(steward, 'districts', code!, { name: name!, province: 'กรุงเทพมหานคร' }, '2026-01-01');
+    }
+    console.log('seed: data dictionary (4 entries) and reference dataset districts');
   }
 } finally {
   await db.end();

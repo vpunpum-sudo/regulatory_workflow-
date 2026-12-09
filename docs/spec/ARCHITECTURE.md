@@ -123,7 +123,7 @@ Builder ของเราแปลง Graph เป็น BPMN 2.0 แล้ว�
 | Form Engine | Renderer ของเราเองบน JSON Schema + UI Schema (อ้างแนวคิด JSON Forms/RJSF) | MIT / Apache-2.0 | ควบคุม Permission/Layout/Component Registry ได้ | ใช้ JSON Forms ตรง ๆ |
 | Layout Builder | react-grid-layout + dnd-kit | MIT | Responsive Grid ตาม C3 | Puck (MIT) |
 | Validation | Ajv (JSON Schema) + Zod (ภายใน) | MIT | Schema เดียวใช้ทั้ง Client/Server/AI | — |
-| Expression | JSONata (Mapping) + JSON Logic (Condition) | MIT | ไม่ต้องรันโค้ดอิสระ, Sandboxed โดยธรรมชาติ | CEL |
+| Expression | JSON Logic ทั้ง Mapping, Condition และ Computed Field (ผู้ใช้ยืนยัน 9 ธ.ค. 2569) | MIT | ภาษาเดียวทั้งระบบ, เป็น JSON ล้วน ตรวจชนิดตอนออกแบบได้, ไม่ต้องรันโค้ดอิสระ | JSONata, CEL |
 | Backend | Node.js 22 LTS + TypeScript, Fastify | MIT | ภาษาเดียวกับ Frontend + Prototype | NestJS |
 | DB Access | Kysely หรือ SQL ตรง | MIT | ควบคุม SQL/Lock ได้ละเอียด (สำคัญสำหรับ Engine) | Drizzle (Apache-2.0) |
 | Database | PostgreSQL 16+ | PostgreSQL License | JSONB, Transaction, SKIP LOCKED, Partition | — |
