@@ -6,7 +6,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
     "migrate": "tsx src/db/migrate.ts",
-    "worker": "tsx src/runtime/worker-main.ts"
+    "worker": "tsx src/runtime/worker-main.ts",
+    "api": "tsx src/api/main.ts"
   },
   "repository": {
     "type": "git",

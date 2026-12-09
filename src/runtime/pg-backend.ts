@@ -25,6 +25,8 @@ const toTask = (r: Row): TaskView => ({
   slaState: r.sla_state,
   output: r.output,
   completedBy: r.completed_by,
+  assigneeTeam: r.assignee_team ?? null,
+  dueAt: r.due_at ?? null,
 });
 
 /** Instance row locked for the rest of the transaction, with its graph. */
@@ -222,8 +224,8 @@ export class PgExecutionBackend implements ExecutionBackend {
       case 'task': {
         const dueAt = n.slaMs !== undefined ? new Date(now.getTime() + n.slaMs) : null;
         const res = await tx.query(
-          'INSERT INTO rt.tasks (instance_id, token_id, node_id, due_at) VALUES ($1, $2, $3, $4) RETURNING id',
-          [inst.id, token.id, n.id, dueAt],
+          'INSERT INTO rt.tasks (instance_id, token_id, node_id, due_at, assignee_team) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+          [inst.id, token.id, n.id, dueAt, n.assignee ?? null],
         );
         const taskId = res.rows[0]!.id;
         await this.event(tx, inst.id, 'task.created', n.id, actor, { taskId, assignee: n.assignee ?? null });
