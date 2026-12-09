@@ -30,7 +30,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build:web
       - name: Start Dev/Test Keycloak and Mailpit for integration tests
-        run: POSTGRES_PORT=5433 docker compose up -d --wait keycloak mail
+        run: POSTGRES_PORT=5433 docker compose up -d --wait keycloak mail objects
       - run: npm test
         env:
           KEYCLOAK_URL: http://localhost:8080
@@ -53,7 +53,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Start Dev/Test Postgres, Keycloak and Mailpit
-        run: docker compose up -d --wait postgres keycloak mail
+        run: docker compose up -d --wait postgres keycloak mail objects
       - run: npm run migrate && npm run seed
       - run: scripts/e2e.sh e2e-shots
       - if: always()

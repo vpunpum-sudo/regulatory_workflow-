@@ -153,6 +153,19 @@ export class TaskInbox {
     return this.screens.open(taskId, t.team_key!);
   }
 
+  /** The screen of a task the user has claimed and may complete (for uploads before submitting). */
+  async openClaimed(p: Principal, taskId: string): Promise<{ projection: ScreenProjection; instanceId: string }> {
+    const t = await this.authorize(p, 'task.complete', taskId);
+    if (t.claimed_by !== p.userId) throw new ConflictError('claim the task before attaching files');
+    return { projection: await this.screens.open(taskId, t.team_key!), instanceId: t.instance_id };
+  }
+
+  /** The screen of a task the user may read, with its instance. */
+  async openWithInstance(p: Principal, taskId: string): Promise<{ projection: ScreenProjection; instanceId: string; claimedBy: string | null }> {
+    const t = await this.authorize(p, 'task.read', taskId);
+    return { projection: await this.screens.open(taskId, t.team_key!), instanceId: t.instance_id, claimedBy: t.claimed_by };
+  }
+
   /** Submit through the screen; only the claimant may complete. */
   async complete(p: Principal, taskId: string, payload: Record<string, unknown>) {
     const t = await this.authorize(p, 'task.complete', taskId);

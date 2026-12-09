@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { api, ApiError } from '../api';
-import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
+import { useEffect, useMemo, useState } from 'react';
+import { api, ApiError, download, upload } from '../api';
+import { ScreenRenderer, screenCss, type FileApi } from '../../../src/ui/renderer';
 import { ComponentRegistry } from '../../../src/ui/registry';
 import type { ScreenProjection } from '../../../src/ui/types';
 
@@ -90,6 +90,11 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
     api<Comment[]>('GET', `/api/tasks/${item.taskId}/comments`).then(setComments).catch(() => undefined);
   };
   useEffect(load, [item.taskId]);
+  const files = useMemo<FileApi>(() => ({
+    list: () => api('GET', `/api/tasks/${item.taskId}/files`),
+    upload: (field, file) => upload(`/api/tasks/${item.taskId}/files?field=${encodeURIComponent(field)}&name=${encodeURIComponent(file.name)}`, file),
+    open: async (id) => URL.createObjectURL(await download(`/api/tasks/${item.taskId}/files/${id}`)),
+  }), [item.taskId]);
 
   const submit = async (form: HTMLFormElement) => {
     const data: Record<string, any> = {};
@@ -98,7 +103,7 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
       if (!el) continue;
       if (el instanceof HTMLInputElement && el.type === 'checkbox') setPath(data, f.path, el.checked);
       else if (el instanceof HTMLInputElement && el.type === 'number') { if (el.value !== '') setPath(data, f.path, Number(el.value)); }
-      else if (el instanceof HTMLInputElement && el.type === 'file') { if (el.files?.length) setPath(data, f.path, [...el.files].map((x) => x.name)); }
+      else if (el instanceof HTMLInputElement && el.dataset.kind === 'file-ids') setPath(data, f.path, JSON.parse(el.value));
       else if (el.value !== '') setPath(data, f.path, el.value);
     }
     try {
@@ -123,7 +128,7 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
       {errors.length > 0 && <ul className="error">{errors.map((e) => <li key={e.path}><code>{e.path}</code>: {e.message}</li>)}</ul>}
       {screen && (
         <div onSubmit={(e) => { e.preventDefault(); submit(e.target as HTMLFormElement); }}>
-          <ScreenRenderer projection={screen} registry={registry} />
+          <ScreenRenderer projection={screen} registry={registry} files={files} />
         </div>
       )}
       <h4>ความคิดเห็น</h4>
