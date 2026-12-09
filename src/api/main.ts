@@ -21,6 +21,7 @@ const server = createApi({
   db,
   backend,
   inbox: new TaskInbox(db, backend, screens),
+  artifacts,
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
 });
 const port = Number(process.env.PORT ?? 3001);

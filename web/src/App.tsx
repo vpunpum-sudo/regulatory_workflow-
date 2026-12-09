@@ -1,0 +1,70 @@
+import { useEffect, useState } from 'react';
+import type { User } from 'oidc-client-ts';
+import { api } from './api';
+import { currentUser, userManager } from './auth';
+import { Builder } from './pages/Builder';
+import { Inbox } from './pages/Inbox';
+import { Reviews } from './pages/Reviews';
+
+interface Me { username: string; roles: string[]; teams: string[] }
+
+function useHash(): string {
+  const [hash, setHash] = useState(window.location.hash || '#/inbox');
+  useEffect(() => {
+    const on = () => setHash(window.location.hash || '#/inbox');
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  return hash;
+}
+
+export function App() {
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [me, setMe] = useState<Me | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const hash = useHash();
+
+  useEffect(() => {
+    currentUser().then(setUser).catch((e) => setError(String(e)));
+  }, []);
+  useEffect(() => {
+    if (user) api<Me>('GET', '/api/me').then(setMe).catch((e) => setError(e.message));
+  }, [user]);
+
+  if (user === undefined) return <p className="pad">กำลังโหลด…</p>;
+  if (!user) {
+    return (
+      <main className="login">
+        <h1>Workflow Platform</h1>
+        <p className="muted">สภาพแวดล้อม Dev/Test · ข้อมูลสังเคราะห์เท่านั้น</p>
+        <button className="primary" onClick={() => userManager.signinRedirect()}>เข้าสู่ระบบ</button>
+        {error && <p className="error">{error}</p>}
+      </main>
+    );
+  }
+
+  const can = (r: string) => me?.roles.includes(r) || me?.roles.includes('platform_admin');
+  const page = hash.split('/')[1] ?? 'inbox';
+  return (
+    <div className="shell">
+      <header>
+        <strong>Workflow Platform</strong>
+        <nav>
+          <a href="#/inbox" className={page === 'inbox' ? 'active' : ''}>งานของฉัน</a>
+          {can('workflow_designer') && <a href="#/builder" className={page === 'builder' ? 'active' : ''}>ออกแบบ Workflow</a>}
+          {can('change_approver') && <a href="#/reviews" className={page === 'reviews' ? 'active' : ''}>รออนุมัติ</a>}
+        </nav>
+        <span className="who">
+          {me?.username} {me?.teams.length ? `· ${me.teams.join(', ')}` : ''}
+          <button onClick={() => userManager.signoutRedirect()}>ออกจากระบบ</button>
+        </span>
+      </header>
+      {error && <p className="error pad">{error}</p>}
+      <main>
+        {page === 'inbox' && <Inbox />}
+        {page === 'builder' && <Builder versionId={hash.split('/')[2]} />}
+        {page === 'reviews' && <Reviews />}
+      </main>
+    </div>
+  );
+}

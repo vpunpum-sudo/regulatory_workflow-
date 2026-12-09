@@ -8,6 +8,8 @@ import { ForbiddenError, Policy } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected } from '../ui/task-screens.js';
 import type { TaskInbox } from '../work/inbox.js';
+import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/artifacts.js';
+import { describeDiff, diffGraphs } from '../ai/changeset.js';
 
 /**
  * HTTP API (Phase 2). Every request carries an OIDC bearer token; the principal is synced from
@@ -20,6 +22,7 @@ export interface ApiDeps {
   verifier: TokenVerifier;
   inbox: TaskInbox;
   backend: ExecutionBackend;
+  artifacts?: ArtifactService;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -38,7 +41,7 @@ export function createApi(deps: ApiDeps): Server {
   const route = (method: string, path: string, h: Handler) =>
     routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h]);
 
-  route('GET', '/api/me', async ({ p }) => ({ username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort() }));
+  route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort() }));
   route('GET', '/api/tasks', async ({ p, query }) => (query.get('view') === 'team' ? deps.inbox.team(p) : deps.inbox.mine(p)));
   route('GET', '/api/tasks/:id/screen', async ({ p, params }) => deps.inbox.open(p, params.id!));
   route('POST', '/api/tasks/:id/claim', async ({ p, params }) => (await deps.inbox.claim(p, params.id!), { ok: true }));
@@ -66,6 +69,78 @@ export function createApi(deps: ApiDeps): Server {
     });
     return { instanceId: inst.id, status: inst.status };
   });
+
+  const a = deps.artifacts;
+  if (a) {
+    const kind = (v: string | undefined): ArtifactKind => {
+      if (v !== 'workflow' && v !== 'screen') throw new ValidationError('kind must be workflow or screen');
+      return v;
+    };
+    route('GET', '/api/artifacts', async ({ p, query }) => {
+      await policy.enforce(p, 'workflow.read', { type: 'artifact' });
+      const { rows } = await deps.db.query(
+        `SELECT a.kind, a.key, a.name, t.key AS owner_team,
+                (SELECT max(version) FROM design.artifact_versions v WHERE v.artifact_id = a.id AND v.status = 'published') AS published_version,
+                (SELECT row_to_json(x) FROM (SELECT v.id, v.version, v.status FROM design.artifact_versions v
+                   WHERE v.artifact_id = a.id ORDER BY v.version DESC LIMIT 1) x) AS latest
+           FROM design.artifacts a JOIN iam.teams t ON t.id = a.owner_team_id
+          WHERE ($1::text IS NULL OR a.kind = $1) ORDER BY a.kind, a.key`,
+        [query.get('kind')],
+      );
+      return rows;
+    });
+    route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), str(body, 'key'), str(body, 'name'), str(body, 'ownerTeam'), obj(body, 'body') as never));
+    route('POST', '/api/artifacts/import', async ({ p, body }) => a.import(p, obj(body, 'file') as unknown as ExportedVersion, str(body, 'ownerTeam')));
+    route('POST', '/api/artifacts/:kind/:key/drafts', async ({ p, params }) => a.newDraft(p, kind(params.kind), params.key!));
+    route('GET', '/api/versions/:id', async ({ p, params }) => {
+      const v = await a.get(params.id!);
+      await policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
+      const lock = await deps.db.query(
+        `SELECT u.username, l.expires_at FROM design.draft_locks l JOIN iam.users u ON u.id = l.locked_by
+          WHERE l.artifact_id = $1 AND l.expires_at > now()`, [v.artifactId]);
+      return { ...v, lock: lock.rows[0] ?? null };
+    });
+    route('PUT', '/api/versions/:id', async ({ p, params, body }) => {
+      if (!Number.isInteger(body?.rowVersion)) throw new ValidationError('body.rowVersion is required');
+      return a.saveDraft(p, params.id!, obj(body, 'body') as never, body.rowVersion);
+    });
+    route('POST', '/api/versions/:id/lock', async ({ p, params }) => (await a.acquireLock(p, params.id!), { ok: true }));
+    route('DELETE', '/api/versions/:id/lock', async ({ p, params }) => (await a.releaseLock(p, params.id!), { ok: true }));
+    route('POST', '/api/versions/:id/validate', async ({ p, params }) => {
+      const v = await a.get(params.id!);
+      await policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
+      return { problems: await a.validate(params.id!) };
+    });
+    route('POST', '/api/versions/:id/submit', async ({ p, params, body }) => ({ changeRequestId: await a.submit(p, params.id!, str(body, 'title')) }));
+    route('GET', '/api/versions/:id/export', async ({ p, params }) => a.export(p, params.id!));
+    route('GET', '/api/change-requests', async ({ p }) => {
+      await policy.enforce(p, 'workflow.read', { type: 'change_request' });
+      const { rows } = await deps.db.query(
+        `SELECT c.id, c.title, c.source, c.status, c.created_at, u.username AS requested_by,
+                a.kind, a.key, v.version, v.id AS version_id
+           FROM design.change_requests c JOIN iam.users u ON u.id = c.requested_by
+           JOIN design.artifact_versions v ON v.id = c.artifact_version_id JOIN design.artifacts a ON a.id = v.artifact_id
+          WHERE c.status = 'open' ORDER BY c.created_at`);
+      return rows;
+    });
+    route('GET', '/api/change-requests/:id/diff', async ({ p, params }) => {
+      await policy.enforce(p, 'workflow.read', { type: 'change_request', id: params.id });
+      const cr = await deps.db.query<{ artifact_version_id: string }>('SELECT artifact_version_id FROM design.change_requests WHERE id = $1', [params.id]);
+      if (!cr.rowCount) throw new NotFoundError('change request not found');
+      const v = await a.get(cr.rows[0]!.artifact_version_id);
+      const prev = await deps.db.query<{ body: any }>(
+        `SELECT body FROM design.artifact_versions WHERE artifact_id = $1 AND status IN ('published', 'archived') AND version < $2 ORDER BY version DESC LIMIT 1`,
+        [v.artifactId, v.version]);
+      if (v.kind !== 'workflow') return { lines: prev.rowCount ? ['~ แก้ไขหน้าจอ (ดูแบบเต็ม)'] : ['+ หน้าจอใหม่'] };
+      const before = prev.rows[0]?.body?.graph ?? { nodes: [], edges: [] };
+      return { lines: describeDiff(diffGraphs(before, (v.body as { graph: never }).graph)) };
+    });
+    route('POST', '/api/change-requests/:id/review', async ({ p, params, body }) => {
+      const d = body?.decision;
+      if (d !== 'approve' && d !== 'reject') throw new ValidationError('decision must be approve or reject');
+      return a.review(p, params.id!, d, typeof body?.comment === 'string' ? body.comment : undefined);
+    });
+  }
 
   async function principal(req: IncomingMessage): Promise<Principal> {
     const token = bearerToken(req.headers.authorization);
@@ -97,7 +172,7 @@ export function createApi(deps: ApiDeps): Server {
       }
       if (!handler) return send(res, pathKnown ? 405 : 404, { error: pathKnown ? 'method not allowed' : 'not found' });
       const p = await principal(req);
-      const body = req.method === 'POST' ? await readJson(req) : undefined;
+      const body = req.method === 'POST' || req.method === 'PUT' ? await readJson(req) : undefined;
       send(res, 200, await handler({ p, params, body, query: url.searchParams }));
     } catch (err) {
       const [status, code] =
@@ -116,6 +191,12 @@ export function createApi(deps: ApiDeps): Server {
       }, status === 401 ? { 'www-authenticate': 'Bearer' } : {});
     }
   });
+}
+
+function obj(body: any, key: string): Record<string, unknown> {
+  const v = body?.[key];
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ValidationError(`body.${key} must be an object`);
+  return v;
 }
 
 function str(body: any, key: string): string {

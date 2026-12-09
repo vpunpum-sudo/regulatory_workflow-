@@ -3,11 +3,14 @@
   "version": "1.0.0",
   "description": "Regulatory workflow engine with state persisted in PostgreSQL",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
     "migrate": "tsx src/db/migrate.ts",
     "worker": "tsx src/runtime/worker-main.ts",
-    "api": "tsx src/api/main.ts"
+    "api": "tsx src/api/main.ts",
+    "web": "vite --config web/vite.config.ts",
+    "build:web": "vite build --config web/vite.config.ts",
+    "seed": "tsx scripts/dev-seed.ts"
   },
   "repository": {
     "type": "git",
@@ -20,10 +23,12 @@
   "homepage": "https://github.com/vpunpum-sudo/regulatory_workflow-#readme",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
+    "@xyflow/react": "^13.0.3",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "jose": "^6.3.1",
     "json-logic-js": "^2.0.5",
+    "oidc-client-ts": "^3.5.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -34,9 +39,11 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "fast-check": "^4.11.0",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
   },
   "type": "module",
   "private": true,
