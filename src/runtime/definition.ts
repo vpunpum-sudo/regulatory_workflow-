@@ -72,7 +72,54 @@ export function validateGraph(graph: WorkflowGraph): void {
     for (const n of graph.nodes) if (!seen.has(n.id)) problems.push(`node "${n.id}" is unreachable`);
   }
 
+  problems.push(...exclusiveIntoJoinProblems(graph));
+
   if (problems.length) throw new ValidationError(`invalid workflow graph:\n- ${problems.join('\n- ')}`);
+}
+
+/**
+ * A join with policy "all" waits for a token on every incoming edge. If two of its incoming edges
+ * lie on different branches of the same exclusive choice, only one of them can ever carry a token
+ * and the instance waits forever. Found by the property-based test (Phase 2): such branches must
+ * first meet in a merge (an exclusive gateway with a single default edge) before the join.
+ *
+ * For each incoming edge we walk backwards, stopping at parallel splits, joins and start, and
+ * record every exclusive choice we pass with the branch (outgoing edge) we came from.
+ */
+function exclusiveIntoJoinProblems(graph: WorkflowGraph): string[] {
+  const problems: string[] = [];
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const choiceBranches = (edge: WorkflowEdge): Map<string, string> => {
+    const found = new Map<string, string>();
+    const seen = new Set<string>();
+    const stack: WorkflowEdge[] = [edge];
+    while (stack.length) {
+      const e = stack.pop()!;
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      const src = byId.get(e.from);
+      if (!src) continue;
+      if (src.type === 'exclusive' && outgoing(graph, src.id).length > 1 && !found.has(src.id)) found.set(src.id, e.id);
+      if (src.type === 'parallel' || src.type === 'join' || src.type === 'start') continue;
+      stack.push(...incoming(graph, src.id));
+    }
+    return found;
+  };
+  for (const j of graph.nodes) {
+    if (j.type !== 'join' || j.policy !== 'all') continue;
+    const inc = incoming(graph, j.id).map((e) => ({ e, choices: choiceBranches(e) }));
+    for (let a = 0; a < inc.length; a++) {
+      for (let b = a + 1; b < inc.length; b++) {
+        for (const [x, viaA] of inc[a]!.choices) {
+          const viaB = inc[b]!.choices.get(x);
+          if (viaB !== undefined && viaB !== viaA) {
+            problems.push(`join "${j.id}" (all) waits on edges "${inc[a]!.e.id}" and "${inc[b]!.e.id}", which are alternative branches of exclusive "${x}"; merge them before the join`);
+          }
+        }
+      }
+    }
+  }
+  return problems;
 }
 
 export function outgoing(graph: WorkflowGraph, nodeId: string): WorkflowEdge[] {

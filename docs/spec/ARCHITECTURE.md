@@ -164,6 +164,7 @@ Builder ของเราแปลง Graph เป็น BPMN 2.0 แล้ว�
 - Join Policy: `all`, `any`, `n_of_m`, พร้อม Merge Rule ของข้อมูล (by-namespace ต่อ Branch → ไม่ทับกัน)
 - Return-for-revision: กำหนดต่อ Approval Node ว่าส่งกลับ Node ใด และนโยบายต่อ Branch ที่ยังค้าง: `cancel_siblings` (ค่าเริ่มต้น) หรือ `keep_siblings`
 - Loop Guard: จำนวนรอบสูงสุดต่อ Node (ค่าเริ่มต้น 20) กัน Loop ไม่รู้จบ
+- **[อนุมัติ: พบจาก Property-based Test, Phase 2]** Join แบบ `all` ห้ามรับ Edge ที่มาจากทางเลือกต่างกันของ Exclusive Gateway เดียวกันโดยตรง (Instance จะรอตลอดไป) ต้องรวมทางเลือกด้วย Merge (Exclusive ที่มี Default Edge เดียว) ก่อนเข้า Join — `validateGraph` ปฏิเสธตั้งแต่ตอนออกแบบ
 
 ### 5.4 Version & Migration
 - Instance อ้าง `release_id` (Release Bundle ที่ตรึง Workflow + Screens + Mapping + Connector Version)

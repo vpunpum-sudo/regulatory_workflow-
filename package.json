@@ -5,7 +5,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
-    "migrate": "tsx src/db/migrate.ts"
+    "migrate": "tsx src/db/migrate.ts",
+    "worker": "tsx src/runtime/worker-main.ts"
   },
   "repository": {
     "type": "git",
@@ -31,6 +32,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "fast-check": "^4.11.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
