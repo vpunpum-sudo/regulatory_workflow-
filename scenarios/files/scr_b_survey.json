@@ -4,7 +4,7 @@
   "key": "scr_b_survey",
   "name": "B: สำรวจหน้างาน",
   "version": 1,
-  "checksum": "sha256:ab7a0bb78e28a69ebcb97f95d47b8c235eef0a246bc594be71cb6ba78bc939b7",
+  "checksum": "sha256:453b04b17a675f4d8065769513ee038189a7a286ac27b6469a99986b31d95b53",
   "body": {
     "nodeId": "d_survey",
     "dataSchema": {
@@ -199,6 +199,9 @@
         "component": "core.number",
         "label": {
           "th": "ระยะจากจุดเชื่อม (ม.)"
+        },
+        "config": {
+          "min": 0
         },
         "access": {
           "team_d": "edit"

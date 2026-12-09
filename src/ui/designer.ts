@@ -17,7 +17,7 @@ export type ScreenBody = Omit<ScreenDefinition, 'key' | 'version'>;
 export function schemaForComponent(component: string, config: Record<string, unknown> = {}, manifest?: Pick<ComponentManifest, 'outputSchema'>): Record<string, unknown> {
   switch (component) {
     case 'core.number':
-      return { type: 'number' };
+      return { type: 'number', ...num('minimum', config.min), ...num('maximum', config.max) };
     case 'core.date':
       return { type: 'string', format: 'date' };
     case 'core.checkbox':
@@ -28,12 +28,12 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return values.length ? { type: 'string', enum: values } : { type: 'string' };
     }
     case 'core.table': {
-      const cols = (config.columns as Array<{ key: string; type?: string }> | undefined) ?? [];
+      const cols = (config.columns as Array<{ key: string; type?: string; min?: number; max?: number }> | undefined) ?? [];
       return {
         type: 'array',
         ...(typeof config.minRows === 'number' ? { minItems: config.minRows } : {}),
         ...(typeof config.maxRows === 'number' ? { maxItems: config.maxRows } : {}),
-        items: { type: 'object', properties: Object.fromEntries(cols.map((c) => [c.key, { type: c.type === 'number' ? 'number' : 'string' }])), additionalProperties: false },
+        items: { type: 'object', properties: Object.fromEntries(cols.map((c) => [c.key, c.type === 'number' ? { type: 'number', ...num('minimum', c.min), ...num('maximum', c.max) } : { type: 'string' }])), additionalProperties: false },
       };
     }
     case 'core.computed':
@@ -45,11 +45,16 @@ export function schemaForComponent(component: string, config: Record<string, unk
     case 'eng.map_draw':
       return featuresSchema(config.geometryTypes as GeometryType[] | undefined, config.maxFeatures as number | undefined);
     case 'core.text':
-      return { type: 'string' };
+      return { type: 'string', ...num('minLength', config.minLength), ...num('maxLength', config.maxLength), ...(typeof config.pattern === 'string' && config.pattern ? { pattern: config.pattern } : {}) };
     default:
       return manifest?.outputSchema ?? { type: 'string' };
   }
 }
+
+const num = (k: string, v: unknown) => (typeof v === 'number' ? { [k]: v } : {});
+
+/** Schema keywords that come from a component's configuration: the designer owns them on own fields. */
+const DERIVED = ['enum', 'minimum', 'maximum', 'minLength', 'maxLength', 'pattern', 'minItems', 'maxItems', 'items', 'format'];
 
 const isOwn = (nodeId: string, path: string) => path.startsWith(`${nodeId}.`);
 
@@ -66,7 +71,7 @@ export function rebuildSchema(body: ScreenBody, external: Record<string, Record<
     if (isOwn(body.nodeId, f.path)) {
       const generated = schemaForComponent(f.component, f.config);
       node = current && current.type === generated.type ? { ...current, ...generated } : generated;
-      if (generated.enum === undefined) delete node.enum;
+      for (const k of DERIVED) if (generated[k] === undefined) delete node[k];
     } else {
       node = external[f.path] ?? current ?? { type: 'string' };
     }
@@ -107,12 +112,14 @@ export function newField(body: ScreenBody, component: string, label: string, rol
   };
 }
 
-/** Renames a field's path (own namespace only); returns null if the new path is taken or invalid. */
+/** Renames a field's path (own namespace only); returns null if the new path is taken, nests in another field, or is invalid. */
 export function renameField(body: ScreenBody, from: string, name: string): ScreenBody | null {
-  if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) return null;
+  // A name may group fields: "customer.name" (up to three levels).
+  if (!/^[a-z][a-z0-9_]{0,62}(\.[a-z][a-z0-9_]{0,62}){0,2}$/.test(name)) return null;
   const to = `${body.nodeId}.${name}`;
   if (to === from) return body;
-  if (body.fields.some((f) => f.path === to)) return null;
+  // Taken, or a field would sit inside another field's value.
+  if (body.fields.some((f) => f.path !== from && (f.path === to || f.path.startsWith(`${to}.`) || to.startsWith(`${f.path}.`)))) return null;
   return { ...body, fields: body.fields.map((f) => (f.path === from ? { ...f, path: to } : f)) };
 }
 

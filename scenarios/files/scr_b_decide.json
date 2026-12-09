@@ -4,7 +4,7 @@
   "key": "scr_b_decide",
   "name": "B: พิจารณา",
   "version": 1,
-  "checksum": "sha256:6416f348444819bd184ecce280c13afa51779371953d0688b486b6d3c684a4a6",
+  "checksum": "sha256:cbf2c7a730c8861e26dfa6329bafbf5d23778e2d4dfaf6d2d21cf651eb6f18a1",
   "body": {
     "nodeId": "c_decide",
     "dataSchema": {
@@ -200,6 +200,9 @@
         "label": {
           "th": "ชื่อลูกค้า"
         },
+        "config": {
+          "minLength": 2
+        },
         "access": {
           "team_c": "read"
         },
@@ -243,6 +246,9 @@
         "component": "core.number",
         "label": {
           "th": "ระยะจากจุดเชื่อม (ม.)"
+        },
+        "config": {
+          "min": 0
         },
         "access": {
           "team_c": "read"

@@ -1,6 +1,7 @@
 import type { WorkflowGraph } from '../../src/runtime/types.js';
 import type { ScreenDefinition } from '../../src/ui/types.js';
 import type { ComponentManifest } from '../../src/ui/registry.js';
+import { pointSchema } from '../../src/ui/geo.js';
 
 /** Scenario C (reduced): A sends customer + location, B designs the route, C approves. Synthetic data only. */
 export const engineeringGraph: WorkflowGraph = {
@@ -19,12 +20,7 @@ export const engineeringGraph: WorkflowGraph = {
   ],
 };
 
-const point = {
-  'x-kind': 'geojson-point',
-  type: 'object',
-  properties: { type: { const: 'Point' }, coordinates: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
-  required: ['type', 'coordinates'],
-};
+const point = pointSchema();
 
 /** Shared data schema slice for the screens below. */
 const dataSchema = {
@@ -63,8 +59,8 @@ export const requestScreen: ScreenDefinition = {
   nodeId: 'a_request',
   dataSchema,
   fields: [
-    { path: 'a_request.customer.name', component: 'core.text', label: { th: 'ชื่อลูกค้า' }, access: { team_a: 'edit' }, required: true, layout: { desktop: { span: 6 } } },
-    { path: 'a_request.customer.phone', component: 'core.text', label: { th: 'เบอร์โทร' }, access: { team_a: 'edit' }, required: true, layout: { desktop: { span: 6 } } },
+    { path: 'a_request.customer.name', component: 'core.text', label: { th: 'ชื่อลูกค้า' }, config: { minLength: 2 }, access: { team_a: 'edit' }, required: true, layout: { desktop: { span: 6 } } },
+    { path: 'a_request.customer.phone', component: 'core.text', label: { th: 'เบอร์โทร' }, config: { pattern: '^0[0-9]{8,9}$' }, access: { team_a: 'edit' }, required: true, layout: { desktop: { span: 6 } } },
     { path: 'a_request.location', component: 'eng.map_point', label: { th: 'พิกัดติดตั้ง' }, access: { team_a: 'edit' }, required: true, layout: { desktop: { span: 12 } } },
     { path: 'a_request.documents', component: 'doc.file', label: { th: 'เอกสารแนบ' }, config: { accept: ['application/pdf'] }, access: { team_a: 'edit' }, layout: { desktop: { span: 12 } } },
   ],
@@ -78,16 +74,16 @@ export const designScreen: ScreenDefinition = {
   dataSchema,
   fields: [
     // Team A's data, read-only for B and C. C may not see the phone number (personal data).
-    { path: 'a_request.customer.name', component: 'core.text', label: { th: 'ชื่อลูกค้า' }, access: { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 6 }, tablet: { span: 6 } } },
-    { path: 'a_request.customer.phone', component: 'core.text', label: { th: 'เบอร์โทร' }, access: { team_b: 'read' }, layout: { desktop: { span: 6 }, tablet: { span: 6 } } },
+    { path: 'a_request.customer.name', component: 'core.text', label: { th: 'ชื่อลูกค้า' }, config: { minLength: 2 }, access: { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 6 }, tablet: { span: 6 } } },
+    { path: 'a_request.customer.phone', component: 'core.text', label: { th: 'เบอร์โทร' }, config: { pattern: '^0[0-9]{8,9}$' }, access: { team_b: 'read' }, layout: { desktop: { span: 6 }, tablet: { span: 6 } } },
     { path: 'a_request.location', component: 'eng.map_point', label: { th: 'พิกัดติดตั้ง' }, access: { team_b: 'read', team_c: 'read' }, layout: { desktop: { span: 12 } } },
     // Team B's own work.
-    { path: 'b_design.route_length_m', component: 'core.number', label: { th: 'ความยาวแนวสาย (ม.)' }, config: { unit: 'm' }, access: { team_b: 'edit', team_c: 'read' }, required: true, layout: { desktop: { span: 4 }, tablet: { span: 6 } } },
+    { path: 'b_design.route_length_m', component: 'core.number', label: { th: 'ความยาวแนวสาย (ม.)' }, config: { unit: 'm', min: 0 }, access: { team_b: 'edit', team_c: 'read' }, required: true, layout: { desktop: { span: 4 }, tablet: { span: 6 } } },
     { path: 'b_design.cable_type', component: 'core.select', label: { th: 'ชนิดสาย' }, config: { options: [{ value: 'FO-12', label: 'FO 12 core' }, { value: 'FO-24', label: 'FO 24 core' }, { value: 'FO-48', label: 'FO 48 core' }] }, access: { team_b: 'edit', team_c: 'read' }, required: true, layout: { desktop: { span: 4 }, tablet: { span: 6 } } },
     { path: 'b_design.needs_permit', component: 'core.checkbox', label: { th: 'ต้องขออนุญาต' }, access: { team_b: 'edit', team_c: 'read' }, layout: { desktop: { span: 4 }, tablet: { span: 12 } } },
     { path: 'b_design.permit_no', component: 'core.text', label: { th: 'เลขที่ใบอนุญาต' }, access: { team_b: 'edit', team_c: 'read' },
       visibleWhen: { '==': [{ var: 'b_design.needs_permit' }, true] }, required: true, layout: { desktop: { span: 6 } } },
-    { path: 'b_design.notes', component: 'core.text', label: { th: 'หมายเหตุ' }, config: { multiline: true }, access: { team_b: 'edit', team_c: 'read' }, layout: { desktop: { span: 12 } } },
+    { path: 'b_design.notes', component: 'core.text', label: { th: 'หมายเหตุ' }, config: { multiline: true, maxLength: 500 }, access: { team_b: 'edit', team_c: 'read' }, layout: { desktop: { span: 12 } } },
   ],
   actions: [
     { id: 'submit', label: { th: 'ส่งให้ทีม C' }, roles: ['team_b'] },
