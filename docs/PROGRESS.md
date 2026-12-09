@@ -155,4 +155,4 @@
   - `npm run typecheck` และ `npm run build:web` ผ่าน
   - `npm test` 188/188 ผ่าน
   - `scripts/e2e.sh` ผ่านครบ
-- จุดเริ่มงานถัดไป: รอผู้ใช้อนุมัติ Gate Phase 3
+- จุดเริ่มงานถัดไป: ผู้ใช้อนุมัติปิด Phase 3 แล้ว — เริ่ม Phase 4 (Data Mapping & Integration)
