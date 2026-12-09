@@ -7,7 +7,7 @@ import { ComponentRegistry } from '../../src/ui/registry.js';
 import { ScreenRenderer } from '../../src/ui/renderer.js';
 import { applySubmission, layoutFor, project, validateScreen } from '../../src/ui/screen.js';
 import type { ScreenDefinition } from '../../src/ui/types.js';
-import { designScreen, requestScreen, sampleRequest } from './fixtures.js';
+import { boqManifest, designScreen, requestScreen, sampleRequest } from './fixtures.js';
 
 const registry = new ComponentRegistry();
 const data = { a_request: sampleRequest };
@@ -47,7 +47,7 @@ describe('POC-2 screen definitions (design time)', () => {
       fields: [{ path: 'b_design.route_length_m', component: 'ext.boq_calculator', label: { th: 'BOQ' }, access: { team_b: 'edit' }, layout: { desktop: { span: 12 } } }],
     };
     assert.throws(() => validateScreen(screen, reg), /unknown component/);
-    reg.register({ key: 'ext.boq_calculator', version: '1.0.0', name: { th: 'คำนวณ BOQ', en: 'BOQ' }, binds: ['number'], configSchema: { type: 'object' }, devices: ['desktop'] });
+    reg.register(boqManifest);
     validateScreen(screen, reg);
     validateScreen(designScreen, reg); // existing screens are unaffected
   });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
-import { ComponentRegistry, coreComponents } from '../../../src/ui/registry';
+import { ComponentRegistry } from '../../../src/ui/registry';
 import { project } from '../../../src/ui/screen';
 import { moveField, newField, rebuildSchema, renameField, type ScreenBody } from '../../../src/ui/designer';
 import type { Device, FieldAccess, FieldDef } from '../../../src/ui/types';
@@ -147,9 +147,9 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
       <div className="designer-area">
         <aside className="palette">
           <h4>Component</h4>
-          {coreComponents.map((c) => (
-            <button key={c.key} disabled={!editable} onClick={() => addComponent(c.key, c.name.th)} title={c.devices.includes('mobile') ? '' : 'ไม่รองรับมือถือ'}>
-              + {c.name.th}{c.devices.includes('mobile') ? '' : ' (ไม่รองรับมือถือ)'}
+          {registry.palette().map((c) => (
+            <button key={c.key} disabled={!editable} onClick={() => addComponent(c.key, c.name.th)} title={c.compatibility.devices.includes('mobile') ? '' : 'ไม่รองรับมือถือ'}>
+              + {c.name.th}{c.compatibility.devices.includes('mobile') ? '' : ' (ไม่รองรับมือถือ)'}
             </button>
           ))}
           <h4>ข้อมูลจากขั้นตอนก่อนหน้า</h4>
@@ -213,7 +213,7 @@ function FieldPanel({ f, body, roles, disabled, onPatch, onRename, onMove, onDel
 }) {
   const own = f.path.startsWith(`${body.nodeId}.`);
   const [name, setName] = useState(f.path.slice(body.nodeId.length + 1));
-  const manifest = coreComponents.find((c) => c.key === f.component);
+  const manifest = registry.get(f.component);
   const props = ((manifest?.configSchema as { properties?: Record<string, any> })?.properties) ?? {};
   const config = f.config ?? {};
   const setConfig = (k: string, val: unknown) => {

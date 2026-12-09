@@ -1,5 +1,6 @@
 import type { WorkflowGraph } from '../../src/runtime/types.js';
 import type { ScreenDefinition } from '../../src/ui/types.js';
+import type { ComponentManifest } from '../../src/ui/registry.js';
 
 /** Scenario C (reduced): A sends customer + location, B designs the route, C approves. Synthetic data only. */
 export const engineeringGraph: WorkflowGraph = {
@@ -97,4 +98,24 @@ export const sampleRequest = {
   customer: { name: 'บริษัท ตัวอย่าง จำกัด', phone: '021234567' },
   location: { type: 'Point', coordinates: [100.5018, 13.7563] },
   documents: ['site-plan.pdf'],
+};
+
+/** Scenario E: an extension component built by the internal team, with a full manifest. */
+export const boqManifest: ComponentManifest = {
+  key: 'ext.boq_calculator',
+  version: '1.0.0',
+  name: { th: 'คำนวณ BOQ', en: 'BOQ calculator' },
+  kind: 'ui',
+  category: 'extension',
+  binds: ['number'],
+  configSchema: { type: 'object', properties: { pricePerMetre: { type: 'number', minimum: 0 } }, additionalProperties: false },
+  outputSchema: { type: 'number', minimum: 0 },
+  validation: { rules: ['number', 'min'] },
+  permissions: { requires: ['field.read', 'field.write'], dataClassMax: 'internal' },
+  compatibility: { platform: '>=1.0 <2.0', renderer: '>=1.0', devices: ['desktop'] },
+  lifecycle: { status: 'published', deprecatedAt: null, replacement: null },
+  errors: [],
+  security: { network: [], secrets: [], sandbox: 'first-party' },
+  events: ['change', 'validate'],
+  examples: { config: { pricePerMetre: 120 }, valid: [0, 1250.5], invalid: [-1, '1250'] },
 };

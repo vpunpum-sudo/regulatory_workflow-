@@ -134,3 +134,9 @@
 - สิ่งที่ทำ: `src/ui/geo.ts`, `src/ui/map.tsx` (MapLibre + Turf), `eng.map_point` 1.1.0, `eng.map_draw` 1.0.0, Scenario B วาดแนวสาย/พื้นที่; `core.radio`, `core.table`, `core.computed`, วันที่ พ.ศ., Validation ฝั่ง Client, ไทย/EN
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` 161/161 ผ่าน; `scripts/e2e.sh` ผ่านครบ
 - จุดเริ่มงานถัดไป: Component manifest ครบ + Contract tests
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 15)
+- Phase / งาน: Phase 3 — Component manifest ครบ + Contract tests
+- สิ่งที่ทำ: Manifest ครบ 10 หัวข้อ + `examples`, `manifestSchema` ตรวจตอน register, Lifecycle มีผลกับ Palette/validateScreen, `src/ui/contract.ts`, `test/ui/contract.test.ts`, `docs/phase3/05-component-contract.md`
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` 177/177 ผ่าน
+- จุดเริ่มงานถัดไป: Gate Phase 3 — สร้างหน้าจอ Scenario A/B/C จาก Builder
