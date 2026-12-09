@@ -1,0 +1,108 @@
+/**
+ * Workflow definition model for the POC-1 runtime (Phase 1).
+ * A definition is a directed graph of nodes; execution moves tokens along edges.
+ */
+
+/** JSON Logic expression (https://jsonlogic.com), evaluated against instance data. */
+export type Condition = Record<string, unknown> | boolean;
+
+export interface StartNode { id: string; type: 'start' }
+export interface EndNode { id: string; type: 'end'; outcome?: string }
+
+/** Human task. Its output is stored in instance data under the node id. */
+export interface TaskNode {
+  id: string;
+  type: 'task';
+  label?: string;
+  /** Team or role expected to work the task (informational in the POC). */
+  assignee?: string;
+  /** Raise an SLA breach when the task is still open after this many milliseconds. */
+  slaMs?: number;
+}
+
+/** Automated step: runs a registered handler outside the transaction, with retry. */
+export interface ServiceNode {
+  id: string;
+  type: 'service';
+  handler: string;
+  maxAttempts?: number;
+  /** Base delay of exponential backoff between attempts. */
+  backoffMs?: number;
+  timeoutMs?: number;
+}
+
+/** Durable wait. */
+export interface TimerNode { id: string; type: 'timer'; durationMs: number }
+
+/** Exclusive gateway: follows the first outgoing edge whose condition holds, else the default edge. */
+export interface ExclusiveNode { id: string; type: 'exclusive' }
+
+/** Parallel split: follows every outgoing edge. */
+export interface ParallelNode { id: string; type: 'parallel' }
+
+/**
+ * Join: waits for tokens from incoming edges.
+ * - all: every incoming edge
+ * - n_of_m: `n` of them; tokens arriving after the join fired are consumed without effect
+ */
+export interface JoinNode { id: string; type: 'join'; policy: 'all' | 'n_of_m'; n?: number }
+
+export type WorkflowNode =
+  | StartNode | EndNode | TaskNode | ServiceNode | TimerNode | ExclusiveNode | ParallelNode | JoinNode;
+
+export interface WorkflowEdge {
+  id: string;
+  from: string;
+  to: string;
+  condition?: Condition;
+  /** Taken by an exclusive gateway when no condition matches. */
+  default?: boolean;
+}
+
+export interface WorkflowGraph {
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+}
+
+export type InstanceStatus = 'running' | 'suspended' | 'completed' | 'cancelled' | 'failed';
+
+export interface InstanceView {
+  id: string;
+  definitionId: string;
+  businessKey: string | null;
+  status: InstanceStatus;
+  outcome: string | null;
+  data: Record<string, unknown>;
+  /** Node ids that hold an active or waiting token. */
+  activeNodes: string[];
+}
+
+export interface TaskView {
+  id: string;
+  instanceId: string;
+  nodeId: string;
+  status: 'open' | 'completed' | 'cancelled';
+  slaState: 'ok' | 'breached';
+  output: unknown;
+  completedBy: string | null;
+}
+
+export interface HistoryEvent {
+  id: string;
+  type: string;
+  nodeId: string | null;
+  actor: string;
+  data: Record<string, unknown>;
+  at: Date;
+}
+
+export interface IncidentView {
+  id: string;
+  nodeId: string;
+  message: string;
+  status: 'open' | 'resolved';
+}
+
+export interface CommandOptions {
+  idempotencyKey?: string;
+}
