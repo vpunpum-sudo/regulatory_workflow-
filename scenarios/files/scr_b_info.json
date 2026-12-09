@@ -4,7 +4,7 @@
   "key": "scr_b_info",
   "name": "B: ข้อมูลลูกค้า",
   "version": 1,
-  "checksum": "sha256:da04d73f8f746c860b19ad1542b63c9f620293bf4b209c50ae57d83107f54ce5",
+  "checksum": "sha256:48163eea2c588ecadfcb26243088adc8ee0eb1bcf9e0cb208a6658f3422a2464",
   "body": {
     "nodeId": "a_info",
     "dataSchema": {
@@ -199,6 +199,9 @@
         "component": "core.text",
         "label": {
           "th": "ชื่อลูกค้า"
+        },
+        "config": {
+          "minLength": 2
         },
         "access": {
           "team_a": "edit"

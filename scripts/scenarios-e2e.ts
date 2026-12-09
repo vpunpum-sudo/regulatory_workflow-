@@ -1,7 +1,7 @@
 /**
  * Phase 2 gate in a real browser (Dev/Test, synthetic data): Scenario A is drawn on the Builder canvas,
  * Scenario B is imported through the Builder, an approver publishes both, then the teams run them
- * from the inbox. Screens come from scenarios/files (screen design is Phase 3).
+ * from the inbox. Screens are the ones built in the Screen Designer (screens-gate-e2e.ts) or, run alone, scenarios/files.
  * Needs the same services as scripts/ui-smoke.ts.   npx tsx scripts/scenarios-e2e.ts [outDir]
  */
 import { createRequire } from 'node:module';
@@ -36,7 +36,8 @@ const step = (s: string) => console.log(`✓ ${s}`);
 // Users are provisioned on first sign-in.
 for (const u of ['alice', 'bob', 'carol', 'dave', 'dana', 'erin']) await api(u, 'GET', '/api/me');
 
-// Screen library (designed as files until the Screen Designer of Phase 3): import, submit, approve.
+// Screen library. In CI the screens were built in the Screen Designer by scripts/screens-gate-e2e.ts;
+// run alone, this script imports the same screens from scenarios/files.
 const existing = new Set((await api('dana', 'GET', '/api/artifacts?kind=screen')).filter((r: any) => r.published_version).map((r: any) => r.key));
 for (const key of ['scr_a_request', 'scr_a_review', 'scr_a_approve', 'scr_b_info', 'scr_b_survey', 'scr_b_decide']) {
   if (existing.has(key)) continue;
@@ -45,7 +46,8 @@ for (const key of ['scr_a_request', 'scr_a_review', 'scr_a_approve', 'scr_b_info
   const cr = await api('dana', 'POST', `/api/versions/${v.id}/submit`, { title: `หน้าจอ ${key}` });
   await api('erin', 'POST', `/api/change-requests/${cr.changeRequestId ?? cr.id}/review`, { decision: 'approve' });
 }
-step('screen library published (6 screens)');
+const fromDesigner = ['scr_a_request', 'scr_a_review', 'scr_a_approve', 'scr_b_info', 'scr_b_survey', 'scr_b_decide'].filter((k) => existing.has(k)).length;
+step(`screen library published (6 screens, ${fromDesigner} already published from the Screen Designer, ${6 - fromDesigner} imported)`);
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');

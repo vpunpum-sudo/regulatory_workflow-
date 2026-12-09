@@ -106,7 +106,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   const submit = () => run('ส่งขออนุมัติแล้ว', async () => {
     if (dirty) throw new Error('บันทึกก่อนส่ง');
     const title = window.prompt('ชื่อคำขอเปลี่ยนแปลง', `หน้าจอ ${v!.key} v${v!.version}`);
-    if (!title) return;
+    if (!title) throw new Error('ยกเลิกการส่ง');
     await api('POST', `/api/versions/${versionId}/submit`, { title });
     await load();
   });
@@ -128,7 +128,9 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     setDirty(true);
     setSelected(f.path);
   };
-  const unused = available.filter((x) => !x.path.startsWith(`${body.nodeId}.`) && !body.fields.some((f) => f.path === x.path));
+  // One entry per path: several published screens may write the same field (e.g. a new version under another key).
+  const unused = [...new Map(available.map((x) => [x.path, x])).values()]
+    .filter((x) => !x.path.startsWith(`${body.nodeId}.`) && !body.fields.some((f) => f.path === x.path));
 
   return (
     <div className="designer">

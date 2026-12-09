@@ -140,3 +140,19 @@
 - สิ่งที่ทำ: Manifest ครบ 10 หัวข้อ + `examples`, `manifestSchema` ตรวจตอน register, Lifecycle มีผลกับ Palette/validateScreen, `src/ui/contract.ts`, `test/ui/contract.test.ts`, `docs/phase3/05-component-contract.md`
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` 177/177 ผ่าน
 - จุดเริ่มงานถัดไป: Gate Phase 3 — สร้างหน้าจอ Scenario A/B/C จาก Builder
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 16)
+- Phase / งาน: Phase 3 — Gate: หน้าจอ Scenario A/B/C สร้างจาก Screen Designer
+- สิ่งที่ทำ:
+  - `scripts/screens-gate-e2e.ts`: สร้าง 9 หน้าจอผ่าน Designer เทียบกับ Definition แล้วรัน Scenario C จาก Inbox
+  - Scenario C ใน `scenarios/definitions.ts`
+  - `test/ui/designable.test.ts`
+  - กฎจาก Config: text minLength/pattern, number min/max, table column min/max
+  - ชื่อช่องแบบกลุ่ม
+  - แก้บั๊กรายการข้อมูลจากขั้นตอนก่อนหน้าที่ซ้ำ
+  - `docs/PHASE-3-GATE.md`
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 188/188 ผ่าน
+  - `scripts/e2e.sh` ผ่านครบ
+- จุดเริ่มงานถัดไป: รอผู้ใช้อนุมัติ Gate Phase 3

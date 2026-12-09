@@ -4,7 +4,7 @@
   "key": "scr_a_approve",
   "name": "A: อนุมัติ",
   "version": 1,
-  "checksum": "sha256:e9f4e1d07d52b22d74833b62fe631ba88c5a9e21a9ad77604eb44d6409eb3d2c",
+  "checksum": "sha256:d2214cde76bcd8abb9749f0ceea58b1eea8f2418a8e85a077fcf383d02bd15aa",
   "body": {
     "nodeId": "c_approve",
     "dataSchema": {
@@ -107,6 +107,9 @@
         "label": {
           "th": "เรื่อง"
         },
+        "config": {
+          "minLength": 3
+        },
         "access": {
           "team_b": "read",
           "team_c": "read"
@@ -142,6 +145,9 @@
         "component": "core.number",
         "label": {
           "th": "งบประมาณ (บาท)"
+        },
+        "config": {
+          "min": 0
         },
         "access": {
           "team_b": "read",
@@ -223,12 +229,14 @@
             {
               "key": "qty",
               "label": "จำนวน",
-              "type": "number"
+              "type": "number",
+              "min": 0
             },
             {
               "key": "price",
               "label": "ราคาต่อหน่วย (บาท)",
-              "type": "number"
+              "type": "number",
+              "min": 0
             }
           ],
           "minRows": 1,

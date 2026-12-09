@@ -26,16 +26,19 @@ test('new fields get free paths and edit access for the given roles', () => {
   assert.deepEqual(f1.access, { team_a: 'edit' });
 });
 
-test('select options become an enum; extra constraints survive while the type stays', () => {
+test('select options become an enum; constraints come from the config, other keywords survive while the type stays', () => {
   let b = empty();
   const f = { ...newField(b, 'core.select', 'ประเภท', ['team_a']), config: { options: [{ value: 'x', label: 'X' }, { value: 'y', label: 'Y' }] } };
   b = withSchema({ ...b, fields: [f] });
   assert.deepEqual(schemaAt(b.dataSchema, f.path)?.enum, ['x', 'y']);
   const t = newField(b, 'core.text', 'หมายเหตุ', ['team_a']);
   b = withSchema({ ...b, fields: [...b.fields, t] });
-  (schemaAt(b.dataSchema, t.path) as Record<string, unknown>).maxLength = 50;
+  (schemaAt(b.dataSchema, t.path) as Record<string, unknown>).description = 'คำอธิบาย';
+  (schemaAt(b.dataSchema, t.path) as Record<string, unknown>).maxLength = 50; // not in the config: dropped
   b = withSchema(b);
-  assert.equal(schemaAt(b.dataSchema, t.path)?.maxLength, 50);
+  assert.deepEqual(schemaAt(b.dataSchema, t.path), { type: 'string', description: 'คำอธิบาย' });
+  b = withSchema({ ...b, fields: b.fields.map((x) => (x.path === t.path ? { ...x, config: { minLength: 2, maxLength: 50, pattern: '^[0-9]+$' } } : x)) });
+  assert.deepEqual(schemaAt(b.dataSchema, t.path), { type: 'string', description: 'คำอธิบาย', minLength: 2, maxLength: 50, pattern: '^[0-9]+$' });
   b = withSchema({ ...b, fields: b.fields.map((x) => (x.path === t.path ? { ...x, component: 'core.number' } : x)) });
   assert.deepEqual(schemaAt(b.dataSchema, t.path), { type: 'number' });
 });
@@ -64,6 +67,14 @@ test('rename checks name and uniqueness; move swaps order within bounds', () => 
   const m = moveField(r, 'a_req.field_2', -1);
   assert.deepEqual(m.fields.map((f) => f.path), ['a_req.field_2', 'a_req.customer_name']);
   assert.equal(moveField(m, 'a_req.field_2', -1), m);
+  // Grouped names: nested objects in the data, but never a field inside another field.
+  const g = renameField(m, 'a_req.customer_name', 'customer.name')!;
+  assert.equal(g.fields[1]!.path, 'a_req.customer.name');
+  assert.deepEqual(rebuildSchema(g).properties, { a_req: { type: 'object', properties: { field_2: { type: 'string' }, customer: { type: 'object', properties: { name: { type: 'string' } } } } } });
+  assert.equal(renameField(g, 'a_req.field_2', 'customer'), null);
+  assert.equal(renameField(g, 'a_req.field_2', 'customer.name.first'), null);
+  assert.equal(renameField(g, 'a_req.field_2', 'a.b.c.d'), null);
+  assert.equal(renameField(g, 'a_req.field_2', 'customer.phone')!.fields[0]!.path, 'a_req.customer.phone');
 });
 
 test('ownFieldsOf lists only the screen node\'s own fields with their schema', () => {

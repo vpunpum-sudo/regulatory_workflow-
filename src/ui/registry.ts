@@ -135,14 +135,18 @@ const BASEMAP_UNAVAILABLE = { code: 'BASEMAP_UNAVAILABLE', recoverable: true, us
 const DEV_TILES = ['tile.openstreetmap.org'];
 
 export const coreComponents: ComponentManifest[] = [
-  core({ key: 'core.text', version: '1.0.0', name: { th: 'ข้อความ', en: 'Text' }, category: 'basic', binds: ['string'],
-    configSchema: { type: 'object', properties: { multiline: { type: 'boolean' }, placeholder: { type: 'string' }, maxLength: { type: 'integer', minimum: 1 } }, additionalProperties: false },
-    validation: { rules: ['required', 'maxLength'] },
-    examples: { config: { maxLength: 200 }, valid: ['ถนนพหลโยธิน', ''], invalid: [12, true, null] } }),
+  // 1.1.0: minLength and pattern (backward-compatible config).
+  core({ key: 'core.text', version: '1.1.0', name: { th: 'ข้อความ', en: 'Text' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: {
+      multiline: { type: 'boolean' }, placeholder: { type: 'string' },
+      minLength: { type: 'integer', minimum: 0 }, maxLength: { type: 'integer', minimum: 1 }, pattern: { type: 'string', format: 'regex' },
+    }, additionalProperties: false },
+    validation: { rules: ['required', 'minLength', 'maxLength', 'pattern'] },
+    examples: { config: { minLength: 2, maxLength: 20, pattern: '^[^<>]*$' }, valid: ['ถนนพหลโยธิน', 'ab'], invalid: [12, null, 'ก', 'a<b>', 'x'.repeat(21)] } }),
   core({ key: 'core.number', version: '1.0.0', name: { th: 'ตัวเลข', en: 'Number' }, category: 'basic', binds: ['number', 'integer'],
     configSchema: { type: 'object', properties: { unit: { type: 'string' }, min: { type: 'number' }, max: { type: 'number' }, step: { type: 'number' } }, additionalProperties: false },
     validation: { rules: ['required', 'number', 'min', 'max'] },
-    examples: { config: { unit: 'เมตร', min: 0 }, valid: [0, 12.5, 1500], invalid: ['12', null, [1]] } }),
+    examples: { config: { unit: 'เมตร', min: 0, max: 5000 }, valid: [0, 12.5, 1500], invalid: ['12', null, [1], -1, 5001] } }),
   core({ key: 'core.date', version: '1.0.0', name: { th: 'วันที่', en: 'Date' }, category: 'basic', binds: ['string'],
     configSchema: { type: 'object', properties: { calendar: { enum: ['buddhist', 'gregorian'] }, min: { type: 'string', format: 'date' }, max: { type: 'string', format: 'date' } }, additionalProperties: false },
     validation: { rules: ['required', 'date.iso'] },
@@ -155,16 +159,17 @@ export const coreComponents: ComponentManifest[] = [
     configSchema: { type: 'object', properties: { options: optionsSchema, inline: { type: 'boolean' } }, required: ['options'], additionalProperties: false },
     validation: { rules: ['required', 'enum'] },
     examples: { config: { ...yesNo, inline: true }, valid: ['yes', 'no'], invalid: ['maybe', false] } }),
-  core({ key: 'core.table', version: '1.0.0', name: { th: 'ตาราง', en: 'Table' }, category: 'basic', binds: ['array'],
+  // 1.1.0: number columns take min / max.
+  core({ key: 'core.table', version: '1.1.0', name: { th: 'ตาราง', en: 'Table' }, category: 'basic', binds: ['array'],
     configSchema: { type: 'object', properties: {
-      columns: { type: 'array', minItems: 1, items: { type: 'object', properties: { key: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' }, label: { type: 'string' }, type: { enum: ['text', 'number'] } }, required: ['key', 'label'], additionalProperties: false } },
+      columns: { type: 'array', minItems: 1, items: { type: 'object', properties: { key: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' }, label: { type: 'string' }, type: { enum: ['text', 'number'] }, min: { type: 'number' }, max: { type: 'number' } }, required: ['key', 'label'], additionalProperties: false } },
       minRows: { type: 'integer', minimum: 0 }, maxRows: { type: 'integer', minimum: 1, maximum: 500 },
     }, required: ['columns'], additionalProperties: false },
     validation: { rules: ['minRows', 'maxRows', 'number'] },
     examples: {
-      config: { columns: [{ key: 'item', label: 'รายการ', type: 'text' }, { key: 'qty', label: 'จำนวน', type: 'number' }], minRows: 1, maxRows: 3 },
+      config: { columns: [{ key: 'item', label: 'รายการ', type: 'text' }, { key: 'qty', label: 'จำนวน', type: 'number', min: 0 }], minRows: 1, maxRows: 3 },
       valid: [[{ item: 'สายไฟ', qty: 2 }], [{ item: 'ตู้' }, { qty: 1 }]],
-      invalid: [[], [{ item: 'สายไฟ', qty: 'สอง' }], [{ other: 1 }], [{}, {}, {}, {}]],
+      invalid: [[], [{ item: 'สายไฟ', qty: 'สอง' }], [{ qty: -1 }], [{ other: 1 }], [{}, {}, {}, {}]],
     } }),
   core({ key: 'core.computed', version: '1.0.0', name: { th: 'ช่องคำนวณ', en: 'Computed field' }, category: 'basic', binds: ['number', 'string', 'boolean'],
     configSchema: { type: 'object', properties: { expression: { type: 'object' }, decimals: { type: 'integer', minimum: 0, maximum: 6 }, unit: { type: 'string' } }, required: ['expression'], additionalProperties: false },

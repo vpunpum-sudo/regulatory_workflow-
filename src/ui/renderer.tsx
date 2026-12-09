@@ -147,8 +147,8 @@ const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null
 export const labelOf = (l: { th: string; en?: string }, locale: Locale) => (locale === 'en' && l.en ? l.en : l.th);
 
 const TEXT = {
-  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว` },
-  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows` },
+  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
+  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
 };
 
 /** Thai date with the Buddhist year (th-TH uses the Buddhist calendar), or the Gregorian date. */
@@ -160,7 +160,7 @@ export function formatDate(iso: unknown, calendar: unknown = 'buddhist', locale:
 }
 
 type Option = { value: string; label: string };
-type Column = { key: string; label: string; type?: 'text' | 'number' };
+type Column = { key: string; label: string; type?: 'text' | 'number'; min?: number; max?: number };
 
 function TableControl({ f }: { f: Field }) {
   const { locale } = useContext(Ctx);
@@ -188,7 +188,7 @@ function TableControl({ f }: { f: Field }) {
               {cols.map((c) => (
                 <td key={c.key}>
                   {edit
-                    ? <input aria-label={`${c.label} แถว ${i + 1}`} type={c.type === 'number' ? 'number' : 'text'} value={r[c.key] === undefined ? '' : String(r[c.key])} onChange={(e) => set(i, c, e.target.value)} />
+                    ? <input aria-label={`${c.label} แถว ${i + 1}`} type={c.type === 'number' ? 'number' : 'text'} min={c.min} max={c.max} value={r[c.key] === undefined ? '' : String(r[c.key])} onChange={(e) => set(i, c, e.target.value)} />
                     : show(r[c.key])}
                 </td>
               ))}
@@ -254,7 +254,7 @@ function Control({ f }: { f: Field }): ReactElement {
     default:
       return f.config.multiline
         ? <textarea id={id} name={f.path} defaultValue={f.value as string | undefined} required={f.required} maxLength={f.config.maxLength as number | undefined} />
-        : <input id={id} name={f.path} type="text" defaultValue={f.value as string | undefined} required={f.required} maxLength={f.config.maxLength as number | undefined} placeholder={f.config.placeholder as string | undefined} />;
+        : <input id={id} name={f.path} type="text" defaultValue={f.value as string | undefined} required={f.required} minLength={f.config.minLength as number | undefined} maxLength={f.config.maxLength as number | undefined} placeholder={f.config.placeholder as string | undefined} />;
   }
 }
 
@@ -295,8 +295,23 @@ export function checkForm(projection: ScreenProjection, data: Record<string, unk
     const v = getPath(data, f.path);
     if (f.required && (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))) errors.push({ path: f.path, message: t.required });
     if (f.component === 'core.table' && typeof f.config.minRows === 'number' && (Array.isArray(v) ? v.length : 0) < f.config.minRows) errors.push({ path: f.path, message: t.minRows(f.config.minRows) });
+    const c = f.config;
+    if (f.component === 'core.text' && typeof v === 'string' && v !== '') {
+      if (typeof c.minLength === 'number' && [...v].length < c.minLength) errors.push({ path: f.path, message: t.minLength(c.minLength) });
+      else if (typeof c.maxLength === 'number' && [...v].length > c.maxLength) errors.push({ path: f.path, message: t.maxLength(c.maxLength) });
+      else if (typeof c.pattern === 'string' && c.pattern && !safeTest(c.pattern, v)) errors.push({ path: f.path, message: t.pattern });
+    }
+    if (f.component === 'core.number' && typeof v === 'number') {
+      if (typeof c.min === 'number' && v < c.min) errors.push({ path: f.path, message: t.min(c.min) });
+      else if (typeof c.max === 'number' && v > c.max) errors.push({ path: f.path, message: t.max(c.max) });
+    }
   }
   return errors;
+}
+
+/** JSON Schema patterns are ECMAScript regexes without anchors implied; the server re-checks with Ajv. */
+function safeTest(pattern: string, v: string): boolean {
+  try { return new RegExp(pattern, 'u').test(v); } catch { return true; }
 }
 
 function setPath(data: Record<string, unknown>, path: string, value: unknown) {

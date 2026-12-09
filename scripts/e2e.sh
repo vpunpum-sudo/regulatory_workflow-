@@ -20,5 +20,6 @@ wait_for http://127.0.0.1:${METRICS_PORT:-9464}/health
 for _ in $(seq 1 60); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/api/me || true); [ "$code" = 401 ] && break; sleep 1; done
 
 npx tsx scripts/ui-smoke.ts "$out"
+npx tsx scripts/screens-gate-e2e.ts "$out"
 npx tsx scripts/scenarios-e2e.ts "$out"
 npx tsx scripts/designer-e2e.ts "$out"
