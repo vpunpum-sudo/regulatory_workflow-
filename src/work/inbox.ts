@@ -1,0 +1,178 @@
+import { withTransaction, type Db } from '../db/pool.js';
+import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
+import type { Principal } from '../iam/directory.js';
+import { Policy, type Action } from '../iam/policy.js';
+import type { ExecutionBackend } from '../runtime/backend.js';
+import type { TaskScreenService } from '../ui/task-screens.js';
+import type { ScreenProjection } from '../ui/types.js';
+
+/**
+ * Task inbox (FR-TASK): my tasks, team queue, claim / release, delegate within the team,
+ * re-route to another team (administrators), comments, and completing through the task's screen.
+ * Every operation asks the central policy; the engine is only told to complete a task.
+ */
+
+export interface InboxItem {
+  taskId: string;
+  instanceId: string;
+  nodeId: string;
+  team: string | null;
+  claimedBy: string | null;
+  dueAt: Date | null;
+  slaState: 'ok' | 'breached';
+  createdAt: Date;
+}
+
+export interface Comment {
+  id: string;
+  author: string;
+  body: string;
+  at: Date;
+}
+
+interface TaskRow {
+  id: string;
+  instance_id: string;
+  node_id: string;
+  team_key: string | null;
+  claimed_by: string | null;
+  due_at: Date | null;
+  sla_state: 'ok' | 'breached';
+  created_at: Date;
+}
+
+const toItem = (r: TaskRow): InboxItem => ({
+  taskId: r.id, instanceId: r.instance_id, nodeId: r.node_id, team: r.team_key, claimedBy: r.claimed_by,
+  dueAt: r.due_at, slaState: r.sla_state, createdAt: r.created_at,
+});
+
+// Overdue first, then by due date, then oldest.
+const ORDER = `ORDER BY (sla_state = 'breached') DESC, due_at NULLS LAST, created_at`;
+
+export class TaskInbox {
+  private readonly policy: Policy;
+
+  constructor(
+    private readonly db: Db,
+    private readonly backend: ExecutionBackend,
+    private readonly screens: TaskScreenService,
+  ) {
+    this.policy = new Policy(db);
+  }
+
+  async mine(p: Principal): Promise<InboxItem[]> {
+    const { rows } = await this.db.query<TaskRow>(`SELECT * FROM work.open_tasks WHERE claimed_by = $1 ${ORDER}`, [p.userId]);
+    return rows.map(toItem);
+  }
+
+  /** Open tasks of the user's teams, claimed or not. */
+  async team(p: Principal): Promise<InboxItem[]> {
+    if (!p.roles.has('task_worker')) return [];
+    const { rows } = await this.db.query<TaskRow>(`SELECT * FROM work.open_tasks WHERE team_key = ANY($1) ${ORDER}`, [[...p.teams]]);
+    return rows.map(toItem);
+  }
+
+  async claim(p: Principal, taskId: string): Promise<void> {
+    const t = await this.authorize(p, 'task.claim', taskId);
+    const r = await this.db.query(
+      `INSERT INTO work.claims (task_id, user_id) VALUES ($1, $2)
+       ON CONFLICT (task_id) DO UPDATE SET claimed_at = work.claims.claimed_at WHERE work.claims.user_id = EXCLUDED.user_id`,
+      [taskId, p.userId],
+    );
+    if (!r.rowCount) throw new ConflictError('task was just claimed by someone else');
+    await this.audit(p, 'task.claim', taskId, { team: t.team_key });
+  }
+
+  async release(p: Principal, taskId: string): Promise<void> {
+    await this.authorize(p, 'task.claim', taskId);
+    await this.db.query('DELETE FROM work.claims WHERE task_id = $1 AND user_id = $2', [taskId, p.userId]);
+    await this.audit(p, 'task.release', taskId, {});
+  }
+
+  /** The claimant hands the task to another task worker of the same team. */
+  async delegate(p: Principal, taskId: string, toUsername: string): Promise<void> {
+    const t = await this.authorize(p, 'task.complete', taskId);
+    if (t.claimed_by !== p.userId) throw new ConflictError('claim the task before delegating it');
+    const target = await this.db.query<{ id: string }>(
+      `SELECT u.id FROM iam.users u
+         JOIN iam.team_members m ON m.user_id = u.id JOIN iam.teams tm ON tm.id = m.team_id AND tm.key = $2
+         JOIN iam.user_roles r ON r.user_id = u.id AND r.role = 'task_worker'
+        WHERE u.username = $1 AND u.active`,
+      [toUsername, t.team_key],
+    );
+    if (!target.rowCount) throw new ValidationError(`${toUsername} is not an active task worker of ${t.team_key}`);
+    await this.db.query('UPDATE work.claims SET user_id = $2, delegated_by = $3, claimed_at = now() WHERE task_id = $1 AND user_id = $3',
+      [taskId, target.rows[0]!.id, p.userId]);
+    await this.audit(p, 'task.delegate', taskId, { to: toUsername });
+  }
+
+  /** Administrators move a task to another team's queue (any claim is dropped). */
+  async reroute(p: Principal, taskId: string, toTeam: string, reason: string): Promise<void> {
+    const t = await this.load(taskId);
+    await this.policy.enforce(p, 'task.reassign', { type: 'task', id: taskId, team: t.team_key });
+    if (!reason.trim()) throw new ValidationError('a reason is required');
+    await withTransaction(this.db, async (tx) => {
+      const team = await tx.query('SELECT 1 FROM iam.teams WHERE key = $1', [toTeam]);
+      if (!team.rowCount) throw new ValidationError(`unknown team "${toTeam}"`);
+      await tx.query('DELETE FROM work.claims WHERE task_id = $1', [taskId]);
+      await tx.query(
+        `INSERT INTO work.routing (task_id, team_key, routed_by, reason) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (task_id) DO UPDATE SET team_key = EXCLUDED.team_key, routed_by = EXCLUDED.routed_by, reason = EXCLUDED.reason, routed_at = now()`,
+        [taskId, toTeam, p.userId, reason],
+      );
+    });
+    await this.audit(p, 'task.reroute', taskId, { from: t.team_key, to: toTeam, reason });
+  }
+
+  async addComment(p: Principal, taskId: string, body: string): Promise<void> {
+    await this.authorize(p, 'task.read', taskId);
+    await this.db.query('INSERT INTO work.comments (task_id, author_id, body) VALUES ($1, $2, $3)', [taskId, p.userId, body]);
+  }
+
+  async comments(p: Principal, taskId: string): Promise<Comment[]> {
+    await this.authorize(p, 'task.read', taskId);
+    const { rows } = await this.db.query(
+      `SELECT c.id, u.username AS author, c.body, c.created_at AS at FROM work.comments c JOIN iam.users u ON u.id = c.author_id
+        WHERE c.task_id = $1 ORDER BY c.created_at, c.id`, [taskId],
+    );
+    return rows;
+  }
+
+  /** The task's screen as this user may see it. */
+  async open(p: Principal, taskId: string): Promise<ScreenProjection> {
+    const t = await this.authorize(p, 'task.read', taskId);
+    return this.screens.open(taskId, t.team_key!);
+  }
+
+  /** Submit through the screen; only the claimant may complete. */
+  async complete(p: Principal, taskId: string, payload: Record<string, unknown>) {
+    const t = await this.authorize(p, 'task.complete', taskId);
+    if (t.claimed_by !== p.userId) throw new ConflictError('claim the task before completing it');
+    const task = await this.screens.submit(taskId, p.username, t.team_key!, payload);
+    await this.audit(p, 'task.complete', taskId, {});
+    return task;
+  }
+
+  private async load(taskId: string): Promise<TaskRow> {
+    const { rows } = await this.db.query<TaskRow>('SELECT * FROM work.open_tasks WHERE id = $1', [taskId]);
+    if (!rows[0]) {
+      const any = await this.db.query('SELECT status FROM rt.tasks WHERE id = $1', [taskId]);
+      if (any.rowCount) throw new ConflictError(`task ${taskId} is ${any.rows[0].status}`);
+      throw new NotFoundError(`task ${taskId} not found`);
+    }
+    return rows[0];
+  }
+
+  private async authorize(p: Principal, action: Action, taskId: string): Promise<TaskRow> {
+    const t = await this.load(taskId);
+    await this.policy.enforce(p, action, { type: 'task', id: taskId, team: t.team_key, assigneeUserId: t.claimed_by });
+    return t;
+  }
+
+  private async audit(p: Principal, action: string, taskId: string, data: Record<string, unknown>) {
+    await this.db.query(
+      `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, $3, 'task', $4, 'info', $5)`,
+      [p.userId, p.subject, action, taskId, data],
+    );
+  }
+}

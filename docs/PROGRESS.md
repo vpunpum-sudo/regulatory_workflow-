@@ -66,3 +66,10 @@
 - ไฟล์ที่แก้: `db/migrations/004_design.sql`, `src/design/artifacts.ts`, `src/ui/task-screens.ts`, `test/design/artifacts.test.ts`, `docs/phase2/03-artifacts-releases.md`
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` → 110/110 ผ่าน
 - จุดเริ่มงานถัดไป: HTTP API + Task Inbox (My/Team Tasks, Claim, Reassign, Delegate, Comment, SLA)
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 4)
+- Phase / งาน: Phase 2 — HTTP API + Task Inbox
+- สิ่งที่ทำ: Schema `work` (claims, routing, comments, view open_tasks), `rt.tasks.assignee_team`; `TaskInbox` (mine, team, claim, release, delegate, reroute, comments, open, complete); HTTP API (`node:http`, ไม่เพิ่ม Dependency) + `npm run api`; Policy `instance.start`
+- ไฟล์ที่แก้: `db/migrations/005_work.sql`, `src/work/inbox.ts`, `src/api/*`, `src/runtime/{pg-backend,types}.ts`, `src/iam/policy.ts`, `test/api/inbox-api.test.ts`, `docs/phase2/04-task-inbox-api.md`
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` → 112/112 ผ่าน; Smoke กับ Keycloak จริง 200/401
+- จุดเริ่มงานถัดไป: Workflow Builder (Frontend: Canvas, Inspector, Validation, Import/Export, Draft Lock) + Design API

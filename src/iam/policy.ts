@@ -10,6 +10,7 @@ import type { Principal } from './directory.js';
 export type Action =
   | 'workflow.read' | 'workflow.edit' | 'workflow.publish'
   | 'task.read' | 'task.claim' | 'task.complete' | 'task.reassign'
+  | 'instance.start'
   | 'iam.manage' | 'audit.read';
 
 export interface Resource {
@@ -57,6 +58,8 @@ export function decide(p: Principal, action: Action, r: Resource): Decision {
       if (r.team && p.teams.has(r.team)) return { allow: true, reason: `member of ${r.team}` };
       return { allow: false, reason: r.team ? `not a member of ${r.team}` : 'task has no assignee team' };
     }
+    case 'instance.start':
+      return has('task_worker') ? { allow: true, reason: 'task_worker' } : { allow: false, reason: 'needs task_worker' };
     case 'task.reassign':
     case 'iam.manage':
     case 'audit.read':

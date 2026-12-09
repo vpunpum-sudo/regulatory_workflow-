@@ -85,6 +85,9 @@ export interface TaskView {
   slaState: 'ok' | 'breached';
   output: unknown;
   completedBy: string | null;
+  /** Team the task is routed to by its node (`assignee`). Work management may re-route it. */
+  assigneeTeam: string | null;
+  dueAt: Date | null;
 }
 
 export interface HistoryEvent {

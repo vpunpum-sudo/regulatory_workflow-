@@ -1,0 +1,141 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
+import { createApi } from '../../src/api/server.js';
+import type { Db } from '../../src/db/pool.js';
+import { ArtifactService, type ScreenBody } from '../../src/design/artifacts.js';
+import { Directory } from '../../src/iam/directory.js';
+import { OidcVerifier } from '../../src/iam/oidc.js';
+import { PgExecutionBackend } from '../../src/runtime/pg-backend.js';
+import { ComponentRegistry } from '../../src/ui/registry.js';
+import { TaskScreenService } from '../../src/ui/task-screens.js';
+import { TaskInbox } from '../../src/work/inbox.js';
+import { freshDb } from '../helpers.js';
+import { designScreen, engineeringGraph, requestScreen, sampleRequest } from '../ui/fixtures.js';
+
+const ISSUER = 'http://idp.test/realms/workflow-dev';
+let db: Db;
+let server: Server;
+let base: string;
+let token: (user: string) => Promise<string>;
+const users: Record<string, { groups: string[]; roles: string[] }> = {
+  alice: { groups: ['/org/team_a'], roles: ['task_worker'] },
+  bob: { groups: ['/org/team_b'], roles: ['task_worker'] },
+  bea: { groups: ['/org/team_b'], roles: ['task_worker'] },
+  carol: { groups: ['/org/team_c'], roles: ['task_worker'] },
+  root: { groups: ['/org/platform'], roles: ['platform_admin'] },
+  dana: { groups: ['/org/platform'], roles: ['workflow_designer'] },
+  erin: { groups: ['/org/platform'], roles: ['change_approver'] },
+};
+
+async function call(user: string | null, method: string, path: string, body?: unknown) {
+  const headers: Record<string, string> = {};
+  if (user) headers.authorization = `Bearer ${await token(user)}`;
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const res = await fetch(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, body: (await res.json()) as any };
+}
+
+before(async () => {
+  db = await freshDb();
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'k', alg: 'RS256' };
+  token = (u) =>
+    new SignJWT({ preferred_username: u, groups: users[u]!.groups, roles: users[u]!.roles })
+      .setProtectedHeader({ alg: 'RS256', kid: 'k' }).setSubject(`sub-${u}`).setIssuer(ISSUER).setAudience('workflow-api')
+      .setIssuedAt().setExpirationTime('5m').sign(privateKey);
+
+  const dir = new Directory(db);
+  await dir.ensureOrgUnit('engineering', 'ฝ่ายวิศวกรรม');
+  for (const t of ['team_a', 'team_b', 'team_c', 'platform']) await dir.ensureTeam(t, t, 'engineering');
+  const signIn = async (u: string) => (await dir.signIn({ subject: `sub-${u}`, username: u, email: null, name: null, ...users[u]! })).principal;
+
+  const backend = new PgExecutionBackend(db);
+  const registry = new ComponentRegistry();
+  const artifacts = new ArtifactService(db, backend, registry);
+  const dana = await signIn('dana');
+  const erin = await signIn('erin');
+  const body = (s: typeof designScreen): ScreenBody => { const { key: _k, version: _v, ...r } = s; return r; };
+  for (const [key, s] of [['scr_request', requestScreen], ['scr_design', designScreen]] as const) {
+    const v = await artifacts.create(dana, 'screen', key, key, 'platform', body(s));
+    await artifacts.review(erin, await artifacts.submit(dana, v.id, key), 'approve');
+  }
+  const wf = await artifacts.create(dana, 'workflow', 'engineering', 'งานติดตั้ง', 'platform', { graph: engineeringGraph, screens: { a_request: 'scr_request', b_design: 'scr_design' } });
+  await artifacts.review(erin, await artifacts.submit(dana, wf.id, 'v1'), 'approve');
+
+  const screens = new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id));
+  server = createApi({
+    db, backend, inbox: new TaskInbox(db, backend, screens),
+    verifier: new OidcVerifier({ issuer: ISSUER, audience: 'workflow-api', keys: createLocalJWKSet({ keys: [jwk] }) }),
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(async () => {
+  await new Promise((r) => server.close(r));
+  await db.end();
+});
+
+test('Scenario C through the API: queue, claim, delegate, screen permissions, comments, re-route', async () => {
+  assert.equal((await call(null, 'GET', '/api/me')).status, 401);
+  assert.equal((await fetch(`${base}/api/me`, { headers: { authorization: 'Bearer not.a.token' } })).status, 401);
+  assert.equal((await call('alice', 'GET', '/api/nothing')).status, 404);
+  assert.deepEqual((await call('bob', 'GET', '/api/me')).body, { username: 'bob', roles: ['task_worker'], teams: ['team_b'] });
+
+  const started = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {}, idempotencyKey: 'req-001' });
+  assert.equal(started.status, 200);
+  const again = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {}, idempotencyKey: 'req-001' });
+  assert.equal(again.body.instanceId, started.body.instanceId, 'idempotent start');
+  assert.equal((await call('dana', 'POST', '/api/workflows/engineering/instances', {})).status, 403, 'designers do not start work');
+
+  // Team A
+  const [a] = (await call('alice', 'GET', '/api/tasks?view=team')).body;
+  assert.equal(a.nodeId, 'a_request');
+  assert.deepEqual((await call('bob', 'GET', '/api/tasks?view=team')).body, [], 'other teams see nothing');
+  assert.equal((await call('bob', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 403);
+  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 409, 'claim first');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 200);
+  assert.equal((await call('alice', 'GET', '/api/tasks')).body.length, 1);
+  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 200);
+  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: {} })).status, 409, 'already completed');
+
+  // Team B
+  const [b] = (await call('bob', 'GET', '/api/tasks?view=team')).body;
+  assert.equal(b.nodeId, 'b_design');
+  assert.equal((await call('bob', 'POST', `/api/tasks/${b.taskId}/claim`)).status, 200);
+  assert.equal((await call('bea', 'POST', `/api/tasks/${b.taskId}/claim`)).status, 403, 'claimed by bob');
+  const screen = (await call('bea', 'GET', `/api/tasks/${b.taskId}/screen`)).body;
+  assert.ok(screen.fields.some((f: any) => f.path === 'a_request.customer.phone'), 'team B may read the phone number');
+  assert.equal((await call('bob', 'POST', `/api/tasks/${b.taskId}/delegate`, { username: 'carol' })).status, 422, 'only within the team');
+  assert.equal((await call('bob', 'POST', `/api/tasks/${b.taskId}/delegate`, { username: 'bea' })).status, 200);
+  assert.equal((await call('bob', 'POST', `/api/tasks/${b.taskId}/complete`, { data: { b_design: {} } })).status, 403, 'bob handed it over');
+  const tampered = await call('bea', 'POST', `/api/tasks/${b.taskId}/complete`, { data: { a_request: { customer: { name: 'x' } }, b_design: { route_length_m: 420, cable_type: 'FO-24' } } });
+  assert.equal(tampered.status, 422);
+  assert.deepEqual(tampered.body.fields.map((f: any) => [f.path, f.code]), [['a_request.customer.name', 'forbidden']]);
+  assert.equal((await call('bea', 'POST', `/api/tasks/${b.taskId}/comments`, { body: 'ตรวจหน้างานแล้ว' })).status, 200);
+  assert.equal((await call('bea', 'POST', `/api/tasks/${b.taskId}/complete`, { data: { b_design: { route_length_m: 420, cable_type: 'FO-24', needs_permit: false } } })).status, 200);
+
+  // Team C task; admin re-routes it to team B with a reason
+  const [c] = (await call('carol', 'GET', '/api/tasks?view=team')).body;
+  assert.equal(c.nodeId, 'c_approve');
+  assert.equal((await call('bob', 'GET', `/api/tasks/${c.taskId}/comments`)).status, 403);
+  assert.equal((await call('carol', 'POST', `/api/tasks/${c.taskId}/reroute`, { team: 'team_b', reason: 'x' })).status, 403);
+  assert.equal((await call('root', 'POST', `/api/tasks/${c.taskId}/reroute`, { team: 'team_b', reason: '' })).status, 422);
+  assert.equal((await call('root', 'POST', `/api/tasks/${c.taskId}/reroute`, { team: 'team_b', reason: 'ทีม C ลาพักร้อน' })).status, 200);
+  assert.deepEqual((await call('carol', 'GET', '/api/tasks?view=team')).body, []);
+  assert.equal((await call('bob', 'GET', '/api/tasks?view=team')).body[0].taskId, c.taskId);
+
+  const audit = await db.query(`SELECT action FROM audit.log WHERE resource_type = 'task' AND decision = 'info' ORDER BY id`);
+  assert.deepEqual(audit.rows.map((r) => r.action), ['task.claim', 'task.complete', 'task.claim', 'task.delegate', 'task.complete', 'task.reroute']);
+});
+
+test('bad input is rejected with 422, not 500', async () => {
+  const res = await fetch(`${base}/api/workflows/engineering/instances`, {
+    method: 'POST', headers: { authorization: `Bearer ${await token('alice')}`, 'content-type': 'application/json' }, body: '{not json',
+  });
+  assert.equal(res.status, 422);
+  assert.equal((await call('alice', 'POST', '/api/workflows/nope/instances', {})).status, 404);
+  assert.equal((await call('alice', 'POST', '/api/workflows/engineering/instances', { input: [1] })).status, 422);
+});
