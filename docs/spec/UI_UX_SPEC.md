@@ -1,7 +1,7 @@
 # UI_UX_SPEC
 
-**AI Dynamic Workflow Platform** · V0.2 (ฉบับร่าง) · 9 ธันวาคม 2569
-สถานะ: **[ข้อเสนอ]** · ความต้องการต้นทางอ้างอิง REQUIREMENTS.md
+**AI Dynamic Workflow Platform** · V1.0 (ร่างเพื่ออนุมัติ) · 9 ธันวาคม 2569
+สถานะ: **[ข้อเสนอ]** (Responsive Grid 12 คอลัมน์ และ Breakpoint 768/1200 px พิสูจน์แล้วใน POC-2) · ความต้องการต้นทางอ้างอิง REQUIREMENTS.md
 
 ## 1. หลักการ UX
 1. **แยก Studio (ออกแบบ) กับ Workspace (ใช้งาน)** ชัดเจน คนละเมนู คนละสิทธิ์

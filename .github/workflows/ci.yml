@@ -29,3 +29,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Validate Dev/Test compose and Keycloak realm
+        run: docker compose config -q && node -e "JSON.parse(require('fs').readFileSync('dev/keycloak/workflow-dev-realm.json','utf8'))"
