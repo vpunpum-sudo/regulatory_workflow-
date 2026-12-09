@@ -1,6 +1,6 @@
 /**
- * UI smoke test with real sign-in (Dev/Test). Needs: docker compose up, npm run migrate, npm run seed,
- * npm run api, npm run web. Drives Scenario C partly through the API (team A) and the rest in the
+ * UI smoke / E2E test with real sign-in (Dev/Test), also run in CI (job e2e). Needs: docker compose up,
+ * npm run migrate, npm run seed, npm run api, npm run worker, npm run web. Drives Scenario C partly through the API (team A) and the rest in the
  * browser (team B in the inbox, the designer in the builder, the approver in reviews), and saves
  * screenshots. Synthetic users and data only.
  *   npx tsx scripts/ui-smoke.ts [outDir]
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 const WEB = process.env.WEB_URL ?? 'http://localhost:5173';
 const KC = process.env.KEYCLOAK_URL ?? 'http://localhost:8080';
+const MAILPIT = process.env.MAILPIT_URL ?? 'http://localhost:8025';
 const out = process.argv[2] ?? 'docs/phase2/img';
 mkdirSync(out, { recursive: true });
 
@@ -31,6 +32,22 @@ async function api(user: string, method: string, path: string, body?: unknown) {
   const data = await res.json();
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(data)}`);
   return data;
+}
+
+// Start from an empty Dev/Test mailbox.
+await fetch(`${MAILPIT}/api/v1/messages`, { method: 'DELETE' });
+
+// Users are provisioned on first sign-in (JIT); sign the team members in once so they can be notified.
+for (const u of ['alice', 'bob', 'carol']) await api(u, 'GET', '/api/me');
+
+/** Waits until Mailpit holds a message with this subject for this address. */
+async function expectMail(to: string, subject: string, timeoutMs = 20_000) {
+  const q = encodeURIComponent(`to:${to} subject:"${subject}"`);
+  for (const end = Date.now() + timeoutMs; Date.now() < end; await new Promise((r) => setTimeout(r, 500))) {
+    const res = await fetch(`${MAILPIT}/api/v1/search?query=${q}`);
+    if (res.ok && ((await res.json()) as { messages_count: number }).messages_count > 0) return;
+  }
+  throw new Error(`no e-mail "${subject}" for ${to} within ${timeoutMs} ms`);
 }
 
 // Team A starts and finishes the request through the API (the map component is a placeholder in Phase 2).
@@ -75,6 +92,9 @@ try {
   }
   // Carol (team C): the next task is in her queue
   {
+    await expectMail('bob@example.test', '[งานใหม่] b_design');
+    await expectMail('carol@example.test', '[งานใหม่] c_approve');
+    console.log('notifications for team B and team C arrived in Mailpit');
     const { ctx, page } = await signIn('carol');
     await page.getByText('c_approve').first().waitFor();
     await shot(page, 'inbox-team-c');

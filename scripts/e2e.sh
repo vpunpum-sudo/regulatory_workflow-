@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# End-to-end run in Dev/Test (used by CI job "e2e"): starts api, worker and web against an already
+# migrated and seeded database plus Keycloak and Mailpit, runs the browser smoke test, stops everything.
+# Synthetic data only. Usage: scripts/e2e.sh [screenshot dir]
+set -euo pipefail
+out="${1:-e2e-shots}"
+logs="${E2E_LOGS:-e2e-logs}"
+mkdir -p "$out" "$logs"
+pids=()
+cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; }
+trap cleanup EXIT
+
+npm run -s api > "$logs/api.log" 2>&1 & pids+=($!)
+METRICS_PORT=${METRICS_PORT:-9464} npm run -s worker > "$logs/worker.log" 2>&1 & pids+=($!)
+npm run -s web -- --strictPort > "$logs/web.log" 2>&1 & pids+=($!)
+
+wait_for() { for _ in $(seq 1 60); do curl -fsS -o /dev/null "$1" 2>/dev/null && return 0; sleep 1; done; echo "timeout waiting for $1" >&2; return 1; }
+wait_for http://127.0.0.1:5173/
+wait_for http://127.0.0.1:${METRICS_PORT:-9464}/health
+for _ in $(seq 1 60); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/api/me || true); [ "$code" = 401 ] && break; sleep 1; done
+
+npx tsx scripts/ui-smoke.ts "$out"
