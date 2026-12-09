@@ -1,0 +1,64 @@
+import { Position, type Edge, type Node } from '@xyflow/react';
+import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from '../../src/runtime/types';
+
+export interface WorkflowBody {
+  graph: WorkflowGraph;
+  screens?: Record<string, string>;
+  layout?: Record<string, { x: number; y: number }>;
+}
+
+export type FlowNode = Node<{ node: WorkflowNode; label: string }>;
+export type FlowEdge = Edge<{ edge: WorkflowEdge }>;
+
+export const NODE_TYPES: Array<{ type: WorkflowNode['type']; th: string }> = [
+  { type: 'task', th: 'งานของคน' },
+  { type: 'service', th: 'งานอัตโนมัติ' },
+  { type: 'timer', th: 'รอเวลา' },
+  { type: 'exclusive', th: 'ทางเลือก/รวมทาง' },
+  { type: 'parallel', th: 'แยกทำพร้อมกัน' },
+  { type: 'join', th: 'รอรวม' },
+  { type: 'end', th: 'จบ' },
+];
+
+export const nodeLabel = (n: WorkflowNode) => {
+  const kind = NODE_TYPES.find((t) => t.type === n.type)?.th ?? (n.type === 'start' ? 'เริ่ม' : n.type);
+  const title = (n as { label?: string }).label ?? n.id;
+  const team = n.type === 'task' && n.assignee ? ` · ${n.assignee}` : '';
+  return `${kind}: ${title}${team}`;
+};
+
+const edgeLabel = (e: WorkflowEdge) => (e.default ? 'ค่าเริ่มต้น' : e.condition !== undefined ? 'มีเงื่อนไข' : undefined);
+
+export function toFlow(body: WorkflowBody): { nodes: FlowNode[]; edges: FlowEdge[] } {
+  const nodes = body.graph.nodes.map((n, i) => ({
+    id: n.id,
+    position: body.layout?.[n.id] ?? { x: 80 + (i % 4) * 240, y: 60 + Math.floor(i / 4) * 140 },
+    data: { node: n, label: nodeLabel(n) },
+    className: `wf-node wf-${n.type}`,
+    deletable: n.type !== 'start',
+    sourcePosition: Position.Right,
+    targetPosition: Position.Left,
+  }));
+  const edges = body.graph.edges.map((e) => ({ id: e.id, source: e.from, target: e.to, label: edgeLabel(e), data: { edge: e } }));
+  return { nodes, edges };
+}
+
+export function fromFlow(nodes: FlowNode[], edges: FlowEdge[], screens?: Record<string, string>): WorkflowBody {
+  return {
+    graph: {
+      nodes: nodes.map((n) => n.data.node),
+      edges: edges.map((e) => ({ ...(e.data?.edge ?? {}), id: e.id, from: e.source, to: e.target })),
+    },
+    ...(screens && Object.keys(screens).length ? { screens } : {}),
+    layout: Object.fromEntries(nodes.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }])),
+  };
+}
+
+export function relabel(e: FlowEdge): FlowEdge {
+  return { ...e, label: e.data ? edgeLabel(e.data.edge) : undefined };
+}
+
+export function uniqueId(prefix: string, taken: Iterable<string>): string {
+  const set = new Set(taken);
+  for (let i = 1; ; i++) if (!set.has(`${prefix}_${i}`)) return `${prefix}_${i}`;
+}

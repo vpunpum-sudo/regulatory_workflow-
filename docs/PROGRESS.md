@@ -73,3 +73,10 @@
 - ไฟล์ที่แก้: `db/migrations/005_work.sql`, `src/work/inbox.ts`, `src/api/*`, `src/runtime/{pg-backend,types}.ts`, `src/iam/policy.ts`, `test/api/inbox-api.test.ts`, `docs/phase2/04-task-inbox-api.md`
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` → 112/112 ผ่าน; Smoke กับ Keycloak จริง 200/401
 - จุดเริ่มงานถัดไป: Workflow Builder (Frontend: Canvas, Inspector, Validation, Import/Export, Draft Lock) + Design API
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 5)
+- Phase / งาน: Phase 2 — Workflow Builder (Design API + หน้าเว็บ)
+- สิ่งที่ทำ: Design API ครบวงจร (สร้าง/ล็อก/บันทึก/ตรวจ/ส่ง/Diff/อนุมัติ/ส่งออก/นำเข้า); หน้าเว็บ React + Vite + React Flow (MIT) + oidc-client-ts (Apache-2.0): Inbox, Builder (Canvas + Inspector), Reviews; `npm run seed`; `scripts/ui-smoke.ts`
+- ไฟล์ที่แก้: `src/api/*`, `web/**`, `scripts/dev-seed.ts`, `scripts/ui-smoke.ts`, `test/api/design-api.test.ts`, `docs/phase2/05-workflow-builder.md`, `docs/phase2/img/*`, CI (Build Web)
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` (Backend + Web) ผ่าน; `npm run build:web` ผ่าน; `npm test` → 113/113 ผ่าน; `ui-smoke` กับ Keycloak จริงผ่านครบ 4 บทบาท
+- จุดเริ่มงานถัดไป: ปิดงานที่เหลือของ Phase 2 (Notification, Calendar/Escalation, Loop/Return ใน Parallel, E2E ใน CI) แล้วสรุป Gate Phase 2

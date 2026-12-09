@@ -28,6 +28,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run build:web
       - name: Start Dev/Test Keycloak for OIDC integration tests
         run: POSTGRES_PORT=5433 docker compose up -d --wait keycloak
       - run: npm test
