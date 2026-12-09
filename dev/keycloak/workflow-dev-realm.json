@@ -39,6 +39,9 @@
           "name": "team_c"
         },
         {
+          "name": "team_d"
+        },
+        {
           "name": "platform"
         }
       ]
@@ -170,6 +173,27 @@
       ],
       "groups": [
         "/org/team_c"
+      ]
+    },
+    {
+      "username": "dave",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Dave",
+      "lastName": "Survey",
+      "email": "dave@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "task_worker"
+      ],
+      "groups": [
+        "/org/team_d"
       ]
     },
     {

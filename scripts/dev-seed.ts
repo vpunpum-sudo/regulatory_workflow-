@@ -17,7 +17,7 @@ try {
   const dir = new Directory(db);
   await dir.ensureOrgUnit('org', 'องค์กรตัวอย่าง (สังเคราะห์)');
   await dir.ensureOrgUnit('engineering', 'ฝ่ายวิศวกรรม', 'org');
-  for (const [key, name] of [['team_a', 'ทีม A รับคำขอ'], ['team_b', 'ทีม B ออกแบบ'], ['team_c', 'ทีม C อนุมัติ'], ['platform', 'ทีมดูแลแพลตฟอร์ม']]) {
+  for (const [key, name] of [['team_a', 'ทีม A รับคำขอ'], ['team_b', 'ทีม B ออกแบบ'], ['team_c', 'ทีม C อนุมัติ'], ['team_d', 'ทีม D สำรวจหน้างาน'], ['platform', 'ทีมดูแลแพลตฟอร์ม']]) {
     await dir.ensureTeam(key!, name!, 'engineering');
   }
   // Sample holidays for the business calendar (Dev/Test). The organization maintains the real list.

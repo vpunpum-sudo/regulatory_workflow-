@@ -1,0 +1,225 @@
+/**
+ * Phase 2 gate in a real browser (Dev/Test, synthetic data): Scenario A is drawn on the Builder canvas,
+ * Scenario B is imported through the Builder, an approver publishes both, then the teams run them
+ * from the inbox. Screens come from scenarios/files (screen design is Phase 3).
+ * Needs the same services as scripts/ui-smoke.ts.   npx tsx scripts/scenarios-e2e.ts [outDir]
+ */
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const WEB = process.env.WEB_URL ?? 'http://localhost:5173';
+const KC = process.env.KEYCLOAK_URL ?? 'http://localhost:8080';
+const out = process.argv[2] ?? 'docs/phase2/img';
+mkdirSync(out, { recursive: true });
+
+async function token(username: string): Promise<string> {
+  const res = await fetch(`${KC}/realms/workflow-dev/protocol/openid-connect/token`, {
+    method: 'POST',
+    body: new URLSearchParams({ grant_type: 'password', client_id: 'workflow-web', username, password: 'dev-only-password', scope: 'openid' }),
+  });
+  if (!res.ok) throw new Error(`token for ${username}: ${res.status}`);
+  return ((await res.json()) as { access_token: string }).access_token;
+}
+async function api(user: string, method: string, path: string, body?: unknown) {
+  const res = await fetch(`${WEB}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${await token(user)}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(data)}`);
+  return data;
+}
+const step = (s: string) => console.log(`✓ ${s}`);
+
+// Users are provisioned on first sign-in.
+for (const u of ['alice', 'bob', 'carol', 'dave', 'dana', 'erin']) await api(u, 'GET', '/api/me');
+
+// Screen library (designed as files until the Screen Designer of Phase 3): import, submit, approve.
+const existing = new Set((await api('dana', 'GET', '/api/artifacts?kind=screen')).filter((r: any) => r.published_version).map((r: any) => r.key));
+for (const key of ['scr_a_request', 'scr_a_review', 'scr_a_approve', 'scr_b_info', 'scr_b_survey', 'scr_b_decide']) {
+  if (existing.has(key)) continue;
+  const file = JSON.parse(readFileSync(`scenarios/files/${key}.json`, 'utf8'));
+  const v = await api('dana', 'POST', '/api/artifacts/import', { file, ownerTeam: 'platform' });
+  const cr = await api('dana', 'POST', `/api/versions/${v.id}/submit`, { title: `หน้าจอ ${key}` });
+  await api('erin', 'POST', `/api/change-requests/${cr.changeRequestId ?? cr.id}/review`, { decision: 'approve' });
+}
+step('screen library published (6 screens)');
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const browser = await chromium.launch();
+const shot = async (page: any, name: string) => page.screenshot({ path: join(out, `${name}.png`) });
+let current: any = null; // last page, screenshotted on failure
+async function signIn(username: string) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: 'th-TH' });
+  const page = await ctx.newPage();
+  await page.goto(WEB);
+  await page.getByRole('button', { name: 'เข้าสู่ระบบ' }).click();
+  await page.fill('#username', username);
+  await page.fill('#password', 'dev-only-password');
+  await page.click('#kc-login');
+  await page.waitForURL(/#\/inbox/);
+  current = page;
+  return { ctx, page };
+}
+
+const item = (page: any, workflow: string, nodeId: string) =>
+  page.locator('.list li').filter({ hasText: workflow }).filter({ hasText: nodeId });
+
+/** Inbox: pick the task, claim it, fill the screen, press the action. */
+async function doTask(page: any, workflow: string, nodeId: string, fill: Record<string, string>, action: string) {
+  await page.goto(`${WEB}/#/inbox`);
+  await item(page, workflow, nodeId).first().click();
+  await page.getByRole('button', { name: 'รับงาน' }).click();
+  await page.waitForTimeout(300);
+  await item(page, workflow, nodeId).first().click();
+  for (const [name, value] of Object.entries(fill)) {
+    const el = page.locator(`[name="${name}"]`);
+    if ((await el.evaluate((e: Element) => e.tagName)) === 'SELECT') await el.selectOption(value);
+    else await el.fill(value);
+  }
+  await page.getByRole('button', { name: action }).click();
+  await item(page, workflow, nodeId).first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => undefined);
+}
+
+try {
+  // ------------------------------------------------ Designer draws Scenario A on the canvas
+  {
+    const { ctx, page } = await signIn('dana');
+    await page.goto(`${WEB}/#/builder`);
+    await page.getByPlaceholder('key เช่น site_survey').fill('scenario_a');
+    await page.getByPlaceholder('ชื่อ').fill('Scenario A: คำขอจัดซื้อ');
+    await page.getByRole('button', { name: 'สร้าง', exact: true }).click();
+    await page.waitForSelector('.react-flow__node');
+
+    const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+    const add = async (button: string, id: string, props: { label?: string; team?: string; screen?: string } = {}) => {
+      await page.getByRole('button', { name: `+ ${button}` }).click();
+      const idInput = page.getByLabel('รหัสขั้นตอน (id)');
+      await idInput.fill(id);
+      await idInput.press('Enter');
+      if (props.label) await page.getByLabel('ชื่อขั้นตอน').fill(props.label);
+      if (props.team) await page.getByLabel('ทีมที่รับผิดชอบ').fill(props.team);
+      if (props.screen) await page.getByLabel('หน้าจอของขั้นตอน').selectOption(props.screen);
+    };
+    const connect = async (from: string, to: string) => {
+      const s = await node(from).locator('.react-flow__handle.source').boundingBox();
+      const t = await node(to).locator('.react-flow__handle.target').boundingBox();
+      await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 10 });
+      await page.mouse.up();
+    };
+    const selectEdge = async (id: string) => page.locator(`[data-testid="rf__edge-${id}"] path`).last().dispatchEvent('click');
+
+    // remove the starter edge start → end
+    await selectEdge('e_1');
+    await page.keyboard.press('Delete');
+
+    await add('งานของคน', 'a_request', { label: 'ยื่นคำขอ', team: 'team_a', screen: 'scr_a_request' });
+    await add('งานของคน', 'b_review', { label: 'ตรวจสอบ', team: 'team_b', screen: 'scr_a_review' });
+    await add('งานของคน', 'c_approve', { label: 'อนุมัติ', team: 'team_c', screen: 'scr_a_approve' });
+    await add('ทางเลือก/รวมทาง', 'decide');
+    await page.locator('.react-flow__controls-fitview').click();
+    await page.waitForTimeout(300);
+    await connect('start', 'a_request');
+    await connect('a_request', 'b_review');
+    await connect('b_review', 'c_approve');
+    await connect('c_approve', 'decide');
+    await connect('decide', 'end');
+    await connect('decide', 'a_request');
+
+    await selectEdge('e_5'); // decide → end
+    await page.getByLabel('เป็นทางค่าเริ่มต้นของทางเลือก').check();
+    await selectEdge('e_6'); // decide → a_request
+    const cond = page.getByLabel(/เงื่อนไข \(JSON Logic\)/);
+    await cond.fill('{"==":[{"var":"c_approve.decision"},"rework"]}');
+    await cond.blur();
+    await page.getByLabel('เป็นทางส่งกลับแก้ไข (Return)').check();
+
+    await page.getByRole('button', { name: /^บันทึก/ }).click();
+    await page.getByRole('button', { name: 'ตรวจความถูกต้อง' }).click();
+    await page.getByText('ไม่พบปัญหา').waitFor();
+    await shot(page, 'scenario-a-builder');
+    page.once('dialog', (d: any) => d.accept('Scenario A รุ่นแรก'));
+    await page.getByRole('button', { name: 'ส่งขออนุมัติ' }).click();
+    await page.getByText('in_review').waitFor();
+    step('dana drew Scenario A on the canvas and sent it for approval');
+
+    // Scenario B through the Builder's import
+    await page.goto(`${WEB}/#/builder`);
+    await page.locator('label.file input[type=file]').setInputFiles(resolve('scenarios/files/scenario_b.json'));
+    await page.waitForSelector('.react-flow__node');
+    await page.getByRole('button', { name: 'ตรวจความถูกต้อง' }).click();
+    await page.getByText('ไม่พบปัญหา').waitFor();
+    await shot(page, 'scenario-b-builder');
+    page.once('dialog', (d: any) => d.accept('Scenario B รุ่นแรก'));
+    await page.getByRole('button', { name: 'ส่งขออนุมัติ' }).click();
+    await page.getByText('in_review').waitFor();
+    step('dana imported Scenario B in the Builder and sent it for approval');
+    await ctx.close();
+  }
+  // ------------------------------------------------ Approver publishes both
+  {
+    const { ctx, page } = await signIn('erin');
+    await page.goto(`${WEB}/#/reviews`);
+    for (const title of ['Scenario A รุ่นแรก', 'Scenario B รุ่นแรก']) {
+      const card = page.locator('article.card', { hasText: title });
+      await card.waitFor();
+      page.once('dialog', (d: any) => d.accept('ok'));
+      await card.getByRole('button', { name: 'อนุมัติและเผยแพร่' }).click();
+      await card.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => undefined);
+    }
+    step('erin approved and published Scenario A and B');
+    await ctx.close();
+  }
+  // ------------------------------------------------ Scenario A: A → B → C
+  {
+    const alice = await signIn('alice');
+    await alice.page.getByRole('button', { name: '+ Scenario A: คำขอจัดซื้อ' }).click();
+    await doTask(alice.page, 'scenario_a', 'a_request', { 'a_request.subject': 'ขอซื้อเครื่องมือวัด', 'a_request.detail': 'ข้อมูลสังเคราะห์', 'a_request.amount_thb': '45000' }, 'ส่งให้ทีม B');
+    step('alice started Scenario A from the inbox and submitted the request');
+    const bob = await signIn('bob');
+    await doTask(bob.page, 'scenario_a', 'b_review', { 'b_review.recommendation': 'approve', 'b_review.note': 'ครบถ้วน' }, 'ส่งให้ทีม C');
+    step('bob reviewed');
+    const carol = await signIn('carol');
+    await item(carol.page, 'scenario_a', 'c_approve').first().click();
+    await carol.page.getByText('ขอซื้อเครื่องมือวัด').first().waitFor();
+    await shot(carol.page, 'scenario-a-approve');
+    await doTask(carol.page, 'scenario_a', 'c_approve', { 'c_approve.decision': 'approved' }, 'บันทึกผลการพิจารณา');
+    step('carol saw A and B data and approved: Scenario A complete');
+    for (const s of [alice, bob, carol]) await s.ctx.close();
+  }
+  // ------------------------------------------------ Scenario B: A ∥ D → C
+  {
+    const alice = await signIn('alice');
+    await alice.page.getByRole('button', { name: '+ Scenario B: ขอใช้บริการ (คู่ขนาน)' }).click();
+    const dave = await signIn('dave');
+    await doTask(dave.page, 'scenario_b', 'd_survey', { 'd_survey.distance_m': '350', 'd_survey.obstacles': 'ต้องข้ามถนน' }, 'ส่งผลสำรวจ');
+    step('dave (team D) submitted the survey in parallel');
+    const early = await api('carol', 'GET', '/api/tasks?view=team');
+    if (early.some((t: any) => t.nodeId === 'c_decide')) throw new Error('team C task started before both branches finished');
+    step('team C has nothing yet: the join waits for team A');
+    await doTask(alice.page, 'scenario_b', 'a_info', { 'a_info.customer': 'บริษัท ตัวอย่าง จำกัด', 'a_info.service': 'fiber' }, 'ส่งข้อมูลลูกค้า');
+    step('alice (team A) submitted the customer details');
+    const carol = await signIn('carol');
+    await item(carol.page, 'scenario_b', 'c_decide').first().click();
+    await carol.page.getByText('ต้องข้ามถนน').first().waitFor();
+    await carol.page.getByText('บริษัท ตัวอย่าง จำกัด').first().waitFor();
+    await shot(carol.page, 'scenario-b-decide');
+    await doTask(carol.page, 'scenario_b', 'c_decide', { 'c_decide.decision': 'approved' }, 'บันทึกผล');
+    step('carol saw both data sets and decided: Scenario B complete');
+    for (const s of [alice, dave, carol]) await s.ctx.close();
+  }
+  const left = [...(await api('carol', 'GET', '/api/tasks?view=team')), ...(await api('alice', 'GET', '/api/tasks?view=team'))]
+    .filter((t: any) => t.workflowKey === 'scenario_a' || t.workflowKey === 'scenario_b');
+  if (left.length) throw new Error(`open scenario tasks left: ${left.map((t: any) => t.nodeId).join(', ')}`);
+  step('no scenario task left open');
+} catch (err) {
+  if (current) await current.screenshot({ path: join(out, 'failure.png') }).catch(() => undefined);
+  throw err;
+} finally {
+  await browser.close();
+}

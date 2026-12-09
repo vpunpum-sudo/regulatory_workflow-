@@ -1,0 +1,113 @@
+{
+  "format": "workflow-platform/artifact@1",
+  "kind": "screen",
+  "key": "scr_b_info",
+  "name": "B: ข้อมูลลูกค้า",
+  "version": 1,
+  "checksum": "sha256:200463d9231b9f631d55487fd726a898518ace62b79513345a5f94edddac6a9c",
+  "body": {
+    "nodeId": "a_info",
+    "dataSchema": {
+      "type": "object",
+      "properties": {
+        "a_info": {
+          "type": "object",
+          "properties": {
+            "customer": {
+              "type": "string",
+              "minLength": 2
+            },
+            "service": {
+              "type": "string",
+              "enum": [
+                "fiber",
+                "wireless"
+              ]
+            }
+          }
+        },
+        "d_survey": {
+          "type": "object",
+          "properties": {
+            "distance_m": {
+              "type": "number",
+              "minimum": 0
+            },
+            "obstacles": {
+              "type": "string"
+            }
+          }
+        },
+        "c_decide": {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "enum": [
+                "approved",
+                "rejected"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "fields": [
+      {
+        "path": "a_info.customer",
+        "component": "core.text",
+        "label": {
+          "th": "ชื่อลูกค้า"
+        },
+        "access": {
+          "team_a": "edit"
+        },
+        "required": true,
+        "layout": {
+          "desktop": {
+            "span": 6
+          }
+        }
+      },
+      {
+        "path": "a_info.service",
+        "component": "core.select",
+        "label": {
+          "th": "บริการ"
+        },
+        "config": {
+          "options": [
+            {
+              "value": "fiber",
+              "label": "ไฟเบอร์"
+            },
+            {
+              "value": "wireless",
+              "label": "ไร้สาย"
+            }
+          ]
+        },
+        "access": {
+          "team_a": "edit"
+        },
+        "required": true,
+        "layout": {
+          "desktop": {
+            "span": 6
+          }
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "submit",
+        "label": {
+          "th": "ส่งข้อมูลลูกค้า"
+        },
+        "roles": [
+          "team_a"
+        ]
+      }
+    ]
+  }
+}

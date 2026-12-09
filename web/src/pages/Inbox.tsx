@@ -4,7 +4,7 @@ import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
 import { ComponentRegistry } from '../../../src/ui/registry';
 import type { ScreenProjection } from '../../../src/ui/types';
 
-interface Item { taskId: string; instanceId: string; nodeId: string; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string }
+interface Item { taskId: string; instanceId: string; nodeId: string; workflowKey: string; label: string | null; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string }
 interface Comment { id: string; author: string; body: string; at: string }
 
 const registry = new ComponentRegistry();
@@ -33,6 +33,18 @@ export function Inbox() {
   const act = async (fn: () => Promise<unknown>) => {
     try { setMsg(null); await fn(); await load(); } catch (e) { setMsg((e as Error).message); }
   };
+  const [teams, setTeams] = useState<string[]>([]);
+  const [startable, setStartable] = useState<{ key: string; name: string; release: number; startTeams: string[] }[]>([]);
+  useEffect(() => {
+    Promise.all([api('GET', '/api/me'), api<typeof startable>('GET', '/api/workflows')])
+      .then(([who, wfs]) => { setTeams(who.teams ?? []); setStartable(wfs); })
+      .catch(() => setStartable([]));
+  }, []);
+  const mineToStart = startable.filter((w) => w.startTeams.some((t) => teams.includes(t)));
+  const start = (key: string) => act(async () => {
+    await api('POST', `/api/workflows/${key}/instances`, { input: {}, idempotencyKey: crypto.randomUUID() });
+    setView('team');
+  });
 
   return (
     <div className="inbox">
@@ -41,12 +53,19 @@ export function Inbox() {
           <button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}>คิวของทีม</button>
           <button className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>งานที่ฉันรับ</button>
         </div>
+        {mineToStart.length > 0 && (
+          <div className="start-new">
+            <span className="muted small">เริ่มงานใหม่:</span>
+            {mineToStart.map((w) => <button key={w.key} onClick={() => start(w.key)}>+ {w.name}</button>)}
+          </div>
+        )}
         {msg && <p className="error">{msg}</p>}
         {items.length === 0 && <p className="muted pad">ไม่มีงาน</p>}
         <ul>
           {items.map((t) => (
             <li key={t.taskId} className={`${open?.taskId === t.taskId ? 'sel' : ''} ${t.slaState === 'breached' ? 'late' : ''}`} onClick={() => setOpen(t)}>
-              <strong>{t.nodeId}</strong> <span className="muted">· {t.team}</span>
+              <strong>{t.label ?? t.nodeId}</strong> <span className="muted">· {t.team}</span>
+              <div className="muted small"><code>{t.workflowKey}</code> · {t.nodeId}</div>
               <div className="muted small">กำหนด {fmt(t.dueAt)} {t.slaState === 'breached' && <b className="late">เกิน SLA</b>} {t.claimedBy ? '· มีผู้รับแล้ว' : '· ยังไม่มีผู้รับ'}</div>
             </li>
           ))}

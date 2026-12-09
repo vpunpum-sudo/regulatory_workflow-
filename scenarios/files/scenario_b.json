@@ -1,0 +1,126 @@
+{
+  "format": "workflow-platform/artifact@1",
+  "kind": "workflow",
+  "key": "scenario_b",
+  "name": "Scenario B: ขอใช้บริการ (คู่ขนาน)",
+  "version": 1,
+  "checksum": "sha256:f390f68e7a3812027d864aeada2048e7b42f53e0ae6d540af9493e9c915c2afe",
+  "body": {
+    "graph": {
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start"
+        },
+        {
+          "id": "split",
+          "type": "parallel"
+        },
+        {
+          "id": "a_info",
+          "type": "task",
+          "label": "ข้อมูลลูกค้า",
+          "assignee": "team_a",
+          "slaMs": 28800000,
+          "slaCalendar": "business"
+        },
+        {
+          "id": "d_survey",
+          "type": "task",
+          "label": "สำรวจหน้างาน",
+          "assignee": "team_d",
+          "slaMs": 57600000,
+          "slaCalendar": "business"
+        },
+        {
+          "id": "join",
+          "type": "join",
+          "policy": "all"
+        },
+        {
+          "id": "c_decide",
+          "type": "task",
+          "label": "พิจารณา",
+          "assignee": "team_c"
+        },
+        {
+          "id": "end",
+          "type": "end",
+          "outcome": "decided"
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": "start",
+          "to": "split"
+        },
+        {
+          "id": "e2",
+          "from": "split",
+          "to": "a_info"
+        },
+        {
+          "id": "e3",
+          "from": "split",
+          "to": "d_survey"
+        },
+        {
+          "id": "e4",
+          "from": "a_info",
+          "to": "join"
+        },
+        {
+          "id": "e5",
+          "from": "d_survey",
+          "to": "join"
+        },
+        {
+          "id": "e6",
+          "from": "join",
+          "to": "c_decide"
+        },
+        {
+          "id": "e7",
+          "from": "c_decide",
+          "to": "end"
+        }
+      ]
+    },
+    "screens": {
+      "a_info": "scr_b_info",
+      "d_survey": "scr_b_survey",
+      "c_decide": "scr_b_decide"
+    },
+    "layout": {
+      "start": {
+        "x": 0,
+        "y": 120
+      },
+      "split": {
+        "x": 160,
+        "y": 120
+      },
+      "a_info": {
+        "x": 340,
+        "y": 20
+      },
+      "d_survey": {
+        "x": 340,
+        "y": 220
+      },
+      "join": {
+        "x": 560,
+        "y": 120
+      },
+      "c_decide": {
+        "x": 720,
+        "y": 120
+      },
+      "end": {
+        "x": 920,
+        "y": 120
+      }
+    }
+  }
+}

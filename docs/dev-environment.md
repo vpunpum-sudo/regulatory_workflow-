@@ -33,6 +33,7 @@ docker compose down           # เพิ่ม -v เพื่อลบข้�
 |---|---|---|
 | alice | team_a | task_worker |
 | bob | team_b | task_worker |
+| dave | team_d | task_worker |
 | carol | team_c | task_worker |
 | dana | platform | workflow_designer |
 | erin | platform | change_approver |

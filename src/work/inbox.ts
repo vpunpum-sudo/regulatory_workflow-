@@ -21,6 +21,9 @@ export interface InboxItem {
   dueAt: Date | null;
   slaState: 'ok' | 'breached';
   createdAt: Date;
+  /** Key of the workflow definition and the step's label, for display. */
+  workflowKey: string;
+  label: string | null;
 }
 
 export interface Comment {
@@ -39,12 +42,18 @@ interface TaskRow {
   due_at: Date | null;
   sla_state: 'ok' | 'breached';
   created_at: Date;
+  workflow_key: string;
+  label: string | null;
 }
 
 const toItem = (r: TaskRow): InboxItem => ({
   taskId: r.id, instanceId: r.instance_id, nodeId: r.node_id, team: r.team_key, claimedBy: r.claimed_by,
-  dueAt: r.due_at, slaState: r.sla_state, createdAt: r.created_at,
+  dueAt: r.due_at, slaState: r.sla_state, createdAt: r.created_at, workflowKey: r.workflow_key, label: r.label,
 });
+
+const OPEN = `SELECT o.*, d.key AS workflow_key,
+         (SELECT n->>'label' FROM jsonb_array_elements(d.graph->'nodes') n WHERE n->>'id' = o.node_id) AS label
+    FROM work.open_tasks o JOIN rt.instances i ON i.id = o.instance_id JOIN rt.definitions d ON d.id = i.definition_id`;
 
 // Overdue first, then by due date, then oldest.
 const ORDER = `ORDER BY (sla_state = 'breached') DESC, due_at NULLS LAST, created_at`;
@@ -61,14 +70,14 @@ export class TaskInbox {
   }
 
   async mine(p: Principal): Promise<InboxItem[]> {
-    const { rows } = await this.db.query<TaskRow>(`SELECT * FROM work.open_tasks WHERE claimed_by = $1 ${ORDER}`, [p.userId]);
+    const { rows } = await this.db.query<TaskRow>(`${OPEN} WHERE o.claimed_by = $1 ${ORDER}`, [p.userId]);
     return rows.map(toItem);
   }
 
   /** Open tasks of the user's teams, claimed or not. */
   async team(p: Principal): Promise<InboxItem[]> {
     if (!p.roles.has('task_worker')) return [];
-    const { rows } = await this.db.query<TaskRow>(`SELECT * FROM work.open_tasks WHERE team_key = ANY($1) ${ORDER}`, [[...p.teams]]);
+    const { rows } = await this.db.query<TaskRow>(`${OPEN} WHERE o.team_key = ANY($1) ${ORDER}`, [[...p.teams]]);
     return rows.map(toItem);
   }
 
