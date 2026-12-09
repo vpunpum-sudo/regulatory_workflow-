@@ -1,0 +1,94 @@
+import type { Db } from '../db/pool.js';
+import type { Principal } from './directory.js';
+
+/**
+ * Central policy check (ARCHITECTURE §8, R7). Every API endpoint asks here; nothing decides
+ * access on its own. Deny by default. Decisions are written to the append-only audit log:
+ * every deny, and every allow of a privileged action.
+ */
+
+export type Action =
+  | 'workflow.read' | 'workflow.edit' | 'workflow.publish'
+  | 'task.read' | 'task.claim' | 'task.complete' | 'task.reassign'
+  | 'iam.manage' | 'audit.read';
+
+export interface Resource {
+  type: string;
+  id?: string;
+  /** Team that owns or is assigned the resource (tasks: assignee team; artifacts: owner team). */
+  team?: string | null;
+  /** User directly assigned (claimed task). */
+  assigneeUserId?: string | null;
+  /** User who authored the change being approved (separation of duties). */
+  authorUserId?: string | null;
+}
+
+export interface Decision {
+  allow: boolean;
+  reason: string;
+}
+
+const PRIVILEGED = new Set<Action>(['workflow.publish', 'task.reassign', 'iam.manage', 'audit.read']);
+
+export function decide(p: Principal, action: Action, r: Resource): Decision {
+  const has = (role: Parameters<Principal['roles']['has']>[0]) => p.roles.has(role);
+  if (has('platform_admin') && action !== 'workflow.publish') return { allow: true, reason: 'platform_admin' };
+  switch (action) {
+    case 'workflow.read':
+      return has('workflow_designer') || has('change_approver')
+        ? { allow: true, reason: 'designer or approver' } : { allow: false, reason: 'needs workflow_designer or change_approver' };
+    case 'workflow.edit':
+      return has('workflow_designer') ? { allow: true, reason: 'workflow_designer' } : { allow: false, reason: 'needs workflow_designer' };
+    case 'workflow.publish':
+      if (!has('change_approver')) return { allow: false, reason: 'needs change_approver' };
+      if (r.authorUserId && r.authorUserId === p.userId) return { allow: false, reason: 'separation of duties: author cannot approve own change' };
+      return { allow: true, reason: 'change_approver, not the author' };
+    case 'task.read':
+    case 'task.claim':
+    case 'task.complete': {
+      if (!has('task_worker')) return { allow: false, reason: 'needs task_worker' };
+      if (r.assigneeUserId) {
+        return r.assigneeUserId === p.userId
+          ? { allow: true, reason: 'assigned to user' }
+          : action === 'task.read' && r.team && p.teams.has(r.team)
+            ? { allow: true, reason: 'member of assigned team' }
+            : { allow: false, reason: 'task is claimed by another user' };
+      }
+      if (r.team && p.teams.has(r.team)) return { allow: true, reason: `member of ${r.team}` };
+      return { allow: false, reason: r.team ? `not a member of ${r.team}` : 'task has no assignee team' };
+    }
+    case 'task.reassign':
+    case 'iam.manage':
+    case 'audit.read':
+      return { allow: false, reason: 'needs platform_admin' };
+  }
+}
+
+export class Policy {
+  constructor(private readonly db: Db) {}
+
+  /** Decide and audit. Returns the decision; use `enforce` to throw on deny. */
+  async check(p: Principal, action: Action, r: Resource): Promise<Decision> {
+    const d = decide(p, action, r);
+    if (!d.allow || PRIVILEGED.has(action)) {
+      await this.db.query(
+        `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, reason, data)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [p.userId, p.subject, action, r.type, r.id ?? null, d.allow ? 'allow' : 'deny', d.reason, { team: r.team ?? null }],
+      );
+    }
+    return d;
+  }
+
+  async enforce(p: Principal, action: Action, r: Resource): Promise<void> {
+    const d = await this.check(p, action, r);
+    if (!d.allow) throw new ForbiddenError(`${action} on ${r.type}${r.id ? ` ${r.id}` : ''} denied: ${d.reason}`);
+  }
+}
+
+export class ForbiddenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ForbiddenError';
+  }
+}
