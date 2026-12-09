@@ -65,20 +65,23 @@ async function signIn(username: string) {
   return { ctx, page };
 }
 
+const item = (page: any, workflow: string, nodeId: string) =>
+  page.locator('.list li').filter({ hasText: workflow }).filter({ hasText: nodeId });
+
 /** Inbox: pick the task, claim it, fill the screen, press the action. */
-async function doTask(page: any, nodeId: string, fill: Record<string, string>, action: string) {
+async function doTask(page: any, workflow: string, nodeId: string, fill: Record<string, string>, action: string) {
   await page.goto(`${WEB}/#/inbox`);
-  await page.locator('.list li', { hasText: nodeId }).first().click();
+  await item(page, workflow, nodeId).first().click();
   await page.getByRole('button', { name: 'รับงาน' }).click();
   await page.waitForTimeout(300);
-  await page.locator('.list li', { hasText: nodeId }).first().click();
+  await item(page, workflow, nodeId).first().click();
   for (const [name, value] of Object.entries(fill)) {
     const el = page.locator(`[name="${name}"]`);
     if ((await el.evaluate((e: Element) => e.tagName)) === 'SELECT') await el.selectOption(value);
     else await el.fill(value);
   }
   await page.getByRole('button', { name: action }).click();
-  await page.locator('.list li', { hasText: nodeId }).first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => undefined);
+  await item(page, workflow, nodeId).first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => undefined);
 }
 
 try {
@@ -176,16 +179,16 @@ try {
   {
     const alice = await signIn('alice');
     await alice.page.getByRole('button', { name: '+ Scenario A: คำขอจัดซื้อ' }).click();
-    await doTask(alice.page, 'a_request', { 'a_request.subject': 'ขอซื้อเครื่องมือวัด', 'a_request.detail': 'ข้อมูลสังเคราะห์', 'a_request.amount_thb': '45000' }, 'ส่งให้ทีม B');
+    await doTask(alice.page, 'scenario_a', 'a_request', { 'a_request.subject': 'ขอซื้อเครื่องมือวัด', 'a_request.detail': 'ข้อมูลสังเคราะห์', 'a_request.amount_thb': '45000' }, 'ส่งให้ทีม B');
     step('alice started Scenario A from the inbox and submitted the request');
     const bob = await signIn('bob');
-    await doTask(bob.page, 'b_review', { 'b_review.recommendation': 'approve', 'b_review.note': 'ครบถ้วน' }, 'ส่งให้ทีม C');
+    await doTask(bob.page, 'scenario_a', 'b_review', { 'b_review.recommendation': 'approve', 'b_review.note': 'ครบถ้วน' }, 'ส่งให้ทีม C');
     step('bob reviewed');
     const carol = await signIn('carol');
-    await carol.page.locator('.list li', { hasText: 'c_approve' }).first().click();
+    await item(carol.page, 'scenario_a', 'c_approve').first().click();
     await carol.page.getByText('ขอซื้อเครื่องมือวัด').first().waitFor();
     await shot(carol.page, 'scenario-a-approve');
-    await doTask(carol.page, 'c_approve', { 'c_approve.decision': 'approved' }, 'บันทึกผลการพิจารณา');
+    await doTask(carol.page, 'scenario_a', 'c_approve', { 'c_approve.decision': 'approved' }, 'บันทึกผลการพิจารณา');
     step('carol saw A and B data and approved: Scenario A complete');
     for (const s of [alice, bob, carol]) await s.ctx.close();
   }
@@ -194,24 +197,24 @@ try {
     const alice = await signIn('alice');
     await alice.page.getByRole('button', { name: '+ Scenario B: ขอใช้บริการ (คู่ขนาน)' }).click();
     const dave = await signIn('dave');
-    await doTask(dave.page, 'd_survey', { 'd_survey.distance_m': '350', 'd_survey.obstacles': 'ต้องข้ามถนน' }, 'ส่งผลสำรวจ');
+    await doTask(dave.page, 'scenario_b', 'd_survey', { 'd_survey.distance_m': '350', 'd_survey.obstacles': 'ต้องข้ามถนน' }, 'ส่งผลสำรวจ');
     step('dave (team D) submitted the survey in parallel');
     const early = await api('carol', 'GET', '/api/tasks?view=team');
     if (early.some((t: any) => t.nodeId === 'c_decide')) throw new Error('team C task started before both branches finished');
     step('team C has nothing yet: the join waits for team A');
-    await doTask(alice.page, 'a_info', { 'a_info.customer': 'บริษัท ตัวอย่าง จำกัด', 'a_info.service': 'fiber' }, 'ส่งข้อมูลลูกค้า');
+    await doTask(alice.page, 'scenario_b', 'a_info', { 'a_info.customer': 'บริษัท ตัวอย่าง จำกัด', 'a_info.service': 'fiber' }, 'ส่งข้อมูลลูกค้า');
     step('alice (team A) submitted the customer details');
     const carol = await signIn('carol');
-    await carol.page.locator('.list li', { hasText: 'c_decide' }).first().click();
+    await item(carol.page, 'scenario_b', 'c_decide').first().click();
     await carol.page.getByText('ต้องข้ามถนน').first().waitFor();
     await carol.page.getByText('บริษัท ตัวอย่าง จำกัด').first().waitFor();
     await shot(carol.page, 'scenario-b-decide');
-    await doTask(carol.page, 'c_decide', { 'c_decide.decision': 'approved' }, 'บันทึกผล');
+    await doTask(carol.page, 'scenario_b', 'c_decide', { 'c_decide.decision': 'approved' }, 'บันทึกผล');
     step('carol saw both data sets and decided: Scenario B complete');
     for (const s of [alice, dave, carol]) await s.ctx.close();
   }
   const left = [...(await api('carol', 'GET', '/api/tasks?view=team')), ...(await api('alice', 'GET', '/api/tasks?view=team'))]
-    .filter((t: any) => ['a_request', 'b_review', 'c_approve', 'a_info', 'd_survey', 'c_decide'].includes(t.nodeId));
+    .filter((t: any) => t.workflowKey === 'scenario_a' || t.workflowKey === 'scenario_b');
   if (left.length) throw new Error(`open scenario tasks left: ${left.map((t: any) => t.nodeId).join(', ')}`);
   step('no scenario task left open');
 } catch (err) {

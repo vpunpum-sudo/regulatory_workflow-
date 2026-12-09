@@ -4,7 +4,7 @@ import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
 import { ComponentRegistry } from '../../../src/ui/registry';
 import type { ScreenProjection } from '../../../src/ui/types';
 
-interface Item { taskId: string; instanceId: string; nodeId: string; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string }
+interface Item { taskId: string; instanceId: string; nodeId: string; workflowKey: string; label: string | null; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string }
 interface Comment { id: string; author: string; body: string; at: string }
 
 const registry = new ComponentRegistry();
@@ -64,7 +64,8 @@ export function Inbox() {
         <ul>
           {items.map((t) => (
             <li key={t.taskId} className={`${open?.taskId === t.taskId ? 'sel' : ''} ${t.slaState === 'breached' ? 'late' : ''}`} onClick={() => setOpen(t)}>
-              <strong>{t.nodeId}</strong> <span className="muted">· {t.team}</span>
+              <strong>{t.label ?? t.nodeId}</strong> <span className="muted">· {t.team}</span>
+              <div className="muted small"><code>{t.workflowKey}</code> · {t.nodeId}</div>
               <div className="muted small">กำหนด {fmt(t.dueAt)} {t.slaState === 'breached' && <b className="late">เกิน SLA</b>} {t.claimedBy ? '· มีผู้รับแล้ว' : '· ยังไม่มีผู้รับ'}</div>
             </li>
           ))}
