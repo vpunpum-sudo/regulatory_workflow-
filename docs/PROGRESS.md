@@ -28,3 +28,12 @@
 - ปัญหาค้าง / ความเสี่ยงใหม่: เกณฑ์ POC-3 (≥ 80% ใน 20 ตัวอย่าง) ยังไม่ได้วัด
 - การตัดสินใจที่รอ: บัญชี Anthropic สำหรับ Dev/Test (D06) เพื่อรัน Eval
 - จุดเริ่มงานถัดไป: รัน POC-3 Eval เมื่อมี Credential → Gate สิ้น Phase 1 (สรุปผล 3 POC และตัดสินใจเริ่ม Phase 2)
+
+## 2026-12-09 — Claude (AI), project thread "Draft AI Dynamic Workflow Platform spec" (ต่อ 3)
+- Phase / งาน: ปิด Phase 1 — สรุป Gate (M0)
+- สิ่งที่ทำ: ผู้ใช้ให้สรุป Phase 1 โดยไม่รอ POC-3 Eval กับโมเดลจริง; เขียน `docs/PHASE-1-GATE.md` (ผลเทียบเกณฑ์, สิ่งที่ยังไม่ได้วัด, ความเสี่ยง, ข้อเสนอ Phase 2, สิ่งที่ต้องการจากผู้ใช้)
+- ไฟล์ที่แก้: `docs/PHASE-1-GATE.md`, `docs/spec/AGENTS.md`, `docs/PROGRESS.md`
+- คำสั่งทดสอบที่รัน + ผลจริง: ไม่ได้แก้โค้ด; ผลล่าสุดบน main: tests 69, pass 69, fail 0 (CI ของ PR #4 ผ่าน)
+- ปัญหาค้าง / ความเสี่ยงใหม่: POC-3 Eval ยังไม่ได้รัน; Spec ยังไม่เป็น V1.0; R12 การตัดสินใจแบบเปลี่ยนได้ค้างนาน
+- การตัดสินใจที่รอ: อนุมัติ Conditional Go, Spec V1.0, บัญชี Anthropic Dev/Test (D06), ทีม/งบจริง (D12)
+- จุดเริ่มงานถัดไป: เมื่ออนุมัติ — ร่าง Spec V1.0 และเริ่ม Phase 2 (Engine production-grade, IAM, Builder, Task Inbox)
