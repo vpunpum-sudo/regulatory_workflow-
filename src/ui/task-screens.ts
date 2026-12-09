@@ -4,6 +4,17 @@ import type { ComponentRegistry } from './registry.js';
 import { applySubmission, project, validateScreen } from './screen.js';
 import type { FieldError, ScreenDefinition, ScreenProjection } from './types.js';
 
+export function plainScreen(nodeId: string, role: string): ScreenDefinition {
+  return {
+    key: 'plain',
+    version: 0,
+    nodeId,
+    dataSchema: { type: 'object' },
+    fields: [],
+    actions: [{ id: 'submit', label: { th: 'ทำเสร็จแล้ว ส่งต่อ' }, roles: [role] }],
+  };
+}
+
 export class SubmissionRejected extends ValidationError {
   constructor(readonly errors: FieldError[]) {
     super(`submission rejected: ${errors.map((e) => `${e.path} (${e.code})`).join(', ')}`);
@@ -31,19 +42,19 @@ export class TaskScreenService {
   }
 
   async open(taskId: string, role: string): Promise<ScreenProjection> {
-    const { screen, data } = await this.context(taskId);
+    const { screen, data } = await this.context(taskId, role);
     return project(screen, role, data);
   }
 
   async submit(taskId: string, actor: string, role: string, payload: Record<string, unknown>) {
-    const { screen, data, task } = await this.context(taskId);
+    const { screen, data, task } = await this.context(taskId, role);
     if (task.status !== 'open') throw new ConflictError(`task ${taskId} is ${task.status}`);
     const result = applySubmission(screen, role, data, payload);
     if (!result.ok) throw new SubmissionRejected(result.errors);
     return this.backend.completeTask(taskId, actor, result.output);
   }
 
-  private async context(taskId: string) {
+  private async context(taskId: string, role: string) {
     const task = await this.backend.getTask(taskId);
     const inst = await this.backend.getInstance(task.instanceId);
     let screen = this.screens.get(`${inst.definitionId}:${task.nodeId}`);
@@ -54,7 +65,9 @@ export class TaskScreenService {
       }
       screen = this.screens.get(`${inst.definitionId}:${task.nodeId}`);
     }
-    if (!screen) throw new NotFoundError(`no screen bound to node ${task.nodeId}`);
+    // A task without a bound screen gets a plain "done" screen: no fields, one submit action for the
+    // task's team. Lets a designer model approval or hand-off steps before a screen is designed.
+    screen ??= plainScreen(task.nodeId, role);
     return { task, screen, data: inst.data };
   }
 }

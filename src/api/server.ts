@@ -55,6 +55,32 @@ export function createApi(deps: ApiDeps): Server {
     const t = await deps.inbox.complete(p, params.id!, body.data);
     return { taskId: t.id, status: t.status };
   });
+  // Published workflows with the team of their first task, so the inbox can offer "start new work".
+  route('GET', '/api/workflows', async ({ p }) => {
+    await policy.enforce(p, 'instance.start', { type: 'workflow' });
+    const { rows } = await deps.db.query(
+      `SELECT DISTINCT ON (a.key) a.key, a.name, r.release_no, d.graph
+         FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
+         JOIN rt.definitions d ON d.id = r.runtime_definition_id
+        WHERE a.kind = 'workflow' ORDER BY a.key, r.release_no DESC`,
+    );
+    return rows.map((r) => {
+      // Teams of the first human tasks, looking through gateways (a parallel start has several).
+      const g = r.graph as { nodes: { id: string; type: string; assignee?: string }[]; edges: { from: string; to: string }[] };
+      const teams = new Set<string>();
+      const seen = new Set<string>();
+      const queue = g.nodes.filter((n) => n.type === 'start').map((n) => n.id);
+      while (queue.length) {
+        const id = queue.shift()!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const n = g.nodes.find((x) => x.id === id);
+        if (n?.type === 'task') { if (n.assignee) teams.add(n.assignee); continue; }
+        if (n && ['start', 'exclusive', 'parallel', 'join'].includes(n.type)) queue.push(...g.edges.filter((e) => e.from === id).map((e) => e.to));
+      }
+      return { key: r.key, name: r.name, release: r.release_no, startTeams: [...teams].sort() };
+    });
+  });
   route('POST', '/api/workflows/:key/instances', async ({ p, params, body }) => {
     await policy.enforce(p, 'instance.start', { type: 'workflow', id: params.key });
     const rel = await deps.db.query<{ runtime_definition_id: string }>(

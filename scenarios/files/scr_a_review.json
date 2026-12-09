@@ -1,0 +1,176 @@
+{
+  "format": "workflow-platform/artifact@1",
+  "kind": "screen",
+  "key": "scr_a_review",
+  "name": "A: ตรวจสอบ",
+  "version": 1,
+  "checksum": "sha256:b98a85a33077c0af36c19b3d771133f299d3aeb781414a9b60e2cbf8483e86e9",
+  "body": {
+    "nodeId": "b_review",
+    "dataSchema": {
+      "type": "object",
+      "properties": {
+        "a_request": {
+          "type": "object",
+          "properties": {
+            "subject": {
+              "type": "string",
+              "minLength": 3
+            },
+            "detail": {
+              "type": "string"
+            },
+            "amount_thb": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "b_review": {
+          "type": "object",
+          "properties": {
+            "recommendation": {
+              "type": "string",
+              "enum": [
+                "approve",
+                "reject"
+              ]
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "c_approve": {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "enum": [
+                "approved",
+                "rework"
+              ]
+            },
+            "comment": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "fields": [
+      {
+        "path": "a_request.subject",
+        "component": "core.text",
+        "label": {
+          "th": "เรื่อง"
+        },
+        "access": {
+          "team_b": "read",
+          "team_c": "read"
+        },
+        "required": false,
+        "layout": {
+          "desktop": {
+            "span": 12
+          }
+        }
+      },
+      {
+        "path": "a_request.detail",
+        "component": "core.text",
+        "label": {
+          "th": "รายละเอียด"
+        },
+        "config": {
+          "multiline": true
+        },
+        "access": {
+          "team_b": "read",
+          "team_c": "read"
+        },
+        "layout": {
+          "desktop": {
+            "span": 12
+          }
+        }
+      },
+      {
+        "path": "a_request.amount_thb",
+        "component": "core.number",
+        "label": {
+          "th": "งบประมาณ (บาท)"
+        },
+        "access": {
+          "team_b": "read",
+          "team_c": "read"
+        },
+        "required": false,
+        "layout": {
+          "desktop": {
+            "span": 6
+          }
+        }
+      },
+      {
+        "path": "b_review.recommendation",
+        "component": "core.select",
+        "label": {
+          "th": "ความเห็น"
+        },
+        "config": {
+          "options": [
+            {
+              "value": "approve",
+              "label": "ควรอนุมัติ"
+            },
+            {
+              "value": "reject",
+              "label": "ไม่ควรอนุมัติ"
+            }
+          ]
+        },
+        "access": {
+          "team_b": "edit",
+          "team_c": "read"
+        },
+        "required": true,
+        "layout": {
+          "desktop": {
+            "span": 6
+          }
+        }
+      },
+      {
+        "path": "b_review.note",
+        "component": "core.text",
+        "label": {
+          "th": "หมายเหตุผู้ตรวจ"
+        },
+        "config": {
+          "multiline": true
+        },
+        "access": {
+          "team_b": "edit",
+          "team_c": "read"
+        },
+        "layout": {
+          "desktop": {
+            "span": 12
+          }
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "submit",
+        "label": {
+          "th": "ส่งให้ทีม C"
+        },
+        "roles": [
+          "team_b"
+        ]
+      }
+    ]
+  }
+}

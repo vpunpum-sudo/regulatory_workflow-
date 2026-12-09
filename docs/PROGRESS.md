@@ -104,3 +104,9 @@
 - สิ่งที่ทำ: `scripts/e2e.sh`, `scripts/ui-smoke.ts` (ตรวจอีเมลใน Mailpit, Login ล่วงหน้าเพราะ JIT), CI Job `e2e` + Artifact, `playwright` devDependency
 - คำสั่งทดสอบที่รัน + ผลจริง: `scripts/e2e.sh` กับฐานข้อมูลใหม่ `workflow_e2e` ผ่านครบทุกขั้น
 - จุดเริ่มงานถัดไป: Scenario A และ B จาก Builder
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 10)
+- Phase / งาน: Phase 2 — Scenario A และ B รันจาก Builder (เกณฑ์ปิด Phase 2)
+- สิ่งที่ทำ: `scenarios/`, `scripts/scenario-files.ts`, `scripts/scenarios-e2e.ts` (ใน CI), Builder (แก้รหัส, ผูกหน้าจอ, วางตำแหน่ง), Inbox "เริ่มงานใหม่", `GET /api/workflows`, หน้าจอพื้นฐาน, ทีม D + dave
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` → 143/143 ผ่าน; `scripts/scenarios-e2e.ts` กับฐานข้อมูลใหม่ผ่านครบ 12 ขั้น
+- จุดเริ่มงานถัดไป: สรุป Gate Phase 2

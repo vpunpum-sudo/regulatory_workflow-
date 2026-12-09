@@ -79,6 +79,13 @@ function Editor({ versionId }: { versionId: string }) {
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [me, setMe] = useState<string>('');
+  const [screens, setScreens] = useState<Record<string, string>>({});
+  const [screenKeys, setScreenKeys] = useState<string[]>([]);
+  useEffect(() => {
+    api<{ key: string; published_version: number | null }[]>('GET', '/api/artifacts?kind=screen')
+      .then((list) => setScreenKeys(list.filter((x) => x.published_version).map((x) => x.key)))
+      .catch(() => setScreenKeys([]));
+  }, []);
 
   const load = useCallback(async () => {
     const [ver, who] = await Promise.all([api<Version>('GET', `/api/versions/${versionId}`), api('GET', '/api/me')]);
@@ -92,13 +99,14 @@ function Editor({ versionId }: { versionId: string }) {
       const f = toFlow(ver.body as WorkflowBody);
       setNodes(f.nodes);
       setEdges(f.edges);
+      setScreens({ ...((ver.body as WorkflowBody).screens ?? {}) });
     }
     setDirty(false);
   }, [versionId]);
   useEffect(() => { load().catch((e) => setMsg({ text: e.message, error: true })); }, [load]);
 
   const editable = v?.status === 'draft' && v.lock?.username === me;
-  const body = useMemo(() => fromFlow(nodes, edges, (v?.body as WorkflowBody | undefined)?.screens), [nodes, edges, v]);
+  const body = useMemo(() => fromFlow(nodes, edges, screens), [nodes, edges, screens]);
 
   const run = async (label: string, fn: () => Promise<unknown>) => {
     try {
@@ -136,7 +144,8 @@ function Editor({ versionId }: { versionId: string }) {
   const addNode = (type: WorkflowNode['type']) => {
     const id = uniqueId(type, nodes.map((n) => n.id));
     const node = { id, type, ...(type === 'timer' ? { durationMs: 86_400_000 } : {}), ...(type === 'join' ? { policy: 'all' } : {}), ...(type === 'service' ? { handler: '' } : {}) } as WorkflowNode;
-    setNodes((ns) => [...ns, { id, position: { x: 120 + ns.length * 30, y: 260 + ns.length * 10 }, data: { node, label: nodeLabel(node) }, className: `wf-node wf-${type}`, sourcePosition: Position.Right, targetPosition: Position.Left }]);
+    // New steps go on a free row below the existing diagram, left to right, so they never overlap.
+    setNodes((ns) => [...ns, { id, position: nextFreeSpot(ns), data: { node, label: nodeLabel(node) }, className: `wf-node wf-${type}`, sourcePosition: Position.Right, targetPosition: Position.Left }]);
     setSelected({ kind: 'node', id });
     setDirty(true);
   };
@@ -154,6 +163,35 @@ function Editor({ versionId }: { versionId: string }) {
       for (const [k, val] of Object.entries(patch)) if (val === '' || val === undefined) delete (node as unknown as Record<string, unknown>)[k];
       return { ...n, data: { node, label: nodeLabel(node) } };
     }));
+    setDirty(true);
+  };
+  const bindScreen = (key: string) => {
+    setScreens((sc) => {
+      const next = { ...sc };
+      if (key) next[selNode!.id] = key; else delete next[selNode!.id];
+      return next;
+    });
+    setDirty(true);
+  };
+  const renameNode = (to: string) => {
+    const from = selNode!.id;
+    if (to === from) return;
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(to)) { setMsg({ text: 'รหัสขั้นตอนต้องเป็น a-z, 0-9, _ และขึ้นต้นด้วยตัวอักษร', error: true }); return; }
+    if (nodes.some((n) => n.id === to)) { setMsg({ text: `มีรหัส ${to} อยู่แล้ว`, error: true }); return; }
+    setNodes((ns) => ns.map((n) => (n.id === from ? { ...n, id: to, data: { node: { ...n.data.node, id: to }, label: nodeLabel({ ...n.data.node, id: to }) } } : n)));
+    setEdges((es) => es.map((e) => {
+      if (e.source !== from && e.target !== from) return e;
+      const source = e.source === from ? to : e.source;
+      const target = e.target === from ? to : e.target;
+      return { ...e, source, target, data: e.data ? { edge: { ...e.data.edge, from: source, to: target } } : e.data };
+    }));
+    setScreens((sc) => {
+      if (!(from in sc)) return sc;
+      const { [from]: key, ...rest } = sc;
+      return { ...rest, [to]: key! };
+    });
+    setSelected({ kind: 'node', id: to });
+    setMsg(null);
     setDirty(true);
   };
   const patchEdge = (patch: Record<string, unknown>) => {
@@ -208,7 +246,10 @@ function Editor({ versionId }: { versionId: string }) {
           </ReactFlow>
         </div>
         <aside className="inspector">
-          {selNode && <NodeInspector node={selNode.data.node} disabled={!editable} onChange={patchNode} />}
+          {selNode && (
+            <NodeInspector key={selNode.id} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
+              screen={screens[selNode.id] ?? ''} screenKeys={screenKeys} onBindScreen={bindScreen} />
+          )}
           {selEdge && <EdgeInspector edge={selEdge.data?.edge} disabled={!editable} onChange={patchEdge} />}
           {!selected && <p className="muted">เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ</p>}
           {problems && (
@@ -223,12 +264,24 @@ function Editor({ versionId }: { versionId: string }) {
   );
 }
 
+function nextFreeSpot(ns: FlowNode[]): { x: number; y: number } {
+  const bottom = ns.length ? Math.max(...ns.map((n) => n.position.y)) : 0;
+  const row = ns.filter((n) => n.position.y === bottom);
+  return row.length && bottom > 0 && row.length < 5
+    ? { x: Math.max(...row.map((n) => n.position.x)) + 260, y: bottom }
+    : { x: 80, y: bottom + 160 };
+}
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function NodeInspector({ node, disabled, onChange }: { node: WorkflowNode; disabled: boolean; onChange: (p: Record<string, unknown>) => void }) {
+function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys, onBindScreen }: {
+  node: WorkflowNode; disabled: boolean; onChange: (p: Record<string, unknown>) => void; onRename: (id: string) => void;
+  screen: string; screenKeys: string[]; onBindScreen: (key: string) => void;
+}) {
   const n = node as Record<string, any>;
+  const [idDraft, setIdDraft] = useState(node.id);
   const num = (k: string, label: string, unit = 1) => (
     <Field label={label}>
       <input type="number" disabled={disabled} value={n[k] !== undefined ? n[k] / unit : ''} onChange={(e) => onChange({ [k]: e.target.value === '' ? undefined : Math.round(Number(e.target.value) * unit) })} />
@@ -240,10 +293,21 @@ function NodeInspector({ node, disabled, onChange }: { node: WorkflowNode; disab
   return (
     <div>
       <h4>{nodeLabel(node)}</h4>
-      <p className="muted">id: <code>{node.id}</code> · ชนิด: {node.type}</p>
+      <p className="muted">ชนิด: {node.type}</p>
+      <Field label="รหัสขั้นตอน (id)">
+        <input disabled={disabled} value={idDraft} onChange={(e) => setIdDraft(e.target.value)} onBlur={() => onRename(idDraft.trim())}
+          onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      </Field>
       {node.type === 'task' && (
         <>
-          {text('label', 'ชื่อขั้นตอน')}{text('assignee', 'ทีมที่รับผิดชอบ')}{num('slaMs', 'SLA (ชั่วโมง)', 3_600_000)}
+          {text('label', 'ชื่อขั้นตอน')}{text('assignee', 'ทีมที่รับผิดชอบ')}
+          <Field label="หน้าจอของขั้นตอน">
+            <select disabled={disabled} value={screen} onChange={(e) => onBindScreen(e.target.value)}>
+              <option value="">— ไม่มี —</option>
+              {[...new Set([...screenKeys, ...(screen ? [screen] : [])])].map((k) => <option key={k} value={k}>{k}</option>)}
+            </select>
+          </Field>
+          {num('slaMs', 'SLA (ชั่วโมง)', 3_600_000)}
           <Field label="นับ SLA แบบ">
             <select disabled={disabled} value={n.slaCalendar ?? 'elapsed'} onChange={(e) => onChange({ slaCalendar: e.target.value === 'elapsed' ? undefined : e.target.value })}>
               <option value="elapsed">นับเวลาต่อเนื่อง</option>
