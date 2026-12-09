@@ -52,3 +52,10 @@
 - ไฟล์ที่แก้: `src/runtime/worker-runner.ts`, `src/runtime/worker-main.ts`, `src/runtime/definition.ts`, `test/runtime/property.test.ts`, `test/runtime/worker-runner.test.ts`, `package.json` (+fast-check MIT, script `worker`), `docs/phase2/01-engine-hardening.md`, `docs/spec/ARCHITECTURE.md` §5.3
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` → 76/76 ผ่าน; Property 400 กรณีผ่าน
 - จุดเริ่มงานถัดไป: Artifact/Version/Release Model + เก็บ Screen Definition ในฐานข้อมูล
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 2)
+- Phase / งาน: Phase 2 — IAM
+- สิ่งที่ทำ: Migration `iam` + `audit`; OIDC Verifier (jose, MIT); Directory Sync จาก Claims; Policy ศูนย์กลาง (Deny by default, SoD, Audit)
+- ไฟล์ที่แก้: `db/migrations/003_iam.sql`, `src/iam/*`, `test/iam/iam.test.ts`, `test/helpers.ts` (ล้าง schema ใหม่), `.github/workflows/ci.yml` (Keycloak ใน CI), `docs/phase2/02-iam.md`, `package.json` (+jose)
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; IAM tests 25/25 ผ่าน (รวม Keycloak จริง)
+- จุดเริ่มงานถัดไป: Artifact/Version/Release Model
