@@ -116,3 +116,9 @@
 - สิ่งที่ทำ: `docs/PHASE-2-GATE.md` — เกณฑ์ Gate ผ่านครบ, เสนอปิด Phase 2 และเริ่ม Phase 3 แบบมีเงื่อนไข
 - คำสั่งทดสอบที่รัน + ผลจริง: main หลัง PR #16 — `npm test` 143/143 ผ่าน, CI Job `test` และ `e2e` ผ่าน
 - จุดเริ่มงานถัดไป: รอผู้ใช้อนุมัติ Gate Phase 2
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 12)
+- Phase / งาน: Phase 3 — แผนงาน + Screen Designer
+- สิ่งที่ทำ: `docs/phase3/00-plan.md`, `web/src/pages/ScreenDesigner.tsx`, `src/ui/designer.ts`, Renderer ใช้ Container query, `GET /api/teams`, `GET /api/screen-fields`, `scripts/designer-e2e.ts` ใน CI
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` → 150/150 ผ่าน; `scripts/designer-e2e.ts` ผ่านครบ 6 ขั้น
+- จุดเริ่มงานถัดไป: แนบไฟล์ผ่าน SeaweedFS + ตัวดู PDF/รูปภาพ

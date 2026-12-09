@@ -3,6 +3,7 @@ import { Background, Controls, MiniMap, Position, ReactFlow, addEdge, type Conne
 import { api, ApiError } from '../api';
 import { NODE_TYPES, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
 import type { WorkflowNode } from '../../../src/runtime/types';
+import { ScreenDesigner } from './ScreenDesigner';
 
 interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Version { id: string; kind: string; key: string; version: number; status: string; body: any; rowVersion: number; lock: { username: string } | null }
@@ -15,6 +16,7 @@ function ArtifactList() {
   const [rows, setRows] = useState<ArtifactRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [form, setForm] = useState({ key: '', name: '', ownerTeam: 'platform' });
+  const [screenForm, setScreenForm] = useState({ key: '', name: '', nodeId: '', team: '' });
   const load = () => api<ArtifactRow[]>('GET', '/api/artifacts').then(setRows).catch((e) => setMsg(e.message));
   useEffect(() => void load(), []);
 
@@ -25,6 +27,14 @@ function ArtifactList() {
         layout: { start: { x: 80, y: 120 }, end: { x: 480, y: 120 } },
       };
       const v = await api('POST', '/api/artifacts', { kind: 'workflow', ...form, body });
+      window.location.hash = `#/builder/${v.id}`;
+    } catch (e) { setMsg((e as Error).message); }
+  };
+  const createScreen = async () => {
+    try {
+      const { key, name, nodeId, team } = screenForm;
+      const body = { nodeId, dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: team ? [team] : [] }] };
+      const v = await api('POST', '/api/artifacts', { kind: 'screen', key, name, ownerTeam: form.ownerTeam, body });
       window.location.hash = `#/builder/${v.id}`;
     } catch (e) { setMsg((e as Error).message); }
   };
@@ -53,7 +63,7 @@ function ArtifactList() {
               <td>{r.kind === 'workflow' ? 'Workflow' : 'หน้าจอ'}</td><td><code>{r.key}</code></td><td>{r.name}</td><td>{r.owner_team}</td>
               <td>{r.published_version ? `v${r.published_version}` : '—'}</td>
               <td><a href={`#/builder/${r.latest.id}`}>v{r.latest.version} · {r.latest.status}</a></td>
-              <td>{r.kind === 'workflow' && r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? 'แก้ไขต่อ' : 'สร้างฉบับร่างใหม่'}</button>}</td>
+              <td>{r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? 'แก้ไขต่อ' : 'สร้างฉบับร่างใหม่'}</button>}</td>
             </tr>
           ))}
         </tbody>
@@ -65,6 +75,14 @@ function ArtifactList() {
         <input placeholder="ทีมเจ้าของ" value={form.ownerTeam} onChange={(e) => setForm({ ...form, ownerTeam: e.target.value })} />
         <button className="primary" onClick={create}>สร้าง</button>
         <label className="file">นำเข้าไฟล์ <input type="file" accept="application/json" onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} /></label>
+      </div>
+      <h3>สร้างหน้าจอใหม่</h3>
+      <div className="row">
+        <input placeholder="key เช่น scr_survey" value={screenForm.key} onChange={(e) => setScreenForm({ ...screenForm, key: e.target.value })} />
+        <input placeholder="ชื่อหน้าจอ" value={screenForm.name} onChange={(e) => setScreenForm({ ...screenForm, name: e.target.value })} />
+        <input placeholder="รหัสขั้นตอน (node id)" value={screenForm.nodeId} onChange={(e) => setScreenForm({ ...screenForm, nodeId: e.target.value })} />
+        <input placeholder="ทีมที่ทำขั้นตอนนี้" value={screenForm.team} onChange={(e) => setScreenForm({ ...screenForm, team: e.target.value })} />
+        <button className="primary" onClick={createScreen}>สร้างหน้าจอ</button>
       </div>
     </section>
   );
@@ -206,7 +224,7 @@ function Editor({ versionId }: { versionId: string }) {
 
   if (!v) return <p className="pad">{msg?.text ?? 'กำลังโหลด…'}</p>;
   if (v.kind !== 'workflow') {
-    return <section className="pad"><h2>หน้าจอ {v.key} v{v.version} ({v.status})</h2><pre>{JSON.stringify(v.body, null, 2)}</pre></section>;
+    return <ScreenDesigner versionId={versionId} />;
   }
   return (
     <div className="builder">

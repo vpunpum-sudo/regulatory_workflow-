@@ -14,6 +14,7 @@ import { TaskScreenService } from '../../src/ui/task-screens.js';
 import { TaskInbox } from '../../src/work/inbox.js';
 import { freshDb } from '../helpers.js';
 import { engineeringGraph } from '../ui/fixtures.js';
+import { newField, rebuildSchema, type ScreenBody } from '../../src/ui/designer.js';
 
 const ISSUER = 'http://idp.test/realms/workflow-dev';
 let db: Db;
@@ -92,4 +93,22 @@ test('Builder API: create, lock, save, validate, submit, review, list, export/im
   const draft = await call('dino', 'POST', '/api/artifacts/workflow/engineering/drafts');
   assert.equal(draft.body.version, 2);
   assert.equal((await call('dana', 'POST', '/api/artifacts/workflow/engineering/drafts')).status, 409, 'one open draft at a time');
+});
+
+test('Screen Designer API: teams, a designed screen publishes, its fields are offered to later screens', async () => {
+  assert.deepEqual((await call('dana', 'GET', '/api/teams')).body.map((t: any) => t.key), ['platform']);
+  assert.equal((await call('bob', 'GET', '/api/screen-fields')).status, 403);
+
+  let body: ScreenBody = { nodeId: 'p_req', dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['platform'] }] };
+  body = { ...body, fields: [newField(body, 'core.number', 'จำนวน', ['platform'])] };
+  body = { ...body, dataSchema: rebuildSchema(body) };
+  const created = await call('dana', 'POST', '/api/artifacts', { kind: 'screen', key: 'scr_designed', name: 'ออกแบบ', ownerTeam: 'platform', body });
+  assert.equal(created.status, 200);
+  assert.deepEqual((await call('dana', 'POST', `/api/versions/${created.body.id}/validate`)).body.problems, []);
+  assert.deepEqual((await call('dana', 'GET', '/api/screen-fields')).body, [], 'drafts are not offered');
+
+  const cr = (await call('dana', 'POST', `/api/versions/${created.body.id}/submit`, { title: 'หน้าจอ' })).body.changeRequestId;
+  assert.equal((await call('erin', 'POST', `/api/change-requests/${cr}/review`, { decision: 'approve' })).status, 200);
+  const offered = (await call('dana', 'GET', '/api/screen-fields')).body;
+  assert.deepEqual(offered.map((f: any) => [f.screen, f.path, f.component, f.schema]), [['scr_designed', 'p_req.field_1', 'core.number', { type: 'number' }]]);
 });

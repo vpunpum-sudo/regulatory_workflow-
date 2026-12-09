@@ -21,3 +21,4 @@ for _ in $(seq 1 60); do code=$(curl -s -o /dev/null -w '%{http_code}' http://12
 
 npx tsx scripts/ui-smoke.ts "$out"
 npx tsx scripts/scenarios-e2e.ts "$out"
+npx tsx scripts/designer-e2e.ts "$out"

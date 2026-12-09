@@ -3,18 +3,20 @@ import type { ComponentRegistry } from './registry.js';
 import type { Device, ScreenProjection } from './types.js';
 
 /**
- * POC-2 renderer: draws a server projection on a 12-column CSS grid. One markup serves all three
- * devices; media queries pick each cell's placement from CSS custom properties. Components a device
+ * Renderer: draws a server projection on a 12-column CSS grid. One markup serves all three
+ * devices; container queries (the width of the screen's own box, not the window) pick each cell's
+ * placement from CSS custom properties, so the Screen Designer preview shows each device exactly. Components a device
  * does not support show a notice there instead of the control.
  */
 
 export const BREAKPOINTS = { tablet: 768, desktop: 1200 } as const;
 
 export const screenCss = `
+.wf-host { container-type: inline-size; }
 .wf-screen { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px 16px; font-family: system-ui, sans-serif; }
 .wf-cell { grid-column: var(--m-col) / span var(--m-span); display: flex; flex-direction: column; gap: 4px; }
-@media (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell { grid-column: var(--t-col) / span var(--t-span); } }
-@media (min-width: ${BREAKPOINTS.desktop}px) { .wf-cell { grid-column: var(--d-col) / span var(--d-span); } }
+@container (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell { grid-column: var(--t-col) / span var(--t-span); } }
+@container (min-width: ${BREAKPOINTS.desktop}px) { .wf-cell { grid-column: var(--d-col) / span var(--d-span); } }
 .wf-cell label { font-size: 14px; color: #333; }
 .wf-cell .req { color: #b00020; }
 .wf-cell input, .wf-cell select, .wf-cell textarea { font: inherit; padding: 6px 8px; border: 1px solid #999; border-radius: 4px; }
@@ -22,8 +24,9 @@ export const screenCss = `
 .wf-cell .ro { padding: 6px 0; color: #111; }
 .wf-cell .na { font-size: 13px; color: #666; }
 .wf-cell .only-t { display: none; }
-@media (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell .not-m { display: none; } .wf-cell .only-t { display: block; } }
+@container (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell .not-m { display: none; } .wf-cell .only-t { display: block; } }
 .wf-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.wf-cell.wf-selected { outline: 2px solid #1f5fbf; outline-offset: 4px; border-radius: 4px; }
 `;
 
 type Field = ScreenProjection['fields'][number];
@@ -60,8 +63,15 @@ function Control({ f }: { f: Field }): ReactElement {
   }
 }
 
-export function ScreenRenderer({ projection, registry }: { projection: ScreenProjection; registry: ComponentRegistry }) {
+export function ScreenRenderer({ projection, registry, onSelectField, selectedPath }: {
+  projection: ScreenProjection;
+  registry: ComponentRegistry;
+  /** Screen Designer: clicking a cell selects its field. */
+  onSelectField?: (path: string) => void;
+  selectedPath?: string;
+}) {
   return (
+    <div className="wf-host">
     <form className="wf-screen" data-screen={projection.key} data-version={projection.version}>
       {projection.fields.map((f) => {
         const devices: Device[] = registry.get(f.component)?.devices ?? ['desktop', 'tablet', 'mobile'];
@@ -72,7 +82,8 @@ export function ScreenRenderer({ projection, registry }: { projection: ScreenPro
         } as CSSProperties;
         const mobileUnsupported = !devices.includes('mobile') && f.mode === 'edit';
         return (
-          <div className="wf-cell" key={f.path} style={style} data-path={f.path} data-mode={f.mode}>
+          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode}
+            onClickCapture={onSelectField ? (e) => { e.preventDefault(); onSelectField(f.path); } : undefined}>
             <label htmlFor={`f-${f.path}`}>
               {f.label.th}
               {f.required && <span className="req"> *</span>}
@@ -92,5 +103,6 @@ export function ScreenRenderer({ projection, registry }: { projection: ScreenPro
         {projection.actions.map((a) => <button key={a.id} type="submit" name="action" value={a.id}>{a.label.th}</button>)}
       </div>
     </form>
+    </div>
   );
 }
