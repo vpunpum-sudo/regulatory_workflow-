@@ -3,7 +3,7 @@ import addFormats from 'ajv-formats';
 import { withTransaction, type Db, type Tx } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import type { Principal } from '../iam/directory.js';
-import { Policy } from '../iam/policy.js';
+import { ForbiddenError, Policy } from '../iam/policy.js';
 import type { Classification, DataType, DictionaryField, Option } from './checks.js';
 
 /**
@@ -163,6 +163,79 @@ export class DataService {
     for (const k of datasetKeys) out.set(k, []);
     for (const r of rows) out.get(r.key)!.push({ value: r.code, label: r.label ?? r.code });
     return out;
+  }
+
+  // ------------------------------------------------------------ instance data (lineage, history, search)
+
+  /**
+   * Field-level data permission (FR-DM-06): a value whose dictionary entry is personal or
+   * confidential is shown only to members of the entry's owner team (and platform admins).
+   */
+  private async hiddenFor(p: Principal): Promise<(path: string) => boolean> {
+    if (p.roles.has('platform_admin')) return () => false;
+    const restricted = [...(await this.dictionary()).values()]
+      .filter((f) => (f.classification === 'personal' || f.classification === 'confidential') && !p.teams.has(f.ownerTeam))
+      .map((f) => f.key);
+    return (path) => restricted.some((k) => path === k || path.startsWith(`${k}.`) || k.startsWith(`${path}.`));
+  }
+
+  /** Where each mapped value of an instance comes from, and every change to it. */
+  async instanceData(p: Principal, instanceId: string) {
+    await this.policy.enforce(p, 'data.read', { type: 'instance', id: instanceId });
+    const hidden = await this.hiddenFor(p);
+    const lineage = await this.db.query(
+      `SELECT l.path, l.node_id, l.sources, l.expression, d.key AS workflow, d.version, l.updated_at
+         FROM rt.data_lineage l JOIN rt.definitions d ON d.id = l.definition_id
+        WHERE l.instance_id = $1 ORDER BY l.path`, [instanceId]);
+    const history = await this.db.query(
+      `SELECT path, old_value, new_value, node_id, actor, created_at FROM rt.instance_data_history
+        WHERE instance_id = $1 ORDER BY id`, [instanceId]);
+    const mask = (path: string, v: unknown) => (v !== null && hidden(path) ? '•••' : v);
+    return {
+      lineage: lineage.rows.map((r) => ({
+        path: r.path, nodeId: r.node_id, sources: r.sources, expression: r.expression,
+        workflow: r.workflow, version: r.version, updatedAt: r.updated_at,
+      })),
+      history: history.rows.map((r) => ({
+        path: r.path, old: mask(r.path, r.old_value), value: mask(r.path, r.new_value), nodeId: r.node_id, actor: r.actor, at: r.created_at,
+      })),
+    };
+  }
+
+  /**
+   * Instances of a workflow whose projected field matches (FR-DM-11): `eq` for text, `from`/`to`
+   * for a number or date range. Searching by a field the user may not see is refused.
+   */
+  async search(p: Principal, q: { workflow: string; path: string; eq?: string; from?: string; to?: string; limit?: number }) {
+    await this.policy.enforce(p, 'data.read', { type: 'workflow', id: q.workflow });
+    const hidden = await this.hiddenFor(p);
+    if (hidden(q.path)) {
+      await this.db.query(
+        `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, reason) VALUES ($1, $2, 'data.read', 'data_field', $3, 'deny', $4)`,
+        [p.userId, p.subject, q.path, 'restricted field, not in owner team'],
+      );
+      throw new ForbiddenError(`data.read on data_field ${q.path} denied: restricted field, not in owner team`);
+    }
+    const range = (v?: string) => (v === undefined ? null : DAY.test(v) ? { date: v } : Number.isFinite(Number(v)) && v.trim() !== '' ? { num: Number(v) } : null);
+    const from = range(q.from);
+    const to = range(q.to);
+    if ((q.from !== undefined && !from) || (q.to !== undefined && !to)) throw new ValidationError('from/to must be numbers or dates (YYYY-MM-DD)');
+    const { rows } = await this.db.query(
+      `SELECT i.id, i.business_key, i.status, i.created_at,
+              (SELECT jsonb_object_agg(f2.path, f2.value_text) FROM rt.instance_fields f2 WHERE f2.instance_id = i.id) AS fields
+         FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
+         JOIN rt.instance_fields f ON f.instance_id = i.id AND f.path = $2
+        WHERE d.key = $1
+          AND ($3::text IS NULL OR f.value_text = $3)
+          AND ($4::numeric IS NULL OR f.value_num >= $4) AND ($5::numeric IS NULL OR f.value_num <= $5)
+          AND ($6::date IS NULL OR f.value_date >= $6) AND ($7::date IS NULL OR f.value_date <= $7)
+        ORDER BY i.created_at DESC LIMIT $8`,
+      [q.workflow, q.path, q.eq ?? null, from?.num ?? null, to?.num ?? null, from?.date ?? null, to?.date ?? null, Math.min(q.limit ?? 50, 200)],
+    );
+    return rows.map((r) => ({
+      instanceId: r.id, businessKey: r.business_key, status: r.status, startedAt: r.created_at,
+      fields: Object.fromEntries(Object.entries((r.fields ?? {}) as Record<string, string>).map(([k, v]) => [k, hidden(k) ? '•••' : v])),
+    }));
   }
 
   private async recordsOn(datasetKey: string, on: string, all = false): Promise<ReferenceRecord[]> {

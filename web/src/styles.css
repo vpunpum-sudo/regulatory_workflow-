@@ -51,3 +51,12 @@ table { border-collapse: collapse; width: 100%; background: #fff; } th, td { tex
 .access td { padding: 2px 6px; } .options .row input { width: 40%; }
 .action { border-bottom: 1px solid #eef0f3; padding-bottom: 8px; margin-bottom: 8px; }
 button.danger { color: #b42318; } .small { font-size: 12px; }
+/* Mapping Editor (Phase 4) */
+.mapping { border-top: 1px solid #e2e5e9; margin-top: 12px; padding-top: 8px; }
+.mapping h5 { margin: 4px 0 8px; font-size: 14px; }
+.rule { border: 1px solid #e2e5e9; border-radius: 6px; margin: 8px 0; padding: 4px 10px 8px; }
+.rule legend { font-size: 13px; color: #5b6470; }
+.check { display: flex; gap: 6px; align-items: center; font-size: 14px; margin: 6px 0; }
+button.link { background: none; border: none; color: #b42318; padding: 0; cursor: pointer; }
+.lineage td, .lineage th { font-size: 13px; vertical-align: top; }
+.rule { min-width: 0; } .rule input, .rule select, .rule textarea { width: 100%; box-sizing: border-box; }

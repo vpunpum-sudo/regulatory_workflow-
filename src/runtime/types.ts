@@ -1,3 +1,5 @@
+import type { MappingRule } from '../data/mapping.js';
+
 /**
  * Workflow definition model for the POC-1 runtime (Phase 1).
  * A definition is a directed graph of nodes; execution moves tokens along edges.
@@ -24,6 +26,8 @@ export interface TaskNode {
   escalateTo?: string;
   /** Loop guard: maximum times this node may be entered in one instance (default 20). */
   maxVisits?: number;
+  /** Values written into instance data once the task's output is stored (Phase 4). */
+  mapping?: MappingRule[];
 }
 
 /** Automated step: runs a registered handler outside the transaction, with retry. */
@@ -35,6 +39,10 @@ export interface ServiceNode {
   /** Base delay of exponential backoff between attempts. */
   backoffMs?: number;
   timeoutMs?: number;
+  /** Builds the handler's input; without it the handler receives the whole instance data. */
+  input?: MappingRule[];
+  /** Values written into instance data once the handler's result is stored. */
+  mapping?: MappingRule[];
 }
 
 /** Durable wait. */
@@ -78,6 +86,8 @@ export interface WorkflowEdge {
 export interface WorkflowGraph {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
+  /** Instance data paths kept as typed columns for search and reports (FR-DM-11). */
+  projection?: string[];
 }
 
 export type InstanceStatus = 'running' | 'suspended' | 'completed' | 'cancelled' | 'failed';

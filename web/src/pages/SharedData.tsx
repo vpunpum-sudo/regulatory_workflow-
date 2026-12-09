@@ -112,6 +112,8 @@ export function SharedData() {
         <button className="primary" onClick={createDataset}>สร้างชุดข้อมูล</button>
       </div>
       {open && datasets.find((d) => d.key === open) && <Records ds={datasets.find((d) => d.key === open)!} onMsg={setMsg} />}
+
+      <InstanceSearch onMsg={setMsg} />
     </section>
   );
 }
@@ -159,5 +161,80 @@ function Records({ ds, onMsg }: { ds: Dataset; onMsg: (m: { text: string; error?
         <button className="primary" onClick={() => put(rec.code, Object.fromEntries(Object.entries(rec.data).filter(([, v]) => v !== '')), rec.validFrom)}>บันทึกรายการ</button>
       </div>
     </div>
+  );
+}
+
+interface Hit { instanceId: string; businessKey: string | null; status: string; startedAt: string; fields: Record<string, string> }
+interface InstanceData {
+  lineage: Array<{ path: string; nodeId: string; sources: string[]; expression: unknown; workflow: string; version: number }>;
+  history: Array<{ path: string; old: unknown; value: unknown; nodeId: string; actor: string; at: string }>;
+}
+
+/** Search instances by a projected field (FR-DM-11) and see where each mapped value came from (FR-DM-07/08). */
+function InstanceSearch({ onMsg }: { onMsg: (m: { text: string; error?: boolean }) => void }) {
+  const [q, setQ] = useState({ workflow: '', path: '', eq: '', from: '', to: '' });
+  const [hits, setHits] = useState<Hit[] | null>(null);
+  const [detail, setDetail] = useState<{ id: string; data: InstanceData } | null>(null);
+  const search = async () => {
+    try {
+      const params = new URLSearchParams(Object.entries(q).filter(([, v]) => v.trim() !== ''));
+      setHits(await api<Hit[]>('GET', `/api/data/search?${params}`));
+      setDetail(null);
+    } catch (e) { onMsg({ text: (e as Error).message, error: true }); }
+  };
+  const show = async (id: string) => {
+    try { setDetail({ id, data: await api<InstanceData>('GET', `/api/instances/${id}/data`) }); } catch (e) { onMsg({ text: (e as Error).message, error: true }); }
+  };
+  const fmt = (v: unknown) => (v === null || v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v));
+  return (
+    <>
+      <h3>ค้นหางานจากข้อมูล</h3>
+      <p className="muted">ค้นได้เฉพาะฟิลด์ที่ Workflow กำหนดให้ใช้ค้นหา · ข้อมูลส่วนบุคคลและข้อมูลลับเห็นเฉพาะทีมเจ้าของ</p>
+      <div className="row wrap" aria-label="ค้นหางาน">
+        <input aria-label="Workflow" placeholder="Workflow เช่น scenario_c" value={q.workflow} onChange={(e) => setQ({ ...q, workflow: e.target.value })} />
+        <input aria-label="ฟิลด์" placeholder="ฟิลด์ เช่น design.route_length_m" value={q.path} onChange={(e) => setQ({ ...q, path: e.target.value })} />
+        <input aria-label="เท่ากับ" placeholder="เท่ากับ" value={q.eq} onChange={(e) => setQ({ ...q, eq: e.target.value })} />
+        <input aria-label="ตั้งแต่" placeholder="ตั้งแต่ (ตัวเลข/วันที่)" value={q.from} onChange={(e) => setQ({ ...q, from: e.target.value })} />
+        <input aria-label="ถึง" placeholder="ถึง" value={q.to} onChange={(e) => setQ({ ...q, to: e.target.value })} />
+        <button className="primary" onClick={search}>ค้นหา</button>
+      </div>
+      {hits && (
+        <table aria-label="ผลการค้นหา">
+          <thead><tr><th>งาน</th><th>สถานะ</th><th>ฟิลด์</th><th /></tr></thead>
+          <tbody>
+            {hits.map((h) => (
+              <tr key={h.instanceId}>
+                <td><code>{h.businessKey ?? h.instanceId.slice(0, 8)}</code></td><td>{h.status}</td>
+                <td>{Object.entries(h.fields).map(([k, v]) => <div key={k}><code>{k}</code> = {v}</div>)}</td>
+                <td><button className="small" onClick={() => show(h.instanceId)}>ที่มาของข้อมูล</button></td>
+              </tr>
+            ))}
+            {!hits.length && <tr><td colSpan={4} className="muted">ไม่พบงาน</td></tr>}
+          </tbody>
+        </table>
+      )}
+      {detail && (
+        <div className="card" aria-label="ที่มาของข้อมูล">
+          <h4>ที่มาของข้อมูล (Lineage)</h4>
+          <table className="lineage">
+            <thead><tr><th>ฟิลด์</th><th>เขียนโดยขั้นตอน</th><th>มาจาก</th><th>Workflow</th></tr></thead>
+            <tbody>
+              {detail.data.lineage.map((l) => (
+                <tr key={l.path}><td><code>{l.path}</code></td><td>{l.nodeId}</td><td>{l.sources.join(', ') || '(ค่าคงที่)'}</td><td>{l.workflow} v{l.version}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <h4>ประวัติการเปลี่ยนค่า</h4>
+          <table className="lineage">
+            <thead><tr><th>เวลา</th><th>ฟิลด์</th><th>ค่าเดิม</th><th>ค่าใหม่</th><th>โดย</th></tr></thead>
+            <tbody>
+              {detail.data.history.map((h, i) => (
+                <tr key={i}><td>{new Date(h.at).toLocaleString('th-TH')}</td><td><code>{h.path}</code></td><td>{fmt(h.old)}</td><td>{fmt(h.value)}</td><td>{h.actor} ({h.nodeId})</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
   );
 }

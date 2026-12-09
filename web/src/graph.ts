@@ -46,11 +46,12 @@ export function toFlow(body: WorkflowBody): { nodes: FlowNode[]; edges: FlowEdge
   return { nodes, edges };
 }
 
-export function fromFlow(nodes: FlowNode[], edges: FlowEdge[], screens?: Record<string, string>): WorkflowBody {
+export function fromFlow(nodes: FlowNode[], edges: FlowEdge[], screens?: Record<string, string>, projection?: string[]): WorkflowBody {
   return {
     graph: {
       nodes: nodes.map((n) => n.data.node),
       edges: edges.map((e) => ({ ...(e.data?.edge ?? {}), id: e.id, from: e.source, to: e.target })),
+      ...(projection?.length ? { projection } : {}),
     },
     ...(screens && Object.keys(screens).length ? { screens } : {}),
     layout: Object.fromEntries(nodes.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }])),

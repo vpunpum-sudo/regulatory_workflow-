@@ -170,3 +170,17 @@
   - `npm test` 191/191 ผ่าน
   - `scripts/data-e2e.ts` ผ่าน
 - จุดเริ่มงานถัดไป: Mapping + Expression + Lineage
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 18)
+- Phase / งาน: Phase 4 งานที่ 2: Mapping, Expression, Lineage, ประวัติค่า, Projection
+- สิ่งที่ทำ:
+  - Migration `011_mapping.sql`
+  - `src/data/expression.ts`, `mapping.ts`, `workflow-data.ts`
+  - Runtime ใช้ Mapping และ Input กับ Handler
+  - API Lineage และค้นหางาน
+  - Mapping Editor ใน Builder และส่วนค้นหางานในหน้าข้อมูลกลาง
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 198/198 ผ่าน
+  - `scripts/e2e.sh` ทั้งชุด (รวม `mapping-e2e.ts`) ผ่าน
+- จุดเริ่มงานถัดไป: Integration Gateway (REST Connector + Mock)

@@ -9,7 +9,9 @@ import type { WorkflowGraph } from '../runtime/types.js';
 import type { ComponentRegistry } from '../ui/registry.js';
 import { validateScreen } from '../ui/screen.js';
 import { sharedDataProblems } from '../data/checks.js';
+import type { DataType } from '../data/checks.js';
 import type { DataService } from '../data/service.js';
+import { type DataSource, withDictionaryTypes, workflowDataProblems, workflowSources } from '../data/workflow-data.js';
 import type { ScreenDefinition } from '../ui/types.js';
 
 /**
@@ -158,17 +160,16 @@ export class ArtifactService {
         const body = v.body as WorkflowBody;
         validateGraph(body.graph);
         const problems: string[] = [];
+        const screens = new Map<string, ScreenBody>();
         for (const [nodeId, screenKey] of Object.entries(body.screens ?? {})) {
           const node = body.graph.nodes.find((n) => n.id === nodeId);
           if (!node || node.type !== 'task') problems.push(`screen "${screenKey}" is bound to "${nodeId}", which is not a task node`);
-          const pub = await this.db.query<{ body: ScreenBody }>(
-            `SELECT v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
-              WHERE a.kind = 'screen' AND a.key = $1 AND v.status = 'published' ORDER BY v.version DESC LIMIT 1`,
-            [screenKey],
-          );
-          if (!pub.rowCount) problems.push(`screen "${screenKey}" has no published version`);
-          else if (pub.rows[0]!.body.nodeId !== nodeId) problems.push(`screen "${screenKey}" is for node "${pub.rows[0]!.body.nodeId}", not "${nodeId}"`);
+          const pub = await this.publishedScreen(screenKey);
+          if (!pub) problems.push(`screen "${screenKey}" has no published version`);
+          else if (pub.nodeId !== nodeId) problems.push(`screen "${screenKey}" is for node "${pub.nodeId}", not "${nodeId}"`);
+          else screens.set(nodeId, pub);
         }
+        problems.push(...workflowDataProblems(body.graph, screens, await this.dictionaryTypes()));
         if (problems.length) throw new ValidationError(problems.join('\n'));
       } else {
         const screen = { ...(v.body as ScreenBody), key: v.key, version: v.version };
@@ -224,7 +225,8 @@ export class ArtifactService {
     // an unused definition remains, which is harmless (no release points at it).
     let definitionId: string | undefined;
     if (decision === 'approve' && v.kind === 'workflow') {
-      definitionId = (await this.backend.publish(v.key, (v.body as WorkflowBody).graph)).definitionId;
+      const graph = withDictionaryTypes((v.body as WorkflowBody).graph, await this.dictionaryTypes());
+      definitionId = (await this.backend.publish(v.key, graph)).definitionId;
     }
 
     return withTransaction(this.db, async (tx) => {
@@ -269,6 +271,34 @@ export class ArtifactService {
       await audit(tx, p, 'change.publish', v.kind, changeRequestId, { versionId: v.id, releaseId, definitionId });
       return { releaseId, definitionId };
     });
+  }
+
+  private async publishedScreen(key: string): Promise<ScreenBody | undefined> {
+    const pub = await this.db.query<{ body: ScreenBody }>(
+      `SELECT v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+        WHERE a.kind = 'screen' AND a.key = $1 AND v.status = 'published' ORDER BY v.version DESC LIMIT 1`,
+      [key],
+    );
+    return pub.rows[0]?.body;
+  }
+
+  private async dictionaryTypes(): Promise<Map<string, DataType>> {
+    if (!this.data) return new Map();
+    return new Map([...(await this.data.dictionary()).values()].map((f) => [f.key, f.dataType]));
+  }
+
+  /** Data a workflow version's mappings may read, for the Mapping Editor. */
+  async dataSources(p: Principal, versionId: string): Promise<DataSource[]> {
+    const v = await this.get(versionId);
+    await this.policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
+    if (v.kind !== 'workflow') throw new ValidationError('data sources belong to workflows');
+    const body = v.body as WorkflowBody;
+    const screens = new Map<string, ScreenBody>();
+    for (const [nodeId, screenKey] of Object.entries(body.screens ?? {})) {
+      const pub = await this.publishedScreen(screenKey);
+      if (pub?.nodeId === nodeId) screens.set(nodeId, pub);
+    }
+    return workflowSources(body.graph, screens, await this.dictionaryTypes());
   }
 
   /** Screens pinned by the release behind a runtime definition, keyed by node id. */
