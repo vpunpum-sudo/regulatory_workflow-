@@ -241,7 +241,7 @@ Authentication (SSO/OIDC + MFA ผ่าน IdP), RBAC, Team-based, Workflow, Ta
 | Visual Workflow Builder | สูง | กลาง | React Flow (MIT) รองรับ Node/Edge/Custom Node ครบ |
 | Durable Engine (Parallel/Join/Timer/Retry/Recovery) | สูง | **สูง** | เทคนิคเป็นที่รู้จัก (State Machine + Outbox + Job Queue) แต่ต้องทดสอบหนัก |
 | Dynamic UI จาก Metadata | สูง | กลาง | JSON Schema + UI Schema เป็นแนวทางมาตรฐาน |
-| Data Mapping + Lineage | สูง | กลาง | Expression Engine (JSONata) + Dependency Graph |
+| Data Mapping + Lineage | สูง | กลาง | Expression Engine (JSON Logic + ฟังก์ชันแปลงชนิด) + Dependency Graph |
 | Integration REST/Webhook/Mock | สูง | กลาง | — |
 | AI สร้าง Config | สูง | กลาง | ใช้ Structured Output + Schema Validation; คุณภาพขึ้นกับ Prompt/ตัวอย่าง |
 | Impact Analysis | สูง (Deterministic) / กลาง (คำแนะนำ AI) | สูง | ต้องออกแบบ Dependency Graph ตั้งแต่ Schema |

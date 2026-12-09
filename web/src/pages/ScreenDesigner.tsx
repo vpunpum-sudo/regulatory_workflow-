@@ -12,7 +12,8 @@ import type { Device, FieldAccess, FieldDef } from '../../../src/ui/types';
  */
 
 interface Version { id: string; kind: string; key: string; version: number; status: string; body: ScreenBody; rowVersion: number; lock: { username: string } | null }
-interface ExternalField { screen: string; path: string; component: string; label: { th: string; en?: string }; config?: Record<string, unknown>; schema: Record<string, unknown> }
+interface DictEntry { key: string; labelTh: string; labelEn: string | null; dataType: string; classification: string }
+interface ExternalField { screen: string; path: string; component: string; label: { th: string; en?: string }; config?: Record<string, unknown>; dictionaryKey?: string; schema: Record<string, unknown> }
 
 const registry = new ComponentRegistry();
 const DEVICE_WIDTH: Record<Device, number> = { desktop: 1240, tablet: 820, mobile: 380 };
@@ -25,6 +26,8 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   const [external, setExternal] = useState<Record<string, Record<string, unknown>>>({});
   const [available, setAvailable] = useState<ExternalField[]>([]);
   const [teams, setTeams] = useState<string[]>([]);
+  const [dictionary, setDictionary] = useState<DictEntry[]>([]);
+  const [datasets, setDatasets] = useState<{ key: string; name: string }[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [role, setRole] = useState<string>(ALL);
   const [device, setDevice] = useState<Device>('desktop');
@@ -59,6 +62,8 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   useEffect(() => {
     api<{ key: string }[]>('GET', '/api/teams').then((t) => setTeams(t.map((x) => x.key))).catch(() => setTeams([]));
     api<ExternalField[]>('GET', '/api/screen-fields').then(setAvailable).catch(() => setAvailable([]));
+    api<DictEntry[]>('GET', '/api/data/fields').then(setDictionary).catch(() => setDictionary([]));
+    api<{ key: string; name: string }[]>('GET', '/api/data/datasets').then(setDatasets).catch(() => setDatasets([]));
   }, []);
 
   const editable = v?.status === 'draft' && v.lock?.username === me;
@@ -122,7 +127,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     if (body.fields.some((f) => f.path === x.path)) return;
     setExternal((e) => ({ ...e, [x.path]: x.schema }));
     const readers = Object.fromEntries((ownerRoles.length ? ownerRoles : roles).map((r) => [r, 'read' as const]));
-    const f: FieldDef = { path: x.path, component: x.component, label: x.label, ...(x.config ? { config: x.config } : {}), access: readers, layout: { desktop: { span: 6 }, tablet: { span: 12 } } };
+    const f: FieldDef = { path: x.path, component: x.component, label: x.label, ...(x.dictionaryKey ? { dictionaryKey: x.dictionaryKey } : {}), ...(x.config ? { config: x.config } : {}), access: readers, layout: { desktop: { span: 6 }, tablet: { span: 12 } } };
     const next = { ...body, fields: [...body.fields, f] };
     setBody({ ...next, dataSchema: rebuildSchema(next, { ...external, [x.path]: x.schema }) });
     setDirty(true);
@@ -183,7 +188,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
         </main>
         <aside className="inspector">
           {field ? (
-            <FieldPanel key={field.path} f={field} body={body} roles={roles} disabled={!editable}
+            <FieldPanel key={field.path} f={field} body={body} roles={roles} disabled={!editable} dictionary={dictionary} datasets={datasets}
               onPatch={patchField}
               onRename={(name) => { const next = renameField(body, field.path, name); if (!next) { setMsg({ text: 'ชื่อช่องต้องเป็น a-z 0-9 _ และไม่ซ้ำ', error: true }); return; } change(next); setSelected(`${body.nodeId}.${name}`); }}
               onMove={(by) => change(moveField(body, field.path, by))}
@@ -209,8 +214,8 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function FieldPanel({ f, body, roles, disabled, onPatch, onRename, onMove, onDelete, onClose }: {
-  f: FieldDef; body: ScreenBody; roles: string[]; disabled: boolean;
+function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, onRename, onMove, onDelete, onClose }: {
+  f: FieldDef; body: ScreenBody; roles: string[]; disabled: boolean; dictionary: DictEntry[]; datasets: { key: string; name: string }[];
   onPatch: (p: Partial<FieldDef>) => void; onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onDelete: () => void; onClose: () => void;
 }) {
   const own = f.path.startsWith(`${body.nodeId}.`);
@@ -236,10 +241,36 @@ function FieldPanel({ f, body, roles, disabled, onPatch, onRename, onMove, onDel
           <input disabled={disabled} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => onRename(name.trim())} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
         </Field>
       ) : <p className="muted small">ข้อมูลจากขั้นตอนก่อนหน้า: <code>{f.path}</code></p>}
+      <Field label="ข้อมูลในพจนานุกรม">
+        <select disabled={disabled} value={f.dictionaryKey ?? ''} onChange={(e) => {
+          const d = dictionary.find((x) => x.key === e.target.value);
+          // Linking fills an empty or default label from the dictionary.
+          const label = d && (!f.label.th || f.label.th === manifest?.name.th) ? { th: d.labelTh, ...(d.labelEn ? { en: d.labelEn } : {}) } : f.label;
+          onPatch({ dictionaryKey: d?.key, label });
+        }}>
+          <option value="">— ไม่ผูก —</option>
+          {dictionary.map((d) => <option key={d.key} value={d.key}>{d.key} · {d.labelTh} ({d.dataType})</option>)}
+        </select>
+      </Field>
+      {(() => { const d = dictionary.find((x) => x.key === f.dictionaryKey); return d && (d.classification === 'personal' || d.classification === 'confidential')
+        ? <p className="badge warn">{d.classification === 'personal' ? 'ข้อมูลส่วนบุคคล' : 'ข้อมูลลับ'}: ให้สิทธิ์เฉพาะทีมที่จำเป็น</p> : null; })()}
       <Field label="ป้ายชื่อ (ไทย)"><input disabled={disabled} value={f.label.th} onChange={(e) => onPatch({ label: { ...f.label, th: e.target.value } })} /></Field>
       <Field label="ป้ายชื่อ (อังกฤษ)"><input disabled={disabled} value={f.label.en ?? ''} onChange={(e) => onPatch({ label: { ...f.label, en: e.target.value || undefined } })} /></Field>
 
       {Object.entries(props).map(([k, s]) => {
+        if (k === 'reference') return (
+          <Field key={k} label="ตัวเลือกจากข้อมูลอ้างอิง">
+            <select disabled={disabled} value={(config.reference as string) ?? ''} onChange={(e) => {
+              const next: Record<string, unknown> = { ...config, reference: e.target.value || undefined };
+              if (e.target.value) delete next.options; else { delete next.reference; next.options = [{ value: 'option_1', label: 'ตัวเลือก 1' }]; }
+              onPatch({ config: next });
+            }}>
+              <option value="">— กำหนดเอง —</option>
+              {datasets.map((d) => <option key={d.key} value={d.key}>{d.name} ({d.key})</option>)}
+            </select>
+          </Field>
+        );
+        if (k === 'options' && typeof config.reference === 'string') return null;
         if (k === 'options') return <OptionsEditor key={k} disabled={disabled} options={(config.options as any[]) ?? []} onChange={(o) => setConfig('options', o)} />;
         if (s.type === 'boolean') return <Field key={k} label={k}><input type="checkbox" disabled={disabled} checked={!!config[k]} onChange={(e) => setConfig(k, e.target.checked)} /></Field>;
         if (s.enum) return <Field key={k} label={k}><select disabled={disabled} value={(config[k] as string) ?? ''} onChange={(e) => setConfig(k, e.target.value || undefined)}><option value="">—</option>{s.enum.map((x: string) => <option key={x}>{x}</option>)}</select></Field>;

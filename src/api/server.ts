@@ -12,6 +12,7 @@ import type { TaskInbox } from '../work/inbox.js';
 import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/artifacts.js';
 import { describeDiff, diffGraphs } from '../ai/changeset.js';
 import { MAX_UPLOAD_BYTES, type FileService } from '../files/service.js';
+import type { DataService } from '../data/service.js';
 
 /**
  * HTTP API (Phase 2). Every request carries an OIDC bearer token; the principal is synced from
@@ -27,6 +28,8 @@ export interface ApiDeps {
   artifacts?: ArtifactService;
   /** File attachments (doc.file); without it the file routes answer 404. */
   files?: FileService;
+  /** Data Dictionary and Reference Data; without it the /api/data routes answer 404. */
+  data?: DataService;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -77,6 +80,24 @@ export function createApi(deps: ApiDeps): Server {
       const f = await files.read(p, params.id!, params.fileId!);
       return new Binary(f.bytes, f.meta.contentType, f.meta.name);
     });
+  }
+  if (deps.data) {
+    const data = deps.data;
+    const opt = (body: any, key: string) => (typeof body?.[key] === 'string' ? body[key] as string : null);
+    route('GET', '/api/data/fields', async ({ p }) => data.fields(p));
+    route('PUT', '/api/data/fields/:key', async ({ p, params, body }) => data.putField(p, {
+      key: decodeURIComponent(params.key!), labelTh: str(body, 'labelTh'), labelEn: opt(body, 'labelEn'), dataType: str(body, 'dataType') as never,
+      format: opt(body, 'format'), classification: str(body, 'classification') as never, ownerTeam: str(body, 'ownerTeam'), description: opt(body, 'description'),
+    }));
+    route('GET', '/api/data/datasets', async ({ p }) => data.datasets(p));
+    route('POST', '/api/data/datasets', async ({ p, body }) => data.createDataset(p, {
+      key: str(body, 'key'), name: str(body, 'name'), recordSchema: obj(body, 'recordSchema'), labelField: opt(body, 'labelField') ?? 'name',
+      classification: str(body, 'classification') as never, ownerTeam: str(body, 'ownerTeam'),
+    }));
+    route('GET', '/api/data/datasets/:key/records', async ({ p, params, query }) =>
+      data.records(p, params.key!, { on: query.get('on') ?? undefined, all: query.get('all') === 'true' }));
+    route('PUT', '/api/data/datasets/:key/records/:code', async ({ p, params, body }) =>
+      data.putRecord(p, params.key!, decodeURIComponent(params.code!), body?.data === null ? null : obj(body, 'data'), opt(body, 'validFrom') ?? undefined));
   }
   // Published workflows with the team of their first task, so the inbox can offer "start new work".
   route('GET', '/api/workflows', async ({ p }) => {

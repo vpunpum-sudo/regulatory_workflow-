@@ -62,7 +62,7 @@
 |---|---|---|---|
 | Basic | Text, Number, Date & Time (พ.ศ./ค.ศ.), Dropdown, Checkbox, Radio, Button | MVP | Mantine/AntD (MIT) |
 | Basic | Data Table, Search & Filter | MVP | TanStack Table (MIT) |
-| Basic | Calculation & Formula (Read-only Computed Field) | MVP | JSONata (MIT) |
+| Basic | Calculation & Formula (Read-only Computed Field) | MVP | JSON Logic (MIT) |
 | Basic | Chart | MVP (พื้นฐาน) | ECharts (Apache-2.0) |
 | Basic | Dashboard (ใน Screen) | FULL | — |
 | Document | File Upload/Download, Document Versioning | MVP | — |

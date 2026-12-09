@@ -18,6 +18,8 @@ export interface FieldDef {
   /** Component key from the component registry, e.g. "core.text". */
   component: string;
   label: { th: string; en?: string };
+  /** Data Dictionary entry this field holds (FR-DM-01); its type must match the field's data. */
+  dictionaryKey?: string;
   /** Component configuration, validated against the component's configSchema. */
   config?: Record<string, unknown>;
   /** Access per role. Roles not listed get "hidden". */

@@ -3,6 +3,7 @@ import type { ExecutionBackend } from '../runtime/backend.js';
 import type { ComponentRegistry } from './registry.js';
 import { applySubmission, project, validateScreen } from './screen.js';
 import type { FieldError, ScreenDefinition, ScreenProjection } from './types.js';
+import { withReferenceOptions, type Option } from '../data/checks.js';
 
 export function plainScreen(nodeId: string, role: string): ScreenDefinition {
   return {
@@ -33,6 +34,8 @@ export class TaskScreenService {
     private readonly registry: ComponentRegistry,
     /** Looks up screens pinned by a release (Phase 2: ArtifactService.screensForDefinition). */
     private readonly resolve?: (definitionId: string) => Promise<Map<string, ScreenDefinition>>,
+    /** Current options of reference datasets (Phase 4: DataService.options). */
+    private readonly referenceOptions?: (datasets: string[]) => Promise<Map<string, Option[]>>,
   ) {}
 
   /** Bind a validated screen to a node of a published definition. */
@@ -68,6 +71,9 @@ export class TaskScreenService {
     // A task without a bound screen gets a plain "done" screen: no fields, one submit action for the
     // task's team. Lets a designer model approval or hand-off steps before a screen is designed.
     screen ??= plainScreen(task.nodeId, role);
+    // Dropdowns backed by reference data show, and accept, only the records valid today.
+    const datasets = [...new Set(screen.fields.map((f) => f.config?.reference).filter((r): r is string => typeof r === 'string'))];
+    if (datasets.length && this.referenceOptions) screen = withReferenceOptions(screen, await this.referenceOptions(datasets));
     return { task, screen, data: inst.data };
   }
 }

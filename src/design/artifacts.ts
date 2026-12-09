@@ -8,6 +8,8 @@ import { validateGraph } from '../runtime/definition.js';
 import type { WorkflowGraph } from '../runtime/types.js';
 import type { ComponentRegistry } from '../ui/registry.js';
 import { validateScreen } from '../ui/screen.js';
+import { sharedDataProblems } from '../data/checks.js';
+import type { DataService } from '../data/service.js';
 import type { ScreenDefinition } from '../ui/types.js';
 
 /**
@@ -67,6 +69,8 @@ export class ArtifactService {
     private readonly db: Db,
     private readonly backend: ExecutionBackend,
     private readonly registry: ComponentRegistry,
+    /** Data Dictionary and Reference Data; screens that link to them are checked against it. */
+    private readonly data?: DataService,
   ) {
     this.policy = new Policy(db);
   }
@@ -167,7 +171,12 @@ export class ArtifactService {
         }
         if (problems.length) throw new ValidationError(problems.join('\n'));
       } else {
-        validateScreen({ ...(v.body as ScreenBody), key: v.key, version: v.version }, this.registry);
+        const screen = { ...(v.body as ScreenBody), key: v.key, version: v.version };
+        validateScreen(screen, this.registry);
+        if (this.data) {
+          const problems = sharedDataProblems(screen, await this.data.dictionary(), await this.data.datasetKeys());
+          if (problems.length) throw new ValidationError(problems.join('\n'));
+        }
       }
       return [];
     } catch (err) {

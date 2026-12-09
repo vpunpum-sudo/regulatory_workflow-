@@ -127,6 +127,10 @@ function core(c: Core): ComponentManifest {
 }
 
 const optionsSchema = { type: 'array', items: { type: 'object', properties: { value: { type: 'string' }, label: { type: 'string' } }, required: ['value', 'label'] } };
+/** Key of a Reference Dataset whose current records become the options (Phase 4). */
+// Strict Ajv wants each branch to name the properties it requires.
+const optionsOrReference = [{ properties: { options: {} }, required: ['options'] }, { properties: { reference: {} }, required: ['reference'] }];
+const referenceSchema = { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' };
 const yesNo = { options: [{ value: 'yes', label: 'ใช่' }, { value: 'no', label: 'ไม่ใช่' }] };
 const point = (lon: number, lat: number) => ({ type: 'Point', coordinates: [lon, lat] });
 const fc = (...geometries: unknown[]) => ({ type: 'FeatureCollection', features: geometries.map((geometry) => ({ type: 'Feature', geometry, properties: null })) });
@@ -151,12 +155,13 @@ export const coreComponents: ComponentManifest[] = [
     configSchema: { type: 'object', properties: { calendar: { enum: ['buddhist', 'gregorian'] }, min: { type: 'string', format: 'date' }, max: { type: 'string', format: 'date' } }, additionalProperties: false },
     validation: { rules: ['required', 'date.iso'] },
     examples: { config: { calendar: 'buddhist' }, valid: ['2026-12-31', '2027-01-01'], invalid: ['31/12/2569', '2026-13-01', 20261231] } }),
-  core({ key: 'core.select', version: '1.0.0', name: { th: 'ตัวเลือก', en: 'Dropdown' }, category: 'basic', binds: ['string'],
-    configSchema: { type: 'object', properties: { options: optionsSchema }, required: ['options'], additionalProperties: false },
+  // 1.1.0: options may come from a Reference Dataset (config.reference) instead of a fixed list.
+  core({ key: 'core.select', version: '1.1.0', name: { th: 'ตัวเลือก', en: 'Dropdown' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: { options: optionsSchema, reference: referenceSchema }, anyOf: optionsOrReference, additionalProperties: false },
     validation: { rules: ['required', 'enum'] },
     examples: { config: yesNo, valid: ['yes', 'no'], invalid: ['maybe', 1] } }),
-  core({ key: 'core.radio', version: '1.0.0', name: { th: 'ตัวเลือกแบบปุ่มกลม', en: 'Radio' }, category: 'basic', binds: ['string'],
-    configSchema: { type: 'object', properties: { options: optionsSchema, inline: { type: 'boolean' } }, required: ['options'], additionalProperties: false },
+  core({ key: 'core.radio', version: '1.1.0', name: { th: 'ตัวเลือกแบบปุ่มกลม', en: 'Radio' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: { options: optionsSchema, reference: referenceSchema, inline: { type: 'boolean' } }, anyOf: optionsOrReference, additionalProperties: false },
     validation: { rules: ['required', 'enum'] },
     examples: { config: { ...yesNo, inline: true }, valid: ['yes', 'no'], invalid: ['maybe', false] } }),
   // 1.1.0: number columns take min / max.

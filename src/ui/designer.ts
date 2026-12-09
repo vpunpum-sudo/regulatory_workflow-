@@ -24,6 +24,8 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return { type: 'boolean' };
     case 'core.select':
     case 'core.radio': {
+      // Reference-backed options change over time: the server adds the current codes when it runs.
+      if (typeof config.reference === 'string') return { type: 'string' };
       const values = ((config.options as Array<{ value: string }> | undefined) ?? []).map((o) => o.value);
       return values.length ? { type: 'string', enum: values } : { type: 'string' };
     }
@@ -137,5 +139,5 @@ export function moveField(body: ScreenBody, path: string, by: -1 | 1): ScreenBod
 export function ownFieldsOf(screenKey: string, body: ScreenBody) {
   return body.fields
     .filter((f) => isOwn(body.nodeId, f.path))
-    .map((f) => ({ screen: screenKey, path: f.path, component: f.component, label: f.label, config: f.config, schema: schemaAt(body.dataSchema, f.path) ?? { type: 'string' } }));
+    .map((f) => ({ screen: screenKey, path: f.path, component: f.component, label: f.label, config: f.config, ...(f.dictionaryKey ? { dictionaryKey: f.dictionaryKey } : {}), schema: schemaAt(body.dataSchema, f.path) ?? { type: 'string' } }));
 }
