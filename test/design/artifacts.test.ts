@@ -1,0 +1,152 @@
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Db } from '../../src/db/pool.js';
+import { ArtifactService, checksum, type ScreenBody, type WorkflowBody } from '../../src/design/artifacts.js';
+import { ConflictError, ValidationError } from '../../src/engine/errors.js';
+import { Directory, type Principal } from '../../src/iam/directory.js';
+import { ForbiddenError } from '../../src/iam/policy.js';
+import { PgExecutionBackend } from '../../src/runtime/pg-backend.js';
+import { ComponentRegistry } from '../../src/ui/registry.js';
+import { SubmissionRejected, TaskScreenService } from '../../src/ui/task-screens.js';
+import { freshDb } from '../helpers.js';
+import { designScreen, engineeringGraph, requestScreen, sampleRequest } from '../ui/fixtures.js';
+
+let db: Db;
+let svc: ArtifactService;
+let backend: PgExecutionBackend;
+const people: Record<string, Principal> = {};
+
+const screenBody = (s: typeof designScreen): ScreenBody => {
+  const { key: _k, version: _v, ...rest } = s;
+  return rest;
+};
+
+before(async () => {
+  db = await freshDb();
+  backend = new PgExecutionBackend(db);
+  svc = new ArtifactService(db, backend, new ComponentRegistry());
+  const dir = new Directory(db);
+  await dir.ensureOrgUnit('engineering', 'ฝ่ายวิศวกรรม');
+  for (const t of ['team_a', 'team_b', 'team_c', 'platform']) await dir.ensureTeam(t, t, 'engineering');
+  const login = async (u: string, groups: string[], roles: string[]) =>
+    (people[u] = (await dir.signIn({ subject: `sub-${u}`, username: u, email: null, name: null, groups, roles })).principal);
+  await login('dana', ['/org/platform'], ['workflow_designer']);
+  await login('dino', ['/org/platform'], ['workflow_designer']);
+  await login('erin', ['/org/platform'], ['change_approver']);
+  await login('both', ['/org/platform'], ['workflow_designer', 'change_approver']);
+  await login('bob', ['/org/team_b'], ['task_worker']);
+});
+after(async () => { await db.end(); });
+
+describe('Artifact lifecycle', () => {
+  let screenVersion: string;
+
+  test('a worker cannot create artifacts; a designer can', async () => {
+    await assert.rejects(svc.create(people.bob!, 'screen', 'scr_x', 'x', 'platform', screenBody(designScreen)), ForbiddenError);
+    const v = await svc.create(people.dana!, 'screen', 'scr_design', 'หน้าจอออกแบบ', 'platform', screenBody(designScreen));
+    assert.equal(v.version, 1);
+    assert.equal(v.status, 'draft');
+    assert.equal(v.checksum, checksum(screenBody(designScreen)));
+    screenVersion = v.id;
+  });
+
+  test('edit lock and optimistic concurrency protect a draft', async () => {
+    const v = await svc.get(screenVersion);
+    await assert.rejects(svc.saveDraft(people.dino!, v.id, v.body as ScreenBody, v.rowVersion), /lock/);
+    await assert.rejects(svc.acquireLock(people.dino!, v.id), /someone else is editing/);
+    const saved = await svc.saveDraft(people.dana!, v.id, { ...(v.body as ScreenBody), actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: ['team_b'] }] }, v.rowVersion);
+    assert.equal(saved.rowVersion, v.rowVersion + 1);
+    await assert.rejects(svc.saveDraft(people.dana!, v.id, v.body as ScreenBody, v.rowVersion), /changed since it was read/);
+    await svc.releaseLock(people.dana!, v.id);
+    await svc.acquireLock(people.dino!, v.id);
+    await svc.releaseLock(people.dino!, v.id);
+  });
+
+  test('the author cannot approve their own change (policy and database)', async () => {
+    // "both" is designer and approver: may submit, may not approve what they submitted.
+    const cr = await svc.submit(people.both!, screenVersion, 'หน้าจอออกแบบ v1');
+    await assert.rejects(svc.review(people.both!, cr, 'approve'), /separation of duties/);
+    await assert.rejects(
+      db.query('INSERT INTO design.change_reviews (change_request_id, reviewer_id, decision) VALUES ($1, $2, $3)', [cr, people.both!.userId, 'approve']),
+      /cannot review their own/,
+    );
+    await assert.rejects(svc.saveDraft(people.dana!, screenVersion, screenBody(designScreen), 99), /lock|no longer a draft/);
+    await svc.review(people.erin!, cr, 'approve', 'ok');
+    assert.equal((await svc.get(screenVersion)).status, 'published');
+    await assert.rejects(svc.review(people.erin!, cr, 'approve'), ConflictError);
+  });
+
+  test('published versions are immutable in the database', async () => {
+    await assert.rejects(db.query(`UPDATE design.artifact_versions SET body = '{}' WHERE id = $1`, [screenVersion]), /cannot be modified/);
+    await assert.rejects(db.query('DELETE FROM design.artifact_versions WHERE id = $1', [screenVersion]), /cannot be deleted/);
+  });
+
+  test('invalid content cannot be submitted', async () => {
+    const bad: WorkflowBody = { graph: { nodes: [{ id: 'start', type: 'start' }], edges: [] } };
+    const v = await svc.create(people.dana!, 'workflow', 'broken', 'Broken', 'platform', bad);
+    await assert.rejects(svc.submit(people.dana!, v.id, 'x'), (e: unknown) => e instanceof ValidationError && /no end node/.test((e as Error).message));
+  });
+});
+
+describe('Publishing a workflow with its screens', () => {
+  test('release pins screen versions, registers the runtime definition, and task screens resolve from it', async () => {
+    // screen for a_request
+    const req = await svc.create(people.dana!, 'screen', 'scr_request', 'คำขอ', 'platform', screenBody(requestScreen));
+    await svc.review(people.erin!, await svc.submit(people.dana!, req.id, 'คำขอ v1'), 'approve');
+
+    const body: WorkflowBody = { graph: engineeringGraph, screens: { a_request: 'scr_request', b_design: 'scr_design', c_approve: 'scr_design' } };
+    const wf = await svc.create(people.dana!, 'workflow', 'engineering', 'งานติดตั้ง', 'platform', body);
+    await assert.rejects(svc.submit(people.dana!, wf.id, 'v1'), /is for node "b_design", not "c_approve"/);
+    const fixed = await svc.saveDraft(people.dana!, wf.id, { ...body, screens: { a_request: 'scr_request', b_design: 'scr_design' } }, wf.rowVersion);
+    const cr = await svc.submit(people.dana!, fixed.id, 'งานติดตั้ง v1');
+    const { releaseId, definitionId } = await svc.review(people.erin!, cr, 'approve');
+    assert.ok(releaseId && definitionId);
+
+    const pinned = await svc.screensForDefinition(definitionId!);
+    assert.deepEqual([...pinned.keys()].sort(), ['a_request', 'b_design']);
+    assert.equal(pinned.get('b_design')!.version, 1);
+
+    // A new screen version published later does not change the running release.
+    const d2 = await svc.newDraft(people.dana!, 'screen', 'scr_design');
+    assert.equal(d2.version, 2);
+    await svc.saveDraft(people.dana!, d2.id, { ...(d2.body as ScreenBody), fields: (d2.body as ScreenBody).fields.slice(0, 3) }, d2.rowVersion);
+    await svc.review(people.erin!, await svc.submit(people.dana!, d2.id, 'v2'), 'approve');
+    assert.equal((await svc.screensForDefinition(definitionId!)).get('b_design')!.version, 1);
+    assert.equal((await db.query(`SELECT status FROM design.artifact_versions WHERE id = (SELECT artifact_version_id FROM design.release_items WHERE release_id = $1 AND node_id = 'b_design')`, [releaseId])).rows[0].status, 'archived');
+
+    // End to end: the engine runs the release, and screens come from it.
+    const screens = new TaskScreenService(backend, new ComponentRegistry(), (id) => svc.screensForDefinition(id));
+    const inst = await backend.start(definitionId!, {}, 'alice');
+    const taskA = (await backend.listTasks(inst.id))[0]!;
+    await screens.submit(taskA.id, 'alice', 'team_a', { a_request: sampleRequest });
+    const taskB = (await backend.listTasks(inst.id)).find((t) => t.nodeId === 'b_design')!;
+    await assert.rejects(screens.submit(taskB.id, 'bob', 'team_b', { a_request: { customer: { name: 'x' } } }), SubmissionRejected);
+  });
+
+  test('reject sends the change back; a new draft can follow', async () => {
+    const d = await svc.newDraft(people.dana!, 'workflow', 'engineering');
+    const cr = await svc.submit(people.dana!, d.id, 'v2');
+    await svc.review(people.erin!, cr, 'reject', 'ยังไม่ต้องเปลี่ยน');
+    assert.equal((await svc.get(d.id)).status, 'rejected');
+    const d3 = await svc.newDraft(people.dana!, 'workflow', 'engineering');
+    assert.equal(d3.version, 3);
+  });
+
+  test('export and import round-trip; a tampered file is refused', async () => {
+    const pub = (await db.query(`SELECT v.id FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id WHERE a.key = 'scr_request' AND v.status = 'published'`)).rows[0].id;
+    const file = await svc.export(people.erin!, pub);
+    assert.equal(file.checksum, checksum(file.body));
+    await assert.rejects(svc.import(people.dana!, { ...file, body: { ...(file.body as object), nodeId: 'c_approve' } }, 'platform'), /checksum/);
+    const copy = await svc.import(people.dana!, { ...file, key: 'scr_request_copy' }, 'platform');
+    assert.equal(copy.version, 1);
+    const next = await svc.import(people.dana!, file, 'platform');
+    assert.equal(next.version, 2);
+    assert.equal(next.status, 'draft');
+  });
+
+  test('every change is in the audit log', async () => {
+    const { rows } = await db.query(`SELECT action, count(*)::int AS n FROM audit.log WHERE action LIKE 'artifact.%' OR action LIKE 'change.%' GROUP BY action ORDER BY action`);
+    const byAction = Object.fromEntries(rows.map((r) => [r.action, r.n]));
+    assert.ok(byAction['artifact.create'] >= 4 && byAction['change.publish'] >= 4 && byAction['change.reject'] === 1, JSON.stringify(byAction));
+  });
+});

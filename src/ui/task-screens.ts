@@ -20,6 +20,8 @@ export class TaskScreenService {
   constructor(
     private readonly backend: ExecutionBackend,
     private readonly registry: ComponentRegistry,
+    /** Looks up screens pinned by a release (Phase 2: ArtifactService.screensForDefinition). */
+    private readonly resolve?: (definitionId: string) => Promise<Map<string, ScreenDefinition>>,
   ) {}
 
   /** Bind a validated screen to a node of a published definition. */
@@ -44,7 +46,14 @@ export class TaskScreenService {
   private async context(taskId: string) {
     const task = await this.backend.getTask(taskId);
     const inst = await this.backend.getInstance(task.instanceId);
-    const screen = this.screens.get(`${inst.definitionId}:${task.nodeId}`);
+    let screen = this.screens.get(`${inst.definitionId}:${task.nodeId}`);
+    if (!screen && this.resolve) {
+      for (const [nodeId, s] of await this.resolve(inst.definitionId)) {
+        validateScreen(s, this.registry);
+        this.screens.set(`${inst.definitionId}:${nodeId}`, s);
+      }
+      screen = this.screens.get(`${inst.definitionId}:${task.nodeId}`);
+    }
     if (!screen) throw new NotFoundError(`no screen bound to node ${task.nodeId}`);
     return { task, screen, data: inst.data };
   }
