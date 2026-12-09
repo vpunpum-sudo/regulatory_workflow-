@@ -1,0 +1,36 @@
+# Regulatory Workflow
+
+Workflow engine for regulatory submissions. All engine state (workflow versions, instances,
+tasks, events and idempotency keys) is stored in PostgreSQL; the engine keeps nothing in memory.
+
+## Layout
+
+- `db/migrations/001_core.sql`: schema, plus database-level guards:
+  published versions are immutable, instances only run on published versions, events are append-only.
+- `src/engine/engine.ts`: `WorkflowEngine` (createWorkflow, createDraftVersion, updateDraftGraph,
+  publishVersion, startInstance, submitTask, decideTask, and queries).
+- `src/engine/types.ts`, `graph.ts`, `errors.ts`, `idempotency.ts`
+- `src/db/pool.ts`, `src/db/migrate.ts`
+- `test/pg.test.ts`: runs against a real PostgreSQL database.
+
+## Guarantees
+
+- **Concurrent commands**: every command is one transaction and changes task state with a
+  conditional `UPDATE ... WHERE status = '<expected>'`. Of N concurrent submits of the same task,
+  one succeeds and the rest get `ConflictError` without writing an event.
+- **Idempotency**: pass `{ idempotencyKey }`. The key is inserted in the same transaction as the
+  effect, so concurrent duplicates wait and then return the stored response. A failed command
+  leaves no key behind. Reusing a key for a different request raises `IdempotencyKeyReuseError`.
+- **Published versions**: rejected by the engine (`ImmutableVersionError`) and by a trigger (`WF001`).
+
+## Running
+
+Requires Node 22+ and PostgreSQL 16.
+
+```sh
+npm install
+export DATABASE_URL=postgres://postgres:postgres@localhost:5432/workflow_test
+npm run migrate     # apply migrations
+npm run typecheck
+npm test            # drops and recreates the public schema; refuses unless the DB name ends in _test
+```
