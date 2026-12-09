@@ -20,6 +20,11 @@ try {
   for (const [key, name] of [['team_a', 'ทีม A รับคำขอ'], ['team_b', 'ทีม B ออกแบบ'], ['team_c', 'ทีม C อนุมัติ'], ['platform', 'ทีมดูแลแพลตฟอร์ม']]) {
     await dir.ensureTeam(key!, name!, 'engineering');
   }
+  // Sample holidays for the business calendar (Dev/Test). The organization maintains the real list.
+  await db.query(
+    `INSERT INTO rt.holidays (day, name) VALUES ('2026-12-10', 'วันรัฐธรรมนูญ'), ('2026-12-31', 'วันสิ้นปี'), ('2027-01-01', 'วันขึ้นปีใหม่')
+     ON CONFLICT (day) DO NOTHING`,
+  );
   const exists = await db.query(`SELECT 1 FROM design.artifacts WHERE kind = 'workflow' AND key = 'engineering'`);
   if (exists.rowCount) {
     console.log('seed: already present');

@@ -3,6 +3,7 @@ import { withTransaction } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError, pgCode } from '../engine/errors.js';
 import { onceForKey } from '../engine/idempotency.js';
 import type { ExecutionBackend, ExecutionWorker, HandlerRegistry } from './backend.js';
+import { BusinessCalendar, THAI_OFFICE_HOURS } from './calendar.js';
 import { systemClock, type Clock } from './clock.js';
 import { incoming, nextEdges, node as nodeOf, validateGraph } from './definition.js';
 import type {
@@ -52,7 +53,19 @@ export class PgExecutionBackend implements ExecutionBackend {
   constructor(
     private readonly db: Db,
     private readonly clock: Clock = systemClock,
+    private readonly calendar: BusinessCalendar = new BusinessCalendar(THAI_OFFICE_HOURS),
   ) {}
+
+  /** SLA deadline: wall clock, or working time with the holidays stored in rt.holidays. */
+  private async slaDue(tx: Tx, n: Extract<WorkflowNode, { type: 'task' }>, now: Date): Promise<Date | null> {
+    if (n.slaMs === undefined) return null;
+    if (n.slaCalendar !== 'business') return new Date(now.getTime() + n.slaMs);
+    const { rows } = await tx.query(
+      `SELECT to_char(day, 'YYYY-MM-DD') AS day FROM rt.holidays WHERE day BETWEEN ($1::timestamptz)::date - 1 AND ($1::timestamptz)::date + 730`,
+      [now],
+    );
+    return this.calendar.withHolidays(rows.map((r) => r.day as string)).addWorkingTime(now, n.slaMs);
+  }
 
   async publish(key: string, graph: WorkflowGraph) {
     validateGraph(graph);
@@ -222,7 +235,7 @@ export class PgExecutionBackend implements ExecutionBackend {
     const now = this.clock.now();
     switch (n.type) {
       case 'task': {
-        const dueAt = n.slaMs !== undefined ? new Date(now.getTime() + n.slaMs) : null;
+        const dueAt = await this.slaDue(tx, n, now);
         const res = await tx.query(
           'INSERT INTO rt.tasks (instance_id, token_id, node_id, due_at, assignee_team) VALUES ($1, $2, $3, $4, $5) RETURNING id',
           [inst.id, token.id, n.id, dueAt, n.assignee ?? null],

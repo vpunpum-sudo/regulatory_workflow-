@@ -8,6 +8,7 @@ import { hostname } from 'node:os';
 import { createPool } from '../db/pool.js';
 import { SmtpMailer } from '../notify/mailer.js';
 import { Notifier } from '../notify/notifier.js';
+import { Escalator } from '../work/escalation.js';
 import type { HandlerRegistry } from './backend.js';
 import { PgExecutionBackend, PgExecutionWorker } from './pg-backend.js';
 import { WorkerRunner, prometheusText } from './worker-runner.js';
@@ -21,6 +22,12 @@ const id = process.env.WORKER_ID ?? `${hostname()}-${process.pid}`;
 const db = createPool();
 const runner = new WorkerRunner(new PgExecutionWorker(db, new PgExecutionBackend(db), handlers, { id }), {
   onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, msg: (err as Error).message })),
+});
+
+// Escalation on SLA breach.
+const escalator = new WorkerRunner(new Escalator(db), {
+  idleMs: 2_000,
+  onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, part: 'escalator', msg: (err as Error).message })),
 });
 
 // Notifications (Dev/Test: Mailpit). Set NOTIFY=off to run without e-mail.
@@ -55,7 +62,7 @@ async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   console.log(JSON.stringify({ level: 'info', worker: id, msg: `${signal}: stopping` }));
-  await Promise.all([runner.stop(), notifier?.stop()]);
+  await Promise.all([runner.stop(), escalator.stop(), notifier?.stop()]);
   metrics.close();
   await db.end();
   console.log(JSON.stringify({ level: 'info', worker: id, msg: 'stopped', ...runner.metrics }));
@@ -64,5 +71,6 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 
 runner.start();
+escalator.start();
 notifier?.start();
 console.log(JSON.stringify({ level: 'info', worker: id, msg: 'started' }));

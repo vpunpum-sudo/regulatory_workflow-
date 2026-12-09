@@ -86,3 +86,9 @@
 - สิ่งที่ทำ: `db/migrations/006_notify.sql` (Outbox), `src/notify/{mailer,notifier}.ts` (nodemailer MIT-0), รันใน Worker, CI เปิด Mailpit
 - คำสั่งทดสอบที่รัน + ผลจริง: `test/notify/notifier.test.ts` 6/6 ผ่าน (รวมส่งจริงไป Mailpit); ทดสอบ Worker จริงกับ `workflow_dev` ได้อีเมลงานใหม่ใน Mailpit
 - จุดเริ่มงานถัดไป: Business Calendar + Escalation
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 7)
+- Phase / งาน: Phase 2 — Business Calendar + Escalation
+- สิ่งที่ทำ: `007_calendar_escalation.sql`, `src/runtime/calendar.ts`, `src/work/escalation.ts`, Field `slaCalendar`/`escalateTo` ใน Engine + Builder, Notifier ส่งเรื่องเกิน SLA ถึงทีมเดิม
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` → 132/132 ผ่าน (รวม Keycloak และ Mailpit)
+- จุดเริ่มงานถัดไป: Loop/Return ใน Parallel
