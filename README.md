@@ -34,3 +34,9 @@ npm run migrate     # apply migrations
 npm run typecheck
 npm test            # drops and recreates the public schema; refuses unless the DB name ends in _test
 ```
+
+## Project specification
+
+The platform specification (Thai, V0.2) is in [`docs/spec/`](docs/spec/): start with
+[`PROJECT_OVERVIEW.md`](docs/spec/PROJECT_OVERVIEW.md). Rules for developers and AI agents are in
+[`docs/spec/AGENTS.md`](docs/spec/AGENTS.md); the progress log is [`docs/PROGRESS.md`](docs/PROGRESS.md).
