@@ -27,7 +27,10 @@ export const nodeLabel = (n: WorkflowNode) => {
   return `${kind}: ${title}${team}`;
 };
 
-const edgeLabel = (e: WorkflowEdge) => (e.default ? 'ค่าเริ่มต้น' : e.condition !== undefined ? 'มีเงื่อนไข' : undefined);
+const edgeLabel = (e: WorkflowEdge) => {
+  const parts = [e.return ? (e.onReturn === 'keep_siblings' ? 'ส่งกลับ (เก็บสาขาอื่น)' : 'ส่งกลับ') : null, e.default ? 'ค่าเริ่มต้น' : e.condition !== undefined ? 'มีเงื่อนไข' : null];
+  return parts.filter(Boolean).join(' · ') || undefined;
+};
 
 export function toFlow(body: WorkflowBody): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const nodes = body.graph.nodes.map((n, i) => ({

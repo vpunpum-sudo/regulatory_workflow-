@@ -30,6 +30,15 @@ const toTask = (r: Row): TaskView => ({
   dueAt: r.due_at ?? null,
 });
 
+/** Where a token is in the nesting of parallel splits. */
+interface Lineage {
+  forkPath: string[];
+  branchPath: string[];
+}
+const ROOT: Lineage = { forkPath: [], branchPath: [] };
+type Token = { id: string; nodeId?: string; status?: string } & Lineage;
+const DEFAULT_MAX_VISITS = 20;
+
 /** Instance row locked for the rest of the transaction, with its graph. */
 interface LockedInstance {
   id: string;
@@ -204,10 +213,11 @@ export class PgExecutionBackend implements ExecutionBackend {
     return { id: r.id, status: r.status, data: r.data, graph: r.graph };
   }
 
-  async token(tx: Tx, tokenId: string): Promise<{ id: string; nodeId: string; status: string }> {
-    const res = await tx.query('SELECT id, node_id, status FROM rt.tokens WHERE id = $1', [tokenId]);
+  async token(tx: Tx, tokenId: string): Promise<Token> {
+    const res = await tx.query('SELECT id, node_id, status, fork_path, branch_path FROM rt.tokens WHERE id = $1', [tokenId]);
     if (!res.rowCount) throw new NotFoundError(`token ${tokenId} not found`);
-    return { id: res.rows[0]!.id, nodeId: res.rows[0]!.node_id, status: res.rows[0]!.status };
+    const r = res.rows[0]!;
+    return { id: r.id, nodeId: r.node_id, status: r.status, forkPath: r.fork_path, branchPath: r.branch_path };
   }
 
   /** Store a step's output under its node id and keep the in-memory copy in step. */
@@ -220,18 +230,78 @@ export class PgExecutionBackend implements ExecutionBackend {
   }
 
   /** Consume `token` at `from` and move execution along the outgoing edges. */
-  async leave(tx: Tx, inst: LockedInstance, token: { id: string }, from: WorkflowNode, actor: string): Promise<void> {
+  async leave(tx: Tx, inst: LockedInstance, token: Token, from: WorkflowNode, actor: string): Promise<void> {
     await tx.query(`UPDATE rt.tokens SET status = 'consumed', ended_at = now() WHERE id = $1`, [token.id]);
-    const edges = nextEdges(inst.graph, from, inst.data);
+    let edges = nextEdges(inst.graph, from, inst.data);
+    const same: Lineage = { forkPath: token.forkPath, branchPath: token.branchPath };
+    let lineage = (_e: { id: string }): Lineage => same;
+
+    if (from.type === 'parallel') {
+      const innermost = token.forkPath.at(-1);
+      const reentry = innermost
+        ? (await tx.query('SELECT split_node FROM rt.forks WHERE id = $1', [innermost])).rows[0]?.split_node === from.id
+        : false;
+      if (reentry) {
+        // A branch returned with keep_siblings comes back through its split: re-run only that branch.
+        const branch = token.branchPath.at(-1);
+        edges = edges.filter((e) => e.id === branch);
+        await this.event(tx, inst.id, 'parallel.branch_rerun', from.id, actor, { edge: branch });
+      } else {
+        const fork = (await tx.query('INSERT INTO rt.forks (instance_id, split_node) VALUES ($1, $2) RETURNING id', [inst.id, from.id])).rows[0]!.id as string;
+        lineage = (e) => ({ forkPath: [...token.forkPath, fork], branchPath: [...token.branchPath, e.id] });
+      }
+    }
+
     for (const edge of edges) {
       if (inst.status !== 'running') return; // an end node reached on an earlier edge terminated the instance
+      let next = lineage(edge);
+      if (edge.return && token.forkPath.length && (edge.onReturn ?? 'cancel_siblings') === 'cancel_siblings') {
+        next = await this.leaveFork(tx, inst, token, from, actor);
+      } else if (edge.return && token.forkPath.length) {
+        await this.event(tx, inst.id, 'return.siblings_kept', from.id, actor, { fork: token.forkPath.at(-1) });
+      }
       await this.event(tx, inst.id, 'edge.taken', from.id, actor, { edge: edge.id, to: edge.to });
-      const next = nodeOf(inst.graph, edge.to);
-      await this.enter(tx, inst, await this.newToken(tx, inst.id, next.id), next, actor);
+      const node = nodeOf(inst.graph, edge.to);
+      if (!(await this.visit(tx, inst, node, actor))) return;
+      await this.enter(tx, inst, await this.newToken(tx, inst.id, node.id, next), node, actor);
     }
   }
 
-  private async enter(tx: Tx, inst: LockedInstance, token: { id: string }, n: WorkflowNode, actor: string) {
+  /** Return with cancel_siblings: cancel every other token of the innermost fork, then step out of it. */
+  private async leaveFork(tx: Tx, inst: LockedInstance, token: Token, from: WorkflowNode, actor: string): Promise<Lineage> {
+    const fork = token.forkPath.at(-1)!;
+    const cancelled = await tx.query(
+      `UPDATE rt.tokens SET status = 'cancelled', ended_at = now()
+        WHERE instance_id = $1 AND status IN ('active', 'waiting') AND $2 = ANY(fork_path) RETURNING id`,
+      [inst.id, fork],
+    );
+    const ids = cancelled.rows.map((r) => r.id);
+    if (ids.length) {
+      await tx.query(`UPDATE rt.tasks SET status = 'cancelled', row_version = row_version + 1 WHERE token_id = ANY($1) AND status = 'open'`, [ids]);
+      await tx.query(`UPDATE rt.jobs SET status = 'cancelled' WHERE token_id = ANY($1) AND status = 'pending'`, [ids]);
+    }
+    await this.event(tx, inst.id, 'return.siblings_cancelled', from.id, actor, { fork, tokens: ids.length });
+    return { forkPath: token.forkPath.slice(0, -1), branchPath: token.branchPath.slice(0, -1) };
+  }
+
+  /** Loop guard. Returns false (and suspends the instance with an incident) when a node is entered too often. */
+  private async visit(tx: Tx, inst: LockedInstance, n: WorkflowNode, actor: string): Promise<boolean> {
+    const { rows } = await tx.query(
+      `INSERT INTO rt.node_visits (instance_id, node_id, visits) VALUES ($1, $2, 1)
+       ON CONFLICT (instance_id, node_id) DO UPDATE SET visits = rt.node_visits.visits + 1 RETURNING visits`,
+      [inst.id, n.id],
+    );
+    const max = (n.type === 'task' ? n.maxVisits : undefined) ?? DEFAULT_MAX_VISITS;
+    if (rows[0]!.visits <= max) return true;
+    const message = `loop guard: node "${n.id}" entered more than ${max} times`;
+    await tx.query('INSERT INTO rt.incidents (instance_id, node_id, message) VALUES ($1, $2, $3)', [inst.id, n.id, message]);
+    await tx.query(`UPDATE rt.instances SET status = 'suspended', row_version = row_version + 1 WHERE id = $1`, [inst.id]);
+    inst.status = 'suspended';
+    await this.event(tx, inst.id, 'loop.guard_tripped', n.id, actor, { max });
+    return false;
+  }
+
+  private async enter(tx: Tx, inst: LockedInstance, token: Token, n: WorkflowNode, actor: string) {
     const now = this.clock.now();
     switch (n.type) {
       case 'task': {
@@ -272,8 +342,10 @@ export class PgExecutionBackend implements ExecutionBackend {
     }
   }
 
-  private async arriveAtJoin(tx: Tx, inst: LockedInstance, token: { id: string }, n: WorkflowNode & { type: 'join' }, actor: string) {
-    const fired = await tx.query('SELECT 1 FROM rt.join_fired WHERE instance_id = $1 AND node_id = $2', [inst.id, n.id]);
+  private async arriveAtJoin(tx: Tx, inst: LockedInstance, token: Token, n: WorkflowNode & { type: 'join' }, actor: string) {
+    // Tokens of one split execution meet at the join; a loop that re-runs the split is a new fork.
+    const forkKey = token.forkPath.at(-1) ?? '';
+    const fired = await tx.query('SELECT 1 FROM rt.join_fired WHERE instance_id = $1 AND node_id = $2 AND fork_key = $3', [inst.id, n.id, forkKey]);
     if (fired.rowCount) {
       await tx.query(`UPDATE rt.tokens SET status = 'consumed', ended_at = now() WHERE id = $1`, [token.id]);
       await this.event(tx, inst.id, 'join.late_token', n.id, actor, {});
@@ -282,18 +354,16 @@ export class PgExecutionBackend implements ExecutionBackend {
     await tx.query(`UPDATE rt.tokens SET status = 'waiting' WHERE id = $1`, [token.id]);
     const required = n.policy === 'all' ? incoming(inst.graph, n.id).length : n.n!;
     const waiting = await tx.query(
-      `SELECT id FROM rt.tokens WHERE instance_id = $1 AND node_id = $2 AND status = 'waiting' ORDER BY created_at, id`,
-      [inst.id, n.id],
+      `SELECT id FROM rt.tokens WHERE instance_id = $1 AND node_id = $2 AND status = 'waiting'
+          AND coalesce(fork_path[array_length(fork_path, 1)]::text, '') = $3 ORDER BY created_at, id`,
+      [inst.id, n.id, forkKey],
     );
     await this.event(tx, inst.id, 'join.arrived', n.id, actor, { arrived: waiting.rowCount, required });
     if ((waiting.rowCount ?? 0) < required) return;
-    await tx.query('INSERT INTO rt.join_fired (instance_id, node_id) VALUES ($1, $2)', [inst.id, n.id]);
-    await tx.query(
-      `UPDATE rt.tokens SET status = 'consumed', ended_at = now() WHERE instance_id = $1 AND node_id = $2 AND status = 'waiting'`,
-      [inst.id, n.id],
-    );
+    await tx.query('INSERT INTO rt.join_fired (instance_id, node_id, fork_key) VALUES ($1, $2, $3)', [inst.id, n.id, forkKey]);
+    await tx.query(`UPDATE rt.tokens SET status = 'consumed', ended_at = now() WHERE id = ANY($1)`, [waiting.rows.map((r) => r.id)]);
     await this.event(tx, inst.id, 'join.fired', n.id, actor, { tokens: waiting.rowCount });
-    await this.leave(tx, inst, token, n, actor);
+    await this.leave(tx, inst, { id: token.id, forkPath: token.forkPath.slice(0, -1), branchPath: token.branchPath.slice(0, -1) }, n, actor);
   }
 
   private async finish(tx: Tx, instanceId: string, status: 'completed' | 'cancelled' | 'failed', outcome: string | null) {
@@ -318,9 +388,12 @@ export class PgExecutionBackend implements ExecutionBackend {
     });
   }
 
-  private async newToken(tx: Tx, instanceId: string, nodeId: string) {
-    const res = await tx.query(`INSERT INTO rt.tokens (instance_id, node_id, status) VALUES ($1, $2, 'active') RETURNING id`, [instanceId, nodeId]);
-    return { id: res.rows[0]!.id as string };
+  private async newToken(tx: Tx, instanceId: string, nodeId: string, lineage: Lineage = ROOT): Promise<Token> {
+    const res = await tx.query(
+      `INSERT INTO rt.tokens (instance_id, node_id, status, fork_path, branch_path) VALUES ($1, $2, 'active', $3, $4) RETURNING id`,
+      [instanceId, nodeId, lineage.forkPath, lineage.branchPath],
+    );
+    return { id: res.rows[0]!.id as string, forkPath: lineage.forkPath, branchPath: lineage.branchPath };
   }
 
   private async job(tx: Tx, instanceId: string, tokenId: string, taskId: string | null, nodeId: string, kind: string, runAt: Date, maxAttempts: number) {

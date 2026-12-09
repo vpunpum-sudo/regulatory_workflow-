@@ -23,6 +23,10 @@ export function validateGraph(graph: WorkflowGraph): void {
     edgeIds.add(e.id);
     if (!ids.has(e.from)) problems.push(`edge "${e.id}": unknown source "${e.from}"`);
     if (!ids.has(e.to)) problems.push(`edge "${e.id}": unknown target "${e.to}"`);
+    if (e.onReturn !== undefined) {
+      if (!e.return) problems.push(`edge "${e.id}": onReturn needs return: true`);
+      if (e.onReturn !== 'cancel_siblings' && e.onReturn !== 'keep_siblings') problems.push(`edge "${e.id}": onReturn must be "cancel_siblings" or "keep_siblings"`);
+    }
   }
   const starts = graph.nodes.filter((n) => n.type === 'start');
   if (starts.length !== 1) problems.push(`expected exactly one start node, found ${starts.length}`);
@@ -57,6 +61,9 @@ export function validateGraph(graph: WorkflowGraph): void {
       if (n.slaMs !== undefined && !(Number.isInteger(n.slaMs) && n.slaMs > 0)) problems.push(`task "${n.id}": slaMs must be a positive integer`);
       if (n.slaCalendar !== undefined && n.slaCalendar !== 'elapsed' && n.slaCalendar !== 'business') {
         problems.push(`task "${n.id}": slaCalendar must be "elapsed" or "business"`);
+      }
+      if (n.maxVisits !== undefined && !(Number.isInteger(n.maxVisits) && n.maxVisits >= 1)) {
+        problems.push(`task "${n.id}": maxVisits must be a positive integer`);
       }
       if (n.escalateTo !== undefined) {
         if (!/^[a-z][a-z0-9_]{0,62}$/.test(n.escalateTo)) problems.push(`task "${n.id}": escalateTo must be a team key`);

@@ -22,6 +22,8 @@ export interface TaskNode {
   slaCalendar?: 'elapsed' | 'business';
   /** On SLA breach, move the open task to this team's queue. */
   escalateTo?: string;
+  /** Loop guard: maximum times this node may be entered in one instance (default 20). */
+  maxVisits?: number;
 }
 
 /** Automated step: runs a registered handler outside the transaction, with retry. */
@@ -61,6 +63,16 @@ export interface WorkflowEdge {
   condition?: Condition;
   /** Taken by an exclusive gateway when no condition matches. */
   default?: boolean;
+  /** Return-for-revision: goes back to an earlier step. */
+  return?: boolean;
+  /**
+   * For a return edge taken inside a parallel branch:
+   * - cancel_siblings (default): the other branches of the innermost parallel are cancelled and
+   *   the token steps out of that parallel;
+   * - keep_siblings: they carry on; when the returned branch reaches its split again only that
+   *   branch is re-run, and the join fires with the siblings' kept results.
+   */
+  onReturn?: 'cancel_siblings' | 'keep_siblings';
 }
 
 export interface WorkflowGraph {
