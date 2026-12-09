@@ -90,7 +90,7 @@ try {
     const { ctx, page } = await signIn('dana');
     await page.goto(`${WEB}/#/builder`);
     await page.getByPlaceholder('key เช่น site_survey').fill('scenario_a');
-    await page.getByPlaceholder('ชื่อ').fill('Scenario A: คำขอจัดซื้อ');
+    await page.getByPlaceholder('ชื่อ', { exact: true }).fill('Scenario A: คำขอจัดซื้อ');
     await page.getByRole('button', { name: 'สร้าง', exact: true }).click();
     await page.waitForSelector('.react-flow__node');
 
