@@ -1,6 +1,6 @@
 # สรุป Gate ปิด Phase 2 (M1: Demo Scenario A/B)
 
-วันที่: 9 ธ.ค. 2569 · ผู้จัดทำ: Claude (AI) · สถานะ: **[ข้อเสนอ] รอผู้ใช้อนุมัติ**
+วันที่: 9 ธ.ค. 2569 · ผู้จัดทำ: Claude (AI) · สถานะ: **อนุมัติแล้ว** (ผู้ใช้เลือก "ปิด Phase 2 แล้วเริ่ม Phase 3" เมื่อ 9 ธ.ค. 2569; การตีความ Spec ใน §5 ใช้ตามที่เสนอไปก่อน)
 อ้างอิงเกณฑ์: `docs/spec/DEVELOPMENT_PLAN.md` (Gate Phase 2 = Scenario A, B รันจาก Builder ได้, Engine Test Suite ผ่าน, Crash-recovery Test ผ่าน)
 
 ## 1. ข้อเสนอ
