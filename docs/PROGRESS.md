@@ -92,3 +92,9 @@
 - สิ่งที่ทำ: `007_calendar_escalation.sql`, `src/runtime/calendar.ts`, `src/work/escalation.ts`, Field `slaCalendar`/`escalateTo` ใน Engine + Builder, Notifier ส่งเรื่องเกิน SLA ถึงทีมเดิม
 - คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` → 132/132 ผ่าน (รวม Keycloak และ Mailpit)
 - จุดเริ่มงานถัดไป: Loop/Return ใน Parallel
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 8)
+- Phase / งาน: Phase 2 — Loop ผ่าน Join, Return ในงานคู่ขนาน, Loop Guard
+- สิ่งที่ทำ: `008_loops_returns.sql` (rt.forks, fork_path/branch_path ของ Token, join_fired ต่อ Fork, rt.node_visits), Engine + Validation + Builder
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck`, `npm run build:web` ผ่าน; `npm test` → 139/139 ผ่าน
+- จุดเริ่มงานถัดไป: E2E (Browser) ใน CI

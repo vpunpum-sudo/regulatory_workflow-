@@ -250,6 +250,7 @@ function NodeInspector({ node, disabled, onChange }: { node: WorkflowNode; disab
               <option value="business">นับเฉพาะเวลาทำการ (จ.–ศ. 08:30–16:30 ไม่รวมวันหยุด)</option>
             </select>
           </Field>
+          {num('maxVisits', 'ทำซ้ำได้สูงสุด (ครั้ง, ค่าเริ่มต้น 20)')}
           <Field label="เกิน SLA แล้วส่งต่อให้ทีม">
             <input disabled={disabled} placeholder="ไม่ส่งต่อ" value={n.escalateTo ?? ''} onChange={(e) => onChange({ escalateTo: e.target.value || undefined })} />
           </Field>
@@ -292,6 +293,17 @@ function EdgeInspector({ edge, disabled, onChange }: { edge?: any; disabled: boo
           }} />
       </Field>
       {err && <p className="error">{err}</p>}
+      <Field label="เป็นทางส่งกลับแก้ไข (Return)">
+        <input type="checkbox" disabled={disabled} checked={!!edge.return} onChange={(e) => onChange({ return: e.target.checked, ...(e.target.checked ? {} : { onReturn: undefined }) })} />
+      </Field>
+      {edge.return && (
+        <Field label="ถ้าส่งกลับจากในงานคู่ขนาน งานสาขาอื่น">
+          <select disabled={disabled} value={edge.onReturn ?? 'cancel_siblings'} onChange={(e) => onChange({ onReturn: e.target.value === 'cancel_siblings' ? undefined : e.target.value })}>
+            <option value="cancel_siblings">ยกเลิก แล้วเริ่มคู่ขนานใหม่ทั้งหมด</option>
+            <option value="keep_siblings">เก็บผลไว้ ทำใหม่เฉพาะสาขาที่ส่งกลับ</option>
+          </select>
+        </Field>
+      )}
     </div>
   );
 }
