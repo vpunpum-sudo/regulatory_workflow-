@@ -49,3 +49,11 @@ parallel split/join, durable timers, service steps with retry/timeout, and lease
 behind the `ExecutionBackend` interface. Its schema is `rt` (`db/migrations/002_runtime_poc.sql`).
 Results: [`docs/poc/POC-1-engine.md`](docs/poc/POC-1-engine.md). The original prototype in
 `src/engine/` is unchanged.
+
+`src/ui/` is POC-2: task screens built from metadata (JSON Schema, per-role field access, responsive
+12-column grid), with the server projecting what each role may see and validating every submission.
+Results: [`docs/poc/POC-2-dynamic-ui.md`](docs/poc/POC-2-dynamic-ui.md).
+
+`src/ai/` is POC-3: the AI Gateway turns a change request into a validated Change Set and a diff for
+human review; only `approveAndPublish` by a human publishes. Results and how to run the live eval
+(needs Anthropic credentials, not stored here): [`docs/poc/POC-3-ai-changeset.md`](docs/poc/POC-3-ai-changeset.md).

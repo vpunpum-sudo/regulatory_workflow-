@@ -1,0 +1,207 @@
+import { Ajv, type ErrorObject } from 'ajv';
+import addFormats from 'ajv-formats';
+import { ValidationError } from '../engine/errors.js';
+import { evaluate } from '../runtime/definition.js';
+import type { ComponentRegistry } from './registry.js';
+import type { Cell, Device, FieldDef, FieldError, ScreenDefinition, ScreenProjection } from './types.js';
+
+const DEVICES: Device[] = ['desktop', 'tablet', 'mobile'];
+
+const ajv = new Ajv({ allErrors: true, strict: true });
+addFormats.default(ajv);
+ajv.addKeyword({ keyword: 'x-kind', schemaType: 'string' });
+
+// ---------------------------------------------------------------- paths
+
+export function getPath(data: unknown, path: string): unknown {
+  let cur: unknown = data;
+  for (const part of path.split('.')) {
+    if (cur === null || typeof cur !== 'object') return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+export function setPath(data: Record<string, unknown>, path: string, value: unknown): void {
+  const parts = path.split('.');
+  let cur = data;
+  for (const part of parts.slice(0, -1)) {
+    const next = cur[part];
+    if (next === null || typeof next !== 'object' || Array.isArray(next)) cur[part] = {};
+    cur = cur[part] as Record<string, unknown>;
+  }
+  cur[parts.at(-1)!] = value;
+}
+
+/** The JSON Schema node that describes `path` inside `schema`, if any. */
+export function schemaAt(schema: Record<string, unknown>, path: string): Record<string, unknown> | undefined {
+  let cur: Record<string, unknown> | undefined = schema;
+  for (const part of path.split('.')) {
+    const props = cur?.properties as Record<string, Record<string, unknown>> | undefined;
+    cur = props?.[part];
+    if (!cur) return undefined;
+  }
+  return cur;
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+
+// ---------------------------------------------------------------- design-time validation
+
+/**
+ * Check a screen definition before it can be published: every field binds to a known component
+ * and a schema node of a compatible type, configs match the component's config schema, editable
+ * fields write only into the screen's own node namespace, and layouts fit the 12-column grid.
+ */
+export function validateScreen(screen: ScreenDefinition, registry: ComponentRegistry): void {
+  const problems: string[] = [];
+  try {
+    ajv.compile(screen.dataSchema);
+  } catch (err) {
+    problems.push(`dataSchema is not valid JSON Schema: ${(err as Error).message}`);
+  }
+  const seen = new Set<string>();
+  for (const f of screen.fields) {
+    if (seen.has(f.path)) problems.push(`field "${f.path}" appears twice`);
+    seen.add(f.path);
+    const comp = registry.get(f.component);
+    const node = schemaAt(screen.dataSchema, f.path);
+    if (!comp) problems.push(`field "${f.path}": unknown component "${f.component}"`);
+    if (!node) problems.push(`field "${f.path}": not in dataSchema`);
+    if (comp && node) {
+      const kind = (node['x-kind'] as string | undefined) ?? (node.type as string | undefined);
+      if (!kind || !comp.binds.includes(kind)) problems.push(`field "${f.path}": ${f.component} cannot bind to ${kind ?? 'untyped'} data`);
+      const validConfig = ajv.validate(comp.configSchema, f.config ?? {});
+      if (!validConfig) problems.push(`field "${f.path}": config invalid (${ajv.errorsText(ajv.errors)})`);
+    }
+    const editable = Object.values(f.access).includes('edit');
+    if (editable && !f.path.startsWith(`${screen.nodeId}.`)) {
+      problems.push(`field "${f.path}": only fields under "${screen.nodeId}." can be editable on this screen`);
+    }
+    for (const d of DEVICES) {
+      const cell = f.layout[d];
+      if (!cell) continue;
+      if (!Number.isInteger(cell.span) || cell.span < 1 || cell.span > 12) problems.push(`field "${f.path}": ${d} span must be 1-12`);
+      if (cell.col !== undefined && (cell.col < 1 || cell.col + cell.span - 1 > 12)) problems.push(`field "${f.path}": ${d} cell overflows the grid`);
+    }
+  }
+  if (problems.length) throw new ValidationError(`invalid screen "${screen.key}":\n- ${problems.join('\n- ')}`);
+}
+
+// ---------------------------------------------------------------- layout
+
+/** Resolve each field's grid placement for a device. Mobile defaults to full-width stacking. */
+export function layoutFor(fields: FieldDef[], device: Device): Array<Cell & { col: number }> {
+  let cursor = 1;
+  return fields.map((f) => {
+    const cell: Cell = f.layout[device] ?? (device === 'mobile' ? { span: 12 } : f.layout.tablet ?? f.layout.desktop);
+    let col = cell.col ?? cursor;
+    if (col + cell.span - 1 > 12) col = 1; // wrap to the next row
+    cursor = col + cell.span > 12 ? 1 : col + cell.span;
+    return { col, span: cell.span };
+  });
+}
+
+// ---------------------------------------------------------------- runtime
+
+function accessOf(f: FieldDef, role: string) {
+  return f.access[role] ?? 'hidden';
+}
+
+function isVisible(f: FieldDef, data: Record<string, unknown>) {
+  return f.visibleWhen === undefined || evaluate(f.visibleWhen, data);
+}
+
+function isRequired(f: FieldDef, data: Record<string, unknown>) {
+  return f.required === true || (typeof f.required === 'object' && evaluate(f.required, data));
+}
+
+/**
+ * Server-side projection: only the fields `role` may see, with their values. Hidden fields and
+ * their values never leave the server; the client cannot unhide them.
+ */
+export function project(screen: ScreenDefinition, role: string, data: Record<string, unknown>): ScreenProjection {
+  const visible = screen.fields.filter((f) => accessOf(f, role) !== 'hidden' && isVisible(f, data));
+  const layouts = Object.fromEntries(DEVICES.map((d) => [d, layoutFor(visible, d)])) as Record<Device, Array<Cell & { col: number }>>;
+  return {
+    key: screen.key,
+    version: screen.version,
+    role,
+    fields: visible.map((f, i) => ({
+      path: f.path,
+      component: f.component,
+      label: f.label,
+      config: f.config ?? {},
+      mode: accessOf(f, role) === 'edit' ? 'edit' : 'read',
+      required: accessOf(f, role) === 'edit' && isRequired(f, data),
+      value: getPath(data, f.path),
+      layout: { desktop: layouts.desktop[i]!, tablet: layouts.tablet[i]!, mobile: layouts.mobile[i]! },
+    })),
+    actions: screen.actions.filter((a) => a.roles.includes(role)).map((a) => ({ id: a.id, label: a.label })),
+  };
+}
+
+export interface SubmissionResult {
+  ok: boolean;
+  errors: FieldError[];
+  /** Instance data after the submission (only meaningful when ok). */
+  data: Record<string, unknown>;
+  /** The node's own output, to hand to the engine. */
+  output: Record<string, unknown>;
+}
+
+/**
+ * Validate a submission on the server. Rejects writes to fields the role may not edit (or that are
+ * currently hidden), unknown fields, missing required values and schema violations.
+ */
+export function applySubmission(
+  screen: ScreenDefinition,
+  role: string,
+  current: Record<string, unknown>,
+  submitted: Record<string, unknown>,
+): SubmissionResult {
+  const errors: FieldError[] = [];
+  const byPath = new Map(screen.fields.map((f) => [f.path, f]));
+  const writes: Array<[FieldDef, unknown]> = [];
+
+  const walk = (obj: Record<string, unknown>, prefix: string) => {
+    for (const [k, v] of Object.entries(obj)) {
+      const path = prefix ? `${prefix}.${k}` : k;
+      const field = byPath.get(path);
+      if (field) writes.push([field, v]);
+      else if (isPlainObject(v)) walk(v, path);
+      else errors.push({ path, code: 'unknown_field', message: `"${path}" is not a field of this screen` });
+    }
+  };
+  walk(submitted, '');
+
+  const data = structuredClone(current);
+  for (const [f, v] of writes) {
+    if (accessOf(f, role) !== 'edit') {
+      errors.push({ path: f.path, code: 'forbidden', message: `role "${role}" may not change "${f.path}"` });
+      continue;
+    }
+    setPath(data, f.path, v);
+  }
+  // Visibility and requiredness are evaluated on the data as it would be after the submission.
+  for (const [f] of writes) {
+    if (accessOf(f, role) === 'edit' && !isVisible(f, data)) {
+      errors.push({ path: f.path, code: 'forbidden', message: `"${f.path}" is not shown in this state` });
+    }
+  }
+  for (const f of screen.fields) {
+    if (accessOf(f, role) === 'edit' && isVisible(f, data) && isRequired(f, data) && isEmpty(getPath(data, f.path))) {
+      errors.push({ path: f.path, code: 'required', message: `"${f.label.th}" is required` });
+    }
+  }
+  const validate = ajv.compile(screen.dataSchema);
+  if (!validate(data)) {
+    for (const e of validate.errors as ErrorObject[]) {
+      const path = e.instancePath.split('/').filter(Boolean).join('.');
+      errors.push({ path, code: 'invalid', message: `${path || '(root)'} ${e.message ?? 'is invalid'}` });
+    }
+  }
+  const output = (getPath(data, screen.nodeId) as Record<string, unknown> | undefined) ?? {};
+  return { ok: errors.length === 0, errors, data, output };
+}

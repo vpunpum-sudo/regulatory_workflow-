@@ -54,7 +54,7 @@
 
 ## 7. สถานะปัจจุบัน (9 ธ.ค. 2569)
 - Spec V0.2 อยู่ที่ `docs/spec/`; การตัดสินใจ D01–D15 อนุมัติแล้ว (D03, D05, D06, D10, D12 เป็นค่าเริ่มต้นที่เปลี่ยนได้) — ดู `docs/adr/`
-- **Phase 1 เริ่มแล้ว** (ผู้ใช้อนุญาต 9 ธ.ค. 2569): ADR-001..008 และ POC-1 Engine เสร็จ (`docs/poc/POC-1-engine.md`); POC-2 (Dynamic UI) และ POC-3 (AI Change Set) ยังไม่เริ่ม
-- Runtime ใหม่อยู่ที่ `src/runtime/` + schema `rt`; Prototype เดิม `src/engine/` ยังอยู่เพื่ออ้างอิง จะเลิกใช้เมื่อ Runtime ครอบคลุมแทน
+- **Phase 1 เริ่มแล้ว** (ผู้ใช้อนุญาต 9 ธ.ค. 2569): ADR-001..008, POC-1 Engine (`docs/poc/POC-1-engine.md`), POC-2 Dynamic UI (`docs/poc/POC-2-dynamic-ui.md`) และกลไก POC-3 AI Change Set (`docs/poc/POC-3-ai-changeset.md`) เสร็จ; การวัดผล POC-3 กับโมเดลจริง (≥ 80% ใน 20 ตัวอย่าง) ยังไม่ได้รัน เพราะยังไม่มี Credential สำหรับ Dev/Test
+- Runtime ใหม่อยู่ที่ `src/runtime/` + schema `rt`; Dynamic UI อยู่ที่ `src/ui/`; AI Gateway อยู่ที่ `src/ai/` (AI เสนอ Change Set เท่านั้น การ Publish ต้องผ่าน `approveAndPublish` โดยมนุษย์); Prototype เดิม `src/engine/` ยังอยู่เพื่ออ้างอิง จะเลิกใช้เมื่อ Runtime ครอบคลุมแทน
 - อนุญาตเฉพาะ Dev/Test; ห้าม Deploy, ห้ามเชื่อม Production, ห้ามใช้ Secret หรือข้อมูลจริง
 - Progress Log อยู่ที่ `docs/PROGRESS.md`

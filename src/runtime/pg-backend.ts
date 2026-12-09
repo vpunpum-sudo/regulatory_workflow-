@@ -153,6 +153,12 @@ export class PgExecutionBackend implements ExecutionBackend {
     }
   }
 
+  async getTask(taskId: string) {
+    const res = await this.db.query('SELECT * FROM rt.tasks WHERE id = $1', [taskId]);
+    if (!res.rowCount) throw new NotFoundError(`task ${taskId} not found`);
+    return toTask(res.rows[0]!);
+  }
+
   async listTasks(instanceId: string) {
     const res = await this.db.query('SELECT * FROM rt.tasks WHERE instance_id = $1 ORDER BY created_at, id', [instanceId]);
     return res.rows.map(toTask);

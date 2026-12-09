@@ -55,6 +55,7 @@ export interface ExecutionBackend {
   resume(instanceId: string, actor: string): Promise<InstanceView>;
 
   getInstance(instanceId: string): Promise<InstanceView>;
+  getTask(taskId: string): Promise<TaskView>;
   listTasks(instanceId: string): Promise<TaskView[]>;
   history(instanceId: string): Promise<HistoryEvent[]>;
   listIncidents(instanceId: string): Promise<IncidentView[]>;

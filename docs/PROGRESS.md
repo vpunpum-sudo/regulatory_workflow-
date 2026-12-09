@@ -19,3 +19,12 @@
 - ปัญหาค้าง / ความเสี่ยงใหม่: ยังไม่ได้รัน Temporal จริง (ตรวจเฉพาะ Interface Mapping); ยังไม่ได้ทดสอบโหลด
 - การตัดสินใจที่รอ: ยืนยันกับ IT/กฎหมายก่อน Production (D03, D05, D06), ปริมาณงานจริง (D10), ทีม/งบจริง (D12)
 - จุดเริ่มงานถัดไป: POC-2 Dynamic UI (JSON Schema + UI Schema + Field Permission + Responsive Grid) และ POC-3 AI Change Set; จากนั้น Gate สิ้น Phase 1
+
+## 2026-12-09 — Claude (AI), project thread "Draft AI Dynamic Workflow Platform spec" (ต่อ 2)
+- Phase / งาน: Phase 1 — POC-2 Dynamic UI และ POC-3 AI Change Set
+- สิ่งที่ทำ: Screen Metadata + สิทธิ์ต่อ Field ที่ Server + Responsive Grid + Component Registry (POC-2); Change Set Schema, Apply/Validate/Diff, AI Gateway (Redaction, Budget, Usage), Anthropic Provider, Human approval, Eval Script 20 ข้อ (POC-3)
+- ไฟล์ที่แก้: `src/ui/*`, `src/ai/*`, `src/runtime/backend.ts` + `pg-backend.ts` (+`getTask`), `test/ui/*`, `test/ai/*`, `scripts/poc2-preview.ts`, `scripts/poc3-eval.ts`, `docs/poc/POC-2-dynamic-ui.md`, `docs/poc/POC-3-ai-changeset.md`, `docs/poc/img/*`, `docs/spec/AGENTS.md`, README, `package.json` (+ajv, ajv-formats, react, react-dom, @anthropic-ai/sdk; MIT และ Apache-2.0), `tsconfig.json` (jsx)
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm run typecheck` ผ่าน; `npm test` (PostgreSQL 16 local) → tests 69, pass 69, fail 0; `scripts/poc2-preview.ts` สร้างภาพ 6 ภาพ; `scripts/poc3-eval.ts` ไม่ได้รันกับโมเดลจริง (ไม่มี Credential, exit 2)
+- ปัญหาค้าง / ความเสี่ยงใหม่: เกณฑ์ POC-3 (≥ 80% ใน 20 ตัวอย่าง) ยังไม่ได้วัด
+- การตัดสินใจที่รอ: บัญชี Anthropic สำหรับ Dev/Test (D06) เพื่อรัน Eval
+- จุดเริ่มงานถัดไป: รัน POC-3 Eval เมื่อมี Credential → Gate สิ้น Phase 1 (สรุปผล 3 POC และตัดสินใจเริ่ม Phase 2)
