@@ -1,0 +1,33 @@
+{
+  "name": "regulatory-workflow",
+  "version": "1.0.0",
+  "description": "Regulatory workflow engine with state persisted in PostgreSQL",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "migrate": "tsx src/db/migrate.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vpunpum-sudo/regulatory_workflow-.git"
+  },
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/vpunpum-sudo/regulatory_workflow-/issues"
+  },
+  "homepage": "https://github.com/vpunpum-sudo/regulatory_workflow-#readme",
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}
