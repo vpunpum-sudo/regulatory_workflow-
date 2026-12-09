@@ -77,7 +77,12 @@ export class Notifier {
           );
           const task = t.rows[0];
           // A task closed before we got to it needs no message.
-          team = e.type === 'task.escalated' ? (e.data?.toTeam ?? task?.team) : task?.team;
+          if (e.type === 'task.escalated') team = e.data?.toTeam ?? task?.team;
+          else if (e.type === 'task.sla_breached') {
+            // If the escalator already moved the task, the breach notice still goes to the team that missed it.
+            const x = await tx.query('SELECT from_team FROM work.escalations WHERE event_id = $1', [e.id]);
+            team = x.rows[0]?.from_team ?? task?.team;
+          } else team = task?.team;
           if (task?.status === 'open' && team) {
             recipients = (
               await tx.query(

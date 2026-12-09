@@ -18,6 +18,10 @@ export interface TaskNode {
   assignee?: string;
   /** Raise an SLA breach when the task is still open after this many milliseconds. */
   slaMs?: number;
+  /** "elapsed" (default): wall-clock time. "business": working hours only (BusinessCalendar). */
+  slaCalendar?: 'elapsed' | 'business';
+  /** On SLA breach, move the open task to this team's queue. */
+  escalateTo?: string;
 }
 
 /** Automated step: runs a registered handler outside the transaction, with retry. */

@@ -53,6 +53,17 @@ export function validateGraph(graph: WorkflowGraph): void {
         problems.push(`join "${n.id}": n must be between 1 and ${inc.length}`);
       }
     }
+    if (n.type === 'task') {
+      if (n.slaMs !== undefined && !(Number.isInteger(n.slaMs) && n.slaMs > 0)) problems.push(`task "${n.id}": slaMs must be a positive integer`);
+      if (n.slaCalendar !== undefined && n.slaCalendar !== 'elapsed' && n.slaCalendar !== 'business') {
+        problems.push(`task "${n.id}": slaCalendar must be "elapsed" or "business"`);
+      }
+      if (n.escalateTo !== undefined) {
+        if (!/^[a-z][a-z0-9_]{0,62}$/.test(n.escalateTo)) problems.push(`task "${n.id}": escalateTo must be a team key`);
+        if (n.slaMs === undefined) problems.push(`task "${n.id}": escalateTo needs slaMs`);
+        if (n.escalateTo === n.assignee) problems.push(`task "${n.id}": escalateTo is the same team as assignee`);
+      }
+    }
     if (n.type === 'timer' && !(n.durationMs >= 0)) problems.push(`timer "${n.id}" needs durationMs >= 0`);
     if (n.type === 'service' && !n.handler) problems.push(`service "${n.id}" needs a handler`);
   }

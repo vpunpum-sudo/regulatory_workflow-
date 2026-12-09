@@ -231,7 +231,7 @@ function NodeInspector({ node, disabled, onChange }: { node: WorkflowNode; disab
   const n = node as Record<string, any>;
   const num = (k: string, label: string, unit = 1) => (
     <Field label={label}>
-      <input type="number" disabled={disabled} value={n[k] !== undefined ? n[k] / unit : ''} onChange={(e) => onChange({ [k]: e.target.value === '' ? undefined : Number(e.target.value) * unit })} />
+      <input type="number" disabled={disabled} value={n[k] !== undefined ? n[k] / unit : ''} onChange={(e) => onChange({ [k]: e.target.value === '' ? undefined : Math.round(Number(e.target.value) * unit) })} />
     </Field>
   );
   const text = (k: string, label: string) => (
@@ -241,7 +241,20 @@ function NodeInspector({ node, disabled, onChange }: { node: WorkflowNode; disab
     <div>
       <h4>{nodeLabel(node)}</h4>
       <p className="muted">id: <code>{node.id}</code> · ชนิด: {node.type}</p>
-      {node.type === 'task' && <>{text('label', 'ชื่อขั้นตอน')}{text('assignee', 'ทีมที่รับผิดชอบ')}{num('slaMs', 'SLA (ชั่วโมง)', 3_600_000)}</>}
+      {node.type === 'task' && (
+        <>
+          {text('label', 'ชื่อขั้นตอน')}{text('assignee', 'ทีมที่รับผิดชอบ')}{num('slaMs', 'SLA (ชั่วโมง)', 3_600_000)}
+          <Field label="นับ SLA แบบ">
+            <select disabled={disabled} value={n.slaCalendar ?? 'elapsed'} onChange={(e) => onChange({ slaCalendar: e.target.value === 'elapsed' ? undefined : e.target.value })}>
+              <option value="elapsed">นับเวลาต่อเนื่อง</option>
+              <option value="business">นับเฉพาะเวลาทำการ (จ.–ศ. 08:30–16:30 ไม่รวมวันหยุด)</option>
+            </select>
+          </Field>
+          <Field label="เกิน SLA แล้วส่งต่อให้ทีม">
+            <input disabled={disabled} placeholder="ไม่ส่งต่อ" value={n.escalateTo ?? ''} onChange={(e) => onChange({ escalateTo: e.target.value || undefined })} />
+          </Field>
+        </>
+      )}
       {node.type === 'service' && <>{text('handler', 'Handler')}{num('maxAttempts', 'จำนวนครั้งที่ลองสูงสุด')}{num('timeoutMs', 'Timeout (วินาที)', 1000)}</>}
       {node.type === 'timer' && num('durationMs', 'รอ (ชั่วโมง)', 3_600_000)}
       {node.type === 'join' && (
