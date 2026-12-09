@@ -1,7 +1,7 @@
 # COMPONENT_SPEC
 
-**AI Dynamic Workflow Platform** · V0.2 (ฉบับร่าง) · 9 ธันวาคม 2569
-สถานะ: **[ข้อเสนอ]** · ความต้องการต้นทาง: Brief ข้อ 7 [อนุมัติ], REQUIREMENTS §FR-CMP
+**AI Dynamic Workflow Platform** · V1.0 (ร่างเพื่ออนุมัติ) · 9 ธันวาคม 2569
+สถานะ: **[ข้อเสนอ]** (Manifest พื้นฐาน `binds` / `configSchema` / `devices` พิสูจน์แล้วใน POC-2: `src/ui/registry.ts`) · ความต้องการต้นทาง: Brief ข้อ 7 [อนุมัติ], REQUIREMENTS §FR-CMP
 
 ## 1. ประเภทของ Component
 | ประเภท | ทำงานที่ | ตัวอย่าง |

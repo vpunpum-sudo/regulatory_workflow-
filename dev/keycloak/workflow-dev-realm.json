@@ -1,0 +1,239 @@
+{
+  "realm": "workflow-dev",
+  "enabled": true,
+  "displayName": "Workflow Platform (Dev/Test)",
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "accessTokenLifespan": 900,
+  "roles": {
+    "realm": [
+      {
+        "name": "platform_admin",
+        "description": "Administers the platform (Dev/Test)"
+      },
+      {
+        "name": "workflow_designer",
+        "description": "Designs workflows and screens"
+      },
+      {
+        "name": "change_approver",
+        "description": "Approves and publishes changes"
+      },
+      {
+        "name": "task_worker",
+        "description": "Works on tasks of their teams"
+      }
+    ]
+  },
+  "groups": [
+    {
+      "name": "org",
+      "subGroups": [
+        {
+          "name": "team_a"
+        },
+        {
+          "name": "team_b"
+        },
+        {
+          "name": "team_c"
+        },
+        {
+          "name": "platform"
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "workflow-web",
+      "name": "Workflow web app (Dev)",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://localhost:5173/*",
+        "http://localhost:3000/*"
+      ],
+      "webOrigins": [
+        "+"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*##http://localhost:3000/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "workflow-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "workflow-api",
+      "name": "Workflow API (resource server)",
+      "publicClient": false,
+      "bearerOnly": true,
+      "standardFlowEnabled": false
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Requester",
+      "email": "alice@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "task_worker"
+      ],
+      "groups": [
+        "/org/team_a"
+      ]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Designer",
+      "email": "bob@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "task_worker"
+      ],
+      "groups": [
+        "/org/team_b"
+      ]
+    },
+    {
+      "username": "carol",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Carol",
+      "lastName": "Approver",
+      "email": "carol@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "task_worker"
+      ],
+      "groups": [
+        "/org/team_c"
+      ]
+    },
+    {
+      "username": "dana",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Dana",
+      "lastName": "Builder",
+      "email": "dana@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "workflow_designer"
+      ],
+      "groups": [
+        "/org/platform"
+      ]
+    },
+    {
+      "username": "erin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Erin",
+      "lastName": "Reviewer",
+      "email": "erin@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "change_approver"
+      ],
+      "groups": [
+        "/org/platform"
+      ]
+    },
+    {
+      "username": "admin.dev",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Admin",
+      "lastName": "Dev",
+      "email": "admin.dev@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "platform_admin"
+      ],
+      "groups": [
+        "/org/platform"
+      ]
+    }
+  ]
+}

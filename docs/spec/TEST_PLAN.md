@@ -1,7 +1,7 @@
 # TEST_PLAN
 
-**AI Dynamic Workflow Platform** · V0.2 (ฉบับร่าง) · 9 ธันวาคม 2569
-สถานะ: **[ข้อเสนอ]** · ยังไม่มีการรันทดสอบใด ๆ ตามแผนนี้ (Prototype เดิมมี Test ของตัวเองใน `test/pg.test.ts`)
+**AI Dynamic Workflow Platform** · V1.0 (ร่างเพื่ออนุมัติ) · 9 ธันวาคม 2569
+สถานะ: **[ข้อเสนอ]** สำหรับ Phase 2 ขึ้นไป · Phase 1 รันจริงแล้ว 69 Test (Prototype, POC-1 Engine รวม Chaos Test, POC-2 Dynamic UI, POC-3 AI Change Set) ใน CI ทุก PR — ดู `docs/poc/`
 
 ## 1. กลยุทธ์การทดสอบ
 

@@ -35,6 +35,11 @@ npm run typecheck
 npm test            # drops and recreates the public schema; refuses unless the DB name ends in _test
 ```
 
+## Dev/Test environment
+
+`docker compose up -d --wait` starts PostgreSQL, Keycloak (OIDC), S3-compatible storage and a mail catcher
+for local development only. See [`docs/dev-environment.md`](docs/dev-environment.md).
+
 ## Project specification
 
 The platform specification (Thai, V0.2) is in [`docs/spec/`](docs/spec/): start with

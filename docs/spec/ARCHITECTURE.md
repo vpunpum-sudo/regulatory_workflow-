@@ -1,6 +1,6 @@
 # ARCHITECTURE
 
-**AI Dynamic Workflow Platform** · V0.2 (ฉบับร่าง) · 9 ธันวาคม 2569
+**AI Dynamic Workflow Platform** · V1.0 (ร่างเพื่ออนุมัติ) · 9 ธันวาคม 2569
 สถานะ: แนวทาง A (D01), TypeScript (D02), PostgreSQL มาตรฐาน (D04), Expression Language (D14) **[อนุมัติ]** 9 ธ.ค. 2569 · รายละเอียดอื่นเป็น **[ข้อเสนอ]** เว้นแต่ระบุ [อนุมัติ] · ข้อมูล License ตรวจสอบเมื่อ 9 ธ.ค. 2569 (ดู §11 แหล่งอ้างอิง)
 
 ## 1. หลักการออกแบบ
@@ -220,6 +220,12 @@ sequenceDiagram
 
 ## 10. Architecture Decision Records (ADR) ที่ต้องเขียนใน Phase 1
 ADR-001 แนวทาง Engine (D01) · ADR-002 ภาษา Backend (D02) · ADR-003 Hosting (D03) · ADR-004 Supabase/Postgres (D04) · ADR-005 IdP (D05) · ADR-006 AI Provider (D06) · ADR-007 Expression Language (D14) · ADR-008 Tenant/Org Model (D09)
+
+## 10.1 สิ่งที่พิสูจน์แล้วใน Phase 1 (V1.0)
+- **Engine:** Token-based Execution บน PostgreSQL (`src/runtime/`), Command = 1 Transaction + Outbox Job, Lease + Fencing สำหรับ Worker, `ExecutionBackend` Interface + Conformance Suite (POC-1)
+- **Dynamic UI:** Server สร้าง Projection ต่อ Role และตรวจทุก Submit (`src/ui/`) — Client ไม่ใช่จุดบังคับสิทธิ์ (POC-2)
+- **AI Service:** AI Gateway เป็นทางเดียวไปยังโมเดล; AI ตอบเป็น Change Set ที่ผ่าน Validator ชุดเดียวกับการแก้ด้วยมือ; Publish ได้เฉพาะมนุษย์ผ่าน `approveAndPublish` (`src/ai/`, POC-3)
+- รายละเอียดและข้อจำกัด: `docs/poc/`, สรุป: `docs/PHASE-1-GATE.md`
 
 ## 11. แหล่งอ้างอิง (ตรวจ 9 ธ.ค. 2569)
 - Camunda 8 Licensing: https://docs.camunda.io/docs/reference/licenses/

@@ -37,3 +37,11 @@
 - ปัญหาค้าง / ความเสี่ยงใหม่: POC-3 Eval ยังไม่ได้รัน; Spec ยังไม่เป็น V1.0; R12 การตัดสินใจแบบเปลี่ยนได้ค้างนาน
 - การตัดสินใจที่รอ: อนุมัติ Conditional Go, Spec V1.0, บัญชี Anthropic Dev/Test (D06), ทีม/งบจริง (D12)
 - จุดเริ่มงานถัดไป: เมื่ออนุมัติ — ร่าง Spec V1.0 และเริ่ม Phase 2 (Engine production-grade, IAM, Builder, Task Inbox)
+
+## 2026-12-09 — Claude (AI), project thread "Build Phase 2 workflow platform"
+- Phase / งาน: Phase 2 เริ่ม — Spec V1.0 (ร่าง) และ Environment Dev/Test
+- สิ่งที่ทำ: ผู้ใช้อนุมัติ Conditional Go, ใช้สมมติฐานทีม/งบ (D12) ไปก่อน, ให้ร่าง Spec V1.0 และให้ Merge งานของ AI เองเมื่อ CI ผ่าน (รายงานภายหลัง); ปรับ Spec 9 ไฟล์เป็น V1.0 (ร่างเพื่ออนุมัติ) ให้ตรงกับผล POC; เพิ่ม Docker Compose (PostgreSQL 16, Keycloak 26.7.1 + Realm สังเคราะห์, SeaweedFS S3, Mailpit)
+- ไฟล์ที่แก้: `docs/spec/*.md`, `compose.yaml`, `dev/**`, `.env.example`, `docs/dev-environment.md`, README, `.github/workflows/ci.yml`
+- คำสั่งทดสอบที่รัน + ผลจริง: `docker compose up -d --wait` ทุก Service Healthy; `npm test` บน PostgreSQL ของ Compose → 69/69 ผ่าน; ขอ Token (bob) ได้ `sub`, `groups: [/org/team_b]`, `roles: [task_worker]`, `aud: workflow-api`; S3 PUT 200, อ่านแบบไม่ยืนยันตัวตน 403
+- ปัญหาค้าง: quay.io ถูกบล็อกในสภาพแวดล้อม AI จึงใช้ Image ของ Keycloak จาก Docker Hub (`keycloak/keycloak`)
+- จุดเริ่มงานถัดไป: Engine production-grade (Worker loop, graceful shutdown, metrics, property-based test)

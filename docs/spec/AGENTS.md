@@ -1,6 +1,6 @@
 # AGENTS
 
-**AI Dynamic Workflow Platform** · V0.2 (ฉบับร่าง) · 9 ธันวาคม 2569
+**AI Dynamic Workflow Platform** · V1.0 (ร่างเพื่ออนุมัติ) · 9 ธันวาคม 2569
 คู่มือสำหรับผู้พัฒนาและ AI Agent ทุกตัว (Claude, Codex หรืออื่น ๆ) ที่ทำงานกับโครงการนี้ — ใช้เพื่อให้ทำงานต่อได้แม้เปลี่ยน AI หรือ Session [อนุมัติ: Brief ข้อ 21, 23]
 
 ## 1. ก่อนเริ่มงานทุกครั้ง
@@ -53,9 +53,9 @@
 - แจ้งผู้ใช้: สิ่งที่เสร็จ, สิ่งที่ยังไม่เสร็จ, สิ่งที่ต้องตัดสินใจ
 
 ## 7. สถานะปัจจุบัน (9 ธ.ค. 2569)
-- Spec V0.2 อยู่ที่ `docs/spec/`; การตัดสินใจ D01–D15 อนุมัติแล้ว (D03, D05, D06, D10, D12 เป็นค่าเริ่มต้นที่เปลี่ยนได้) — ดู `docs/adr/`
+- Spec V1.0 (ร่างเพื่ออนุมัติ) อยู่ที่ `docs/spec/`; การตัดสินใจ D01–D15 อนุมัติแล้ว (D03, D05, D06, D10, D12 เป็นค่าเริ่มต้นที่เปลี่ยนได้) — ดู `docs/adr/`
 - **Phase 1 เริ่มแล้ว** (ผู้ใช้อนุญาต 9 ธ.ค. 2569): ADR-001..008, POC-1 Engine (`docs/poc/POC-1-engine.md`), POC-2 Dynamic UI (`docs/poc/POC-2-dynamic-ui.md`) และกลไก POC-3 AI Change Set (`docs/poc/POC-3-ai-changeset.md`) เสร็จ; การวัดผล POC-3 กับโมเดลจริง (≥ 80% ใน 20 ตัวอย่าง) ยังไม่ได้รัน เพราะยังไม่มี Credential สำหรับ Dev/Test
-- **Phase 1 Gate:** สรุปที่ `docs/PHASE-1-GATE.md` — เสนอ Conditional Go เข้า Phase 2 (รอผู้ใช้อนุมัติ); POC-3 Eval กับโมเดลจริงยกไปทำก่อน Phase 5
+- **Phase 1 ปิดแล้ว** (`docs/PHASE-1-GATE.md`): ผู้ใช้อนุมัติ Conditional Go — **Phase 2 เริ่มแล้ว** (9 ธ.ค. 2569); POC-3 Eval กับโมเดลจริงยกไปทำก่อน Phase 5
 - Runtime ใหม่อยู่ที่ `src/runtime/` + schema `rt`; Dynamic UI อยู่ที่ `src/ui/`; AI Gateway อยู่ที่ `src/ai/` (AI เสนอ Change Set เท่านั้น การ Publish ต้องผ่าน `approveAndPublish` โดยมนุษย์); Prototype เดิม `src/engine/` ยังอยู่เพื่ออ้างอิง จะเลิกใช้เมื่อ Runtime ครอบคลุมแทน
 - อนุญาตเฉพาะ Dev/Test; ห้าม Deploy, ห้ามเชื่อม Production, ห้ามใช้ Secret หรือข้อมูลจริง
 - Progress Log อยู่ที่ `docs/PROGRESS.md`

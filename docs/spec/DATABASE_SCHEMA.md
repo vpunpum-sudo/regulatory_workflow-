@@ -1,7 +1,12 @@
 # DATABASE_SCHEMA
 
-**AI Dynamic Workflow Platform** · V0.2 (ฉบับร่าง) · 9 ธันวาคม 2569
-สถานะ: **[ข้อเสนอ]** ทั้งหมด อิงแนวทาง A (PostgreSQL 16+) ใน ARCHITECTURE.md · เป็น Logical/Physical Model ระดับร่าง ยังไม่ใช่ Migration จริง
+**AI Dynamic Workflow Platform** · V1.0 (ร่างเพื่ออนุมัติ) · 9 ธันวาคม 2569
+สถานะ: Logical Model **[ข้อเสนอ]** อิงแนวทาง A (PostgreSQL 16+) · ส่วน Runtime สร้างจริงแล้วใน POC-1 (ดู §0)
+
+## 0. สิ่งที่สร้างจริงแล้ว (V1.0)
+- Migration จริงอยู่ที่ `db/migrations/` และรันด้วย `npm run migrate`; Schema `public` = Prototype เดิม, Schema `rt` = Runtime ของ POC-1 (definitions, instances, tokens, join_fired, tasks, jobs, incidents, events)
+- `rt` คือร่างแรกของ Schema `runtime` ใน §5: ใช้ Immutability Trigger และ Append-only Event ตามหลักการข้อ 2–3 แล้ว; ยังไม่มี `org_unit_id` และ `row_version` (ทำใน Phase 2 พร้อม IAM)
+- Phase 2 จะเพิ่ม Schema `iam`, `design` (Artifact/Version/Release, Screen Definition) และ `audit` เป็น Migration ใหม่ ไม่แก้ Migration เดิม
 
 ## 1. หลักการ
 1. **Definition กับ Runtime แยก Schema** (`design`, `runtime`, `iam`, `integration`, `audit`, `sim`)

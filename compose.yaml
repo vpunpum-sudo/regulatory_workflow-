@@ -1,0 +1,63 @@
+# Dev/Test environment only. Synthetic data, local ports, dev-only credentials.
+# Never point this at Production or put real secrets here (docs/spec/AGENTS.md §2).
+#   docker compose up -d        then   npm run migrate && npm test
+name: workflow-dev
+
+services:
+  postgres:
+    image: postgres:16.16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: workflow_test
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./dev/postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d workflow_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  keycloak:
+    # OIDC provider for Dev/Test (ADR-005). Production IdP is decided under D05.
+    image: keycloak/keycloak:26.7.1
+    command: ["start-dev", "--import-realm", "--health-enabled=true"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      KC_HTTP_PORT: "8080"
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8080}
+    ports: ["127.0.0.1:${KEYCLOAK_PORT:-8080}:8080"]
+    volumes:
+      - ./dev/keycloak/workflow-dev-realm.json:/opt/keycloak/data/import/workflow-dev-realm.json:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  objects:
+    # S3-compatible object storage for attachments (SeaweedFS, Apache-2.0).
+    image: chrislusf/seaweedfs:4.57
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
+    ports: ["127.0.0.1:${S3_PORT:-8333}:8333"]
+    volumes:
+      - objdata:/data
+      - ./dev/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+
+  mail:
+    # Captures outgoing email (notifications) so nothing is sent outside. UI on :8025.
+    image: axllent/mailpit:v1.34.1
+    ports: ["127.0.0.1:${SMTP_PORT:-1025}:1025", "127.0.0.1:${MAIL_UI_PORT:-8025}:8025"]
+
+volumes:
+  pgdata:
+  objdata:
