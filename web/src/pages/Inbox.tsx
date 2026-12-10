@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, ApiError, download, upload } from '../api';
+import { Annotator } from '../annotate/Annotator';
 import { ScreenRenderer, checkForm, collectForm, screenCss, type FileApi } from '../../../src/ui/renderer';
 import { useLocale } from '../locale';
 import { ComponentRegistry, type ComponentManifest } from '../../../src/ui/registry';
@@ -46,7 +47,7 @@ export function Inbox() {
   });
 
   return (
-    <div className="inbox">
+    <div className={`inbox${open ? ' has-open' : ''}`}>
       <section className="list">
         <div className="tabs">
           <button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}>คิวของทีม</button>
@@ -71,6 +72,7 @@ export function Inbox() {
         </ul>
       </section>
       <section className="detail">
+        {open && <button className="back-to-list" onClick={() => setOpen(null)}>← กลับไปที่รายการ</button>}
         {open ? <TaskDetail key={open.taskId} item={open} onDone={() => { setOpen(null); load(); }} act={act} /> : <p className="muted pad">เลือกงานจากรายการ</p>}
       </section>
       <style>{screenCss}</style>
@@ -94,6 +96,12 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
     list: () => api('GET', `/api/tasks/${item.taskId}/files`),
     upload: (field, file) => upload(`/api/tasks/${item.taskId}/files?field=${encodeURIComponent(field)}&name=${encodeURIComponent(file.name)}`, file),
     open: async (id) => URL.createObjectURL(await download(`/api/tasks/${item.taskId}/files/${id}`)),
+    renderViewer: (file, url, onClose) => (
+      <Annotator name={file.name} contentType={file.contentType} url={url} onClose={onClose} api={{
+        load: () => api('GET', `/api/tasks/${item.taskId}/files/${file.id}/annotations`),
+        save: (layer, baseVersion) => api('PUT', `/api/tasks/${item.taskId}/files/${file.id}/annotations`, { layer, baseVersion }),
+      }} />
+    ),
   }), [item.taskId]);
 
   const submit = async (form: HTMLFormElement) => {

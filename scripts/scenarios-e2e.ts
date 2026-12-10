@@ -215,12 +215,14 @@ try {
     await shot(carol.page, 'scenario-a-approve');
     // Team C opens the attachments in the viewer (bytes come through the API with the user's token).
     await carol.page.locator('.wf-files button.wf-link', { hasText: 'site-photo.png' }).click();
-    await carol.page.locator('.wf-viewer img').waitFor();
-    await carol.page.waitForFunction(() => (document.querySelector('.wf-viewer img') as HTMLImageElement | null)?.naturalWidth! > 0);
+    // The viewer draws each page (image or PDF) on a canvas under the annotation layer.
+    const drawn = () => carol.page.waitForFunction(() => (document.querySelector('.wf-viewer .ann-page canvas') as HTMLCanvasElement | null)?.width! > 0);
+    await drawn();
     await shot(carol.page, 'scenario-a-attachment-image');
     await carol.page.getByRole('button', { name: 'ปิด' }).click();
     await carol.page.locator('.wf-files button.wf-link', { hasText: 'quote.pdf' }).click();
-    await carol.page.locator('.wf-viewer iframe').waitFor();
+    await drawn();
+    await carol.page.locator('.wf-viewer .ann-page[data-page="1"]').waitFor();
     await carol.page.getByRole('button', { name: 'ปิด' }).click();
     step('carol viewed the photo and the PDF attached by team A');
     await doTask(carol.page, 'scenario_a', 'c_approve', { 'c_approve.decision': 'approved' }, 'บันทึกผลการพิจารณา');

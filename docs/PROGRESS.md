@@ -327,3 +327,13 @@
   - `test/iam/audit-chain.test.ts` 3/3 ผ่าน
   - `scripts/ops-e2e.ts` 7 ขั้น ผ่าน
 - จุดเริ่มงานถัดไป: 1d Org Unit Data Scope (AT-31)
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 30)
+- Phase / งาน: Phase 6 งาน 1e: Annotation (AT-35) และมือถือ (AT-36)
+- สิ่งที่ทำ:
+  - ชั้นหมายเหตุบน PDF/รูปแยกจากไฟล์ (`020_annotations.sql`) และหน้าต่าง Annotator (pdfjs-dist)
+  - คิวงานบนมือถือแสดงรายการหรือแสดงงานอย่างใดอย่างหนึ่ง (`docs/phase6/04-annotation-mobile.md`)
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `test/files/files-api.test.ts` 4/4 ผ่าน
+  - `scripts/annotate-mobile-e2e.ts` 5 ขั้น ผ่าน (รอบแรกพบหน้าคิวงานบีบกันบนมือถือ แก้แล้ว)
+- การตัดสินใจที่รอ: วิธีที่หน่วยงานที่สองใช้ Template (AT-31)

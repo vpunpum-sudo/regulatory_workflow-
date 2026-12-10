@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
@@ -26,6 +27,7 @@ const users: Record<string, { groups: string[]; roles: string[] }> = {
   alice: { groups: ['/org/team_a'], roles: ['task_worker'] },
   anna: { groups: ['/org/team_a'], roles: ['task_worker'] },
   bob: { groups: ['/org/team_b'], roles: ['task_worker'] },
+  bea: { groups: ['/org/team_b'], roles: ['task_worker'] },
   carol: { groups: ['/org/team_c'], roles: ['task_worker'] },
   dana: { groups: ['/org/platform'], roles: ['workflow_designer'] },
   erin: { groups: ['/org/platform'], roles: ['change_approver'] },
@@ -163,6 +165,49 @@ test('attachments: upload rules, submission check, who may read', async () => {
   assert.equal((await call(null, 'GET', `/api/tasks/${b.taskId}/files/${pdf.body.id}`)).status, 401, 'no token');
   const audit = (await db.query(`SELECT action, count(*)::int AS n FROM audit.log WHERE resource_type = 'file' GROUP BY action ORDER BY action`)).rows;
   assert.deepEqual(audit, [{ action: 'file.read', n: 2 }, { action: 'file.upload', n: 2 }]);
+});
+
+test('AT-35: annotations are a layer beside the file; the file keeps its hash', async () => {
+  const b = (await call('bob', 'GET', '/api/tasks?view=team')).body.find((t: any) => t.nodeId === 'b_rev');
+  const [pdf] = (await call('bob', 'GET', `/api/tasks/${b.taskId}/files`)).body;
+  const url = `/api/tasks/${b.taskId}/files/${pdf.id}/annotations`;
+  const hashOf = async () => createHash('sha256').update((await call('bob', 'GET', `/api/tasks/${b.taskId}/files/${pdf.id}`)).body).digest('hex');
+  const before = await hashOf();
+  const layer = { pages: [{ page: 1, shapes: [
+    { type: 'rect', x: 0.1, y: 0.2, w: 0.3, h: 0.1, color: '#d32f2f' },
+    { type: 'line', points: [0.1, 0.1, 0.5, 0.5, 0.6, 0.4] },
+    { type: 'text', x: 0.4, y: 0.6, text: 'แนวสายผ่านถนนตรงนี้' },
+    { type: 'highlight', x: 0, y: 0.9, w: 1, h: 0.05 },
+  ] }] };
+
+  assert.deepEqual((await call('bob', 'GET', url)).body, { layers: [], canAnnotate: false });
+  assert.equal((await call('bob', 'PUT', url, { layer, baseVersion: 0 })).status, 403, 'claim first');
+  assert.equal((await call('bob', 'POST', `/api/tasks/${b.taskId}/claim`)).status, 200);
+  assert.equal((await call('bob', 'PUT', url, { layer: { pages: [{ page: 1, shapes: [{ type: 'rect', x: 2, y: 0, w: 1, h: 1 }] }] }, baseVersion: 0 })).status, 422);
+  assert.equal((await call('bob', 'PUT', url, { layer: { pages: [{ page: 1, shapes: [{ type: 'script', src: 'x' }] }] }, baseVersion: 0 })).status, 422);
+  const saved = await call('bob', 'PUT', url, { layer, baseVersion: 0 });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.version, 1);
+  assert.equal((await call('bob', 'PUT', url, { layer, baseVersion: 0 })).status, 409, 'saved from a stale copy');
+  const moved = { pages: [{ page: 1, shapes: [{ ...layer.pages[0]!.shapes[0]!, x: 0.15 }] }] };
+  assert.equal((await call('bob', 'PUT', url, { layer: moved, baseVersion: 1 })).body.version, 2);
+
+  // Opened again: the latest layer shows, with who drew it; the file itself is the same bytes.
+  const again = (await call('bob', 'GET', url)).body;
+  assert.equal(again.canAnnotate, true);
+  assert.deepEqual(again.layers.map((l: any) => [l.nodeId, l.version, l.author, l.editable, l.layer.pages[0].shapes[0].x]), [['b_rev', 2, 'bob', true, 0.15]]);
+  assert.equal(await hashOf(), before, 'the original is unchanged');
+  assert.equal((await db.query('SELECT sha256 FROM files.objects WHERE id = $1', [pdf.id])).rows[0].sha256, before);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM files.annotations WHERE file_id = $1', [pdf.id])).rows[0].n, 2, 'every version kept');
+  await assert.rejects(db.query('UPDATE files.annotations SET layer = $1', [{ pages: [] }]), /immutable/);
+
+  // A teammate may read the layer, but not draw on bob's task; another team sees nothing.
+  const bea = (await call('bea', 'GET', url)).body;
+  assert.deepEqual([bea.canAnnotate, bea.layers[0].editable], [false, false]);
+  assert.equal((await call('bea', 'PUT', url, { layer, baseVersion: 2 })).status, 403);
+  assert.equal((await call('carol', 'GET', url)).status, 403);
+  const audit = (await db.query(`SELECT count(*)::int AS n FROM audit.log WHERE action = 'file.annotate' AND resource_id = $1`, [pdf.id])).rows[0].n;
+  assert.equal(audit, 2);
 });
 
 test('S3Store round trip against the Dev/Test object store (SeaweedFS)', async () => {

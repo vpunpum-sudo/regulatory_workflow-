@@ -44,14 +44,15 @@
 | AT-32 | Secret ไม่รั่ว | ผ่าน | `test/integration/gateway.test.ts` "AT-32: no secret value in any API response or stored row" (กวาดทุกตาราง), masked call log; AI redaction ใน `test/api/ai-api.test.ts` | Log ของ Process ตรวจในงาน 5 (Observability) |
 | AT-33 | Webhook Replay | ผ่าน | `test/integration/webhook.test.ts` "…replay protection", "repeats change nothing" | |
 | AT-34 | Backup/Restore | ยังไม่มี | | Phase 6 งาน 4 (DR Drill) |
-| AT-35 | Annotation ไม่ทำลายต้นฉบับ | ยังไม่มี | | ยังไม่มี Component Annotation (D07 อนุมัติให้อยู่ใน MVP) |
-| AT-36 | Mobile | ยังไม่มี | | ยังไม่มี E2E บนขนาดจอมือถือ |
+| AT-35 | Annotation ไม่ทำลายต้นฉบับ | ผ่าน | `test/files/files-api.test.ts` "AT-35", `scripts/annotate-mobile-e2e.ts` (วาดบน PDF, เปิดใหม่, Hash เดิม) | |
+| AT-36 | Mobile | ผ่าน | `scripts/annotate-mobile-e2e.ts` (Scenario A บน Pixel 7, แผนที่แจ้งว่าใช้บนมือถือไม่ได้) | |
 
 ## สรุป
 - เริ่มต้น: ผ่าน 24 ข้อ, ผ่านบางส่วน 8 ข้อ, ยังไม่มี 4 ข้อ (รวม 36)
 - หลังรอบ 1a (AT-04, 15, 29, 32): ผ่าน 28, ผ่านบางส่วน 4, ยังไม่มี 4
 - หลังรอบ 1b (AT-11, 14, 17): ผ่าน 31, ผ่านบางส่วน 1 (AT-30), ยังไม่มี 4 (AT-31, 34, 35, 36)
 - หลังรอบ 1c (AT-30): ผ่าน 32, ยังไม่มี 4
+- หลังรอบ 1e (AT-35, 36): ผ่าน 34, ยังไม่มี 2 (AT-31 รอคำตอบเรื่องวิธีใช้ Template, AT-34 อยู่ในงาน 4)
 - ข้อที่ต้องสร้างฟีเจอร์เพิ่ม (อยู่ใน Spec อยู่แล้ว ไม่ใช่ขยาย Scope):
   1. Operations API + หน้าจอ: รายการ Instance, Suspend / Resume / Cancel, Incident Retry / Skip / Cancel พร้อมเหตุผล, SLA เตือนก่อนครบ + Dashboard (AT-11, 14, 17)
   2. Audit Hash Chain + ตัวตรวจ (AT-30)
