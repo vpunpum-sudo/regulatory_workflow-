@@ -1,5 +1,9 @@
 # 13 · Deploy บน Cloudflare (Worker + Container + Supabase + R2 + Access)
 
+> **สถานะ deploy ปัจจุบัน (แผน Workers Free):** `wrangler.jsonc` deploy เฉพาะหน้าเว็บ (static assets) โดยไม่มีค่าใช้จ่ายและไม่ใช้ secret ส่วน `/api` ตอบ 503 ระบบเต็ม (API ใน Container + cron + R2) อยู่ใน `wrangler.container.jsonc` และต้องใช้แผน Workers Paid: `npx wrangler deploy -c wrangler.container.jsonc`
+>
+> **ทำไมรัน API บน Workers Free ตรงๆ ไม่ได้:** (1) Ajv สร้างโค้ดด้วย `new Function` ซึ่ง Workers ห้าม (2) Free จำกัด CPU 10 ms ต่อคำขอ ไม่พอสำหรับ engine/validation (3) จำกัด 50 subrequest ต่อคำขอ (4) cron ถูกจำกัด CPU เท่ากัน ทางเลือกที่ไม่เสียเงินคือรัน API ที่อื่น (เช่น เครื่องของตัวเอง) แล้วให้เว็บชี้มา
+
 สถานะ: โค้ดและไฟล์ตั้งค่าพร้อมแล้ว **ยังต้องมีค่าจริง 5 อย่างจากเจ้าของระบบ** ก่อนใช้งานได้ ถ้ายังไม่ตั้ง ทุก `/api` ตอบ 503 (ปิดไว้ก่อน ไม่เปิดให้ใครเข้า)
 
 ## สถาปัตยกรรม
