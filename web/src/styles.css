@@ -69,3 +69,5 @@ button.link { background: none; border: none; color: #b42318; padding: 0; cursor
 .lineage td, .lineage th { font-size: 13px; vertical-align: top; }
 .rule { min-width: 0; } .rule input, .rule select, .rule textarea { width: 100%; box-sizing: border-box; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.history { margin: 4px 0 12px; background: #fafbfc; } .history td, .history th { font-size: 13px; }
+label.stack { display: flex; flex-direction: column; gap: 4px; flex: 1; font-size: 13px; } label.stack textarea { font-family: ui-monospace, monospace; }

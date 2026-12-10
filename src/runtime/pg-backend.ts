@@ -4,7 +4,7 @@ import { ConflictError, NotFoundError, ValidationError, pgCode } from '../engine
 import { onceForKey } from '../engine/idempotency.js';
 import { MappingError, applyMapping, buildInput, getPath } from '../data/mapping.js';
 import { run } from '../data/expression.js';
-import type { ExecutionBackend, ExecutionWorker, HandlerRegistry, ServiceHandler } from './backend.js';
+import type { ExecutionBackend, ExecutionWorker, HandlerRegistry, MigrationResult, MigrationSpec, ServiceHandler } from './backend.js';
 import { BusinessCalendar, THAI_OFFICE_HOURS } from './calendar.js';
 import { systemClock, type Clock } from './clock.js';
 import { incoming, nextEdges, node as nodeOf, validateGraph } from './definition.js';
@@ -174,6 +174,76 @@ export class PgExecutionBackend implements ExecutionBackend {
         return delivered;
       }),
     );
+  }
+
+  async migrate(instanceId: string, plan: MigrationSpec, actor: string, opts: { dryRun?: boolean; ref?: Record<string, unknown> } = {}): Promise<MigrationResult> {
+    return withTransaction(this.db, async (tx) => {
+      const inst = await this.lock(tx, instanceId);
+      const result: MigrationResult = { instanceId, fromDefinitionId: inst.definitionId, toDefinitionId: plan.toDefinitionId, moves: [], writes: [], problems: [], migrated: false };
+      const problems = result.problems;
+      const target = await tx.query<{ key: string; status: string; graph: WorkflowGraph }>('SELECT key, status, graph FROM rt.definitions WHERE id = $1', [plan.toDefinitionId]);
+      const from = await tx.query<{ key: string }>('SELECT key FROM rt.definitions WHERE id = $1', [inst.definitionId]);
+      const to = target.rows[0];
+      if (!to || to.status !== 'published') problems.push('ไม่พบเวอร์ชันปลายทางที่เผยแพร่แล้ว');
+      else if (to.key !== from.rows[0]!.key) problems.push('เวอร์ชันปลายทางเป็นของ Workflow อื่น');
+      if (plan.toDefinitionId === inst.definitionId) problems.push('งานนี้อยู่บนเวอร์ชันปลายทางแล้ว');
+      if (inst.status !== 'running' && inst.status !== 'suspended') problems.push(`งานนี้${inst.status === 'completed' ? 'เสร็จแล้ว' : `อยู่ในสถานะ ${inst.status}`}`);
+      if (problems.length || !to) return result;
+
+      const tokens = await tx.query<{ id: string; node_id: string; status: string; fork_path: string[] }>(
+        `SELECT id, node_id, status, fork_path FROM rt.tokens WHERE instance_id = $1 AND status IN ('active', 'waiting') ORDER BY created_at`, [instanceId]);
+      const jobs = await tx.query<{ node_id: string; kind: string }>(
+        `SELECT node_id, kind FROM rt.jobs WHERE instance_id = $1 AND status IN ('pending', 'running') AND kind <> 'sla'`, [instanceId]);
+      for (const j of jobs.rows) problems.push(`ขั้นตอน ${j.node_id} กำลังทำงานอัตโนมัติ (${j.kind}) รอให้เสร็จก่อน`);
+      for (const t of tokens.rows) {
+        const old = inst.graph.nodes.find((n) => n.id === t.node_id);
+        const toId = plan.nodeMap?.[t.node_id] ?? t.node_id;
+        const next = to.graph.nodes.find((n) => n.id === toId);
+        if (t.fork_path.length) { problems.push(`ขั้นตอน ${t.node_id} อยู่ในสาขาขนาน ยังย้ายทีละรายการไม่ได้`); continue; }
+        if (!old || (old.type !== 'task' && old.type !== 'wait')) { problems.push(`ขั้นตอน ${t.node_id} ไม่ใช่งานของคนหรือการรอเหตุการณ์`); continue; }
+        if (!next) { problems.push(`ขั้นตอน ${t.node_id} ไม่มีในเวอร์ชันใหม่ ต้องระบุใน Node Map ว่าย้ายไปที่ใด`); continue; }
+        if (next.type !== old.type) { problems.push(`ขั้นตอน ${t.node_id} (${old.type}) ย้ายไป ${toId} (${next.type}) ไม่ได้ ชนิดต่างกัน`); continue; }
+        if (old.type === 'wait' && next.type === 'wait' && old.event !== next.event) { problems.push(`ขั้นตอน ${t.node_id} รอเหตุการณ์ ${old.event} แต่ ${toId} รอ ${next.event}`); continue; }
+        result.moves.push({ from: t.node_id, to: toId, kind: old.type });
+      }
+      if (!tokens.rowCount) problems.push('งานนี้ไม่มีขั้นตอนที่ค้างอยู่');
+      let data = inst.data;
+      if (plan.transform?.length) {
+        try {
+          const r = applyMapping(plan.transform as never, inst.data);
+          data = r.data;
+          result.writes = r.writes.map((w) => ({ path: w.path, old: w.old, value: w.value }));
+        } catch (err) {
+          if (!(err instanceof MappingError)) throw err;
+          problems.push(`แปลงข้อมูลไม่ได้: ${err.message}`);
+        }
+      }
+      if (problems.length || opts.dryRun) return result;
+
+      for (const t of tokens.rows) {
+        const toId = plan.nodeMap?.[t.node_id] ?? t.node_id;
+        if (toId === t.node_id) continue;
+        await tx.query('UPDATE rt.tokens SET node_id = $2 WHERE id = $1', [t.id, toId]);
+        const next = to.graph.nodes.find((n) => n.id === toId);
+        const team = next?.type === 'task' ? next.assignee : null;
+        await tx.query(`UPDATE rt.tasks SET node_id = $2, assignee_team = coalesce($3, assignee_team) WHERE token_id = $1 AND status = 'open'`, [t.id, toId, team]);
+        await tx.query(`UPDATE rt.jobs SET node_id = $2 WHERE token_id = $1 AND status = 'pending'`, [t.id, toId]);
+        await tx.query('UPDATE rt.event_waits SET node_id = $2 WHERE token_id = $1', [t.id, toId]);
+      }
+      for (const w of result.writes) {
+        await tx.query(
+          `INSERT INTO rt.instance_data_history (instance_id, path, old_value, new_value, node_id, actor) VALUES ($1, $2, $3, $4, 'migration', $5)`,
+          [instanceId, w.path, JSON.stringify(w.old), JSON.stringify(w.value), actor]);
+      }
+      await tx.query('UPDATE rt.instances SET definition_id = $2, data = $3, row_version = row_version + 1 WHERE id = $1',
+        [instanceId, plan.toDefinitionId, JSON.stringify(data)]);
+      await this.event(tx, instanceId, 'instance.migrated', null, actor, {
+        fromDefinitionId: inst.definitionId, toDefinitionId: plan.toDefinitionId, moves: result.moves, paths: result.writes.map((w) => w.path), ...(opts.ref ?? {}),
+      });
+      await this.project(tx, { ...inst, definitionId: plan.toDefinitionId, data, graph: to.graph });
+      result.migrated = true;
+      return result;
+    });
   }
 
   async cancel(instanceId: string, actor: string, reason: string) {

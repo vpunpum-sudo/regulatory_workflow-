@@ -100,8 +100,36 @@ export class ArtifactService {
     });
   }
 
-  /** Starts a new draft from the latest published version. */
-  async newDraft(p: Principal, kind: ArtifactKind, key: string): Promise<VersionView> {
+  /**
+   * Rollback (AT-23): a new draft whose content is an earlier published version. It goes through
+   * review like any change; the versions in between stay as they were.
+   */
+  async rollback(p: Principal, kind: ArtifactKind, key: string, toVersion: number): Promise<VersionView> {
+    if (!Number.isInteger(toVersion) || toVersion < 1) throw new ValidationError('toVersion must be a version number');
+    return this.newDraft(p, kind, key, toVersion);
+  }
+
+  /** Every version of an artifact, newest first, with its change request, release and live work. */
+  async history(p: Principal, kind: ArtifactKind, key: string) {
+    await this.policy.enforce(p, 'workflow.read', { type: kind, id: key });
+    const { rows } = await this.db.query(
+      `SELECT v.id, v.version, v.status, v.created_at, cu.username AS created_by, v.published_at, pu.username AS published_by,
+              b.version AS based_on, c.title, c.source, r.release_no,
+              (SELECT count(*)::int FROM rt.instances i WHERE i.definition_id = r.runtime_definition_id AND i.status IN ('running', 'suspended')) AS active_instances
+         FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+         JOIN iam.users cu ON cu.id = v.created_by
+         LEFT JOIN iam.users pu ON pu.id = v.published_by
+         LEFT JOIN design.artifact_versions b ON b.id = v.based_on_version_id
+         LEFT JOIN LATERAL (SELECT id, title, source FROM design.change_requests WHERE artifact_version_id = v.id ORDER BY created_at DESC LIMIT 1) c ON true
+         LEFT JOIN design.releases r ON r.change_request_id = c.id
+        WHERE a.kind = $1 AND a.key = $2 ORDER BY v.version DESC`,
+      [kind, key]);
+    if (!rows.length) throw new NotFoundError(`${kind} "${key}" not found`);
+    return rows;
+  }
+
+  /** Starts a new draft from the latest published version, or from an earlier published one (rollback). */
+  async newDraft(p: Principal, kind: ArtifactKind, key: string, fromVersion?: number): Promise<VersionView> {
     await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key });
     return withTransaction(this.db, async (tx) => {
       const latest = await tx.query<{ artifact_id: string; id: string; version: number; body: WorkflowBody | ScreenBody }>(
@@ -113,13 +141,16 @@ export class ArtifactService {
       const open = await tx.query(`SELECT 1 FROM design.artifact_versions WHERE artifact_id = $1 AND status IN ('draft', 'in_review')`, [latest.rows[0]!.artifact_id]);
       if (open.rowCount) throw new ConflictError(`${kind} "${key}" already has a draft or a version in review`);
       const pub = await tx.query<{ id: string; body: WorkflowBody | ScreenBody }>(
-        `SELECT id, body FROM design.artifact_versions WHERE artifact_id = $1 AND status = 'published' ORDER BY version DESC LIMIT 1`,
-        [latest.rows[0]!.artifact_id],
+        fromVersion === undefined
+          ? `SELECT id, body FROM design.artifact_versions WHERE artifact_id = $1 AND status = 'published' ORDER BY version DESC LIMIT 1`
+          : `SELECT id, body FROM design.artifact_versions WHERE artifact_id = $1 AND version = $2 AND status IN ('published', 'archived')`,
+        fromVersion === undefined ? [latest.rows[0]!.artifact_id] : [latest.rows[0]!.artifact_id, fromVersion],
       );
+      if (fromVersion !== undefined && !pub.rowCount) throw new ValidationError(`version ${fromVersion} was never published; only published versions can be rolled back to`);
       const base = pub.rows[0] ?? latest.rows[0]!;
       await this.lock(tx, latest.rows[0]!.artifact_id, p.userId);
       const v = await this.insertVersion(tx, latest.rows[0]!.artifact_id, latest.rows[0]!.version + 1, base.body, base.id, p.userId);
-      await audit(tx, p, 'artifact.new_draft', kind, v.id, { key, version: v.version, basedOn: base.id });
+      await audit(tx, p, fromVersion === undefined ? 'artifact.new_draft' : 'artifact.rollback', kind, v.id, { key, version: v.version, basedOn: base.id, ...(fromVersion !== undefined ? { toVersion: fromVersion } : {}) });
       return v;
     });
   }

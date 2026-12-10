@@ -132,6 +132,51 @@ describe('Publishing a workflow with its screens', () => {
     assert.equal(d3.version, 3);
   });
 
+  test('work started on V1 finishes on V1 after V2 is published; rollback makes V3 = V1 and leaves V2 as it was (AT-21, AT-23)', async () => {
+    const graph = (label: string) => ({
+      nodes: [{ id: 'start', type: 'start' }, { id: 't', type: 'task', label, assignee: 'team_a' }, { id: 'end', type: 'end' }],
+      edges: [{ id: 'e1', from: 'start', to: 't' }, { id: 'e2', from: 't', to: 'end' }],
+    }) as WorkflowBody['graph'];
+    const v1 = await svc.create(people.dana!, 'workflow', 'versions', 'เวอร์ชัน', 'platform', { graph: graph('รับเรื่อง') });
+    const r1 = await svc.review(people.erin!, await svc.submit(people.dana!, v1.id, 'v1'), 'approve');
+    const old = await backend.start(r1.definitionId!, {}, 'alice');
+
+    const d2 = await svc.newDraft(people.dana!, 'workflow', 'versions');
+    await svc.saveDraft(people.dana!, d2.id, { graph: graph('รับเรื่อง (ใหม่)') }, d2.rowVersion);
+    const r2 = await svc.review(people.erin!, await svc.submit(people.dana!, d2.id, 'v2'), 'approve');
+    assert.notEqual(r2.definitionId, r1.definitionId);
+    const fresh = await backend.start(r2.definitionId!, {}, 'alice');
+    const def = async (id: string) => (await db.query('SELECT definition_id FROM rt.instances WHERE id = $1', [id])).rows[0].definition_id;
+    assert.equal(await def(old.id), r1.definitionId, 'the running instance stays on V1');
+    assert.equal(await def(fresh.id), r2.definitionId);
+    const t = (await backend.listTasks(old.id))[0]!;
+    await backend.completeTask(t.id, 'alice', {});
+    assert.equal((await backend.getInstance(old.id)).status, 'completed', 'and finishes on V1');
+
+    // A version that was never published cannot be a rollback target.
+    const d3 = await svc.newDraft(people.dana!, 'workflow', 'versions');
+    await svc.review(people.erin!, await svc.submit(people.dana!, d3.id, 'v3'), 'reject', 'ไม่ใช้');
+    await assert.rejects(svc.rollback(people.dana!, 'workflow', 'versions', 3), /never published/);
+
+    const back = await svc.rollback(people.dana!, 'workflow', 'versions', 1);
+    assert.equal(back.version, 4);
+    assert.deepEqual(back.body, v1.body, 'V4 has V1\'s content');
+    const cr = await svc.submit(people.dana!, back.id, 'ย้อนกลับเป็น v1');
+    await assert.rejects(svc.review(people.dana!, cr, 'approve'), 'the author cannot approve their own rollback (AT-28)');
+    const r4 = await svc.review(people.erin!, cr, 'approve');
+    assert.ok(r4.releaseId);
+    const v2 = await svc.get(d2.id);
+    assert.equal(v2.status, 'archived');
+    assert.equal(((v2.body as WorkflowBody).graph.nodes[1] as { label?: string }).label, 'รับเรื่อง (ใหม่)', 'V2 is unchanged');
+
+    const h = await svc.history(people.dana!, 'workflow', 'versions');
+    assert.deepEqual(h.map((x: any) => [x.version, x.status, x.release_no, x.based_on, x.active_instances]), [
+      [4, 'published', 3, 1, 0], [3, 'rejected', null, 2, 0], [2, 'archived', 2, 1, 1], [1, 'archived', 1, null, 0],
+    ]);
+    const log = await db.query(`SELECT data FROM audit.log WHERE action = 'artifact.rollback' AND resource_id = $1`, [back.id]);
+    assert.equal(log.rows[0].data.toVersion, 1);
+  });
+
   test('export and import round-trip; a tampered file is refused', async () => {
     const pub = (await db.query(`SELECT v.id FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id WHERE a.key = 'scr_request' AND v.status = 'published'`)).rows[0].id;
     const file = await svc.export(people.erin!, pub);
@@ -147,6 +192,6 @@ describe('Publishing a workflow with its screens', () => {
   test('every change is in the audit log', async () => {
     const { rows } = await db.query(`SELECT action, count(*)::int AS n FROM audit.log WHERE action LIKE 'artifact.%' OR action LIKE 'change.%' GROUP BY action ORDER BY action`);
     const byAction = Object.fromEntries(rows.map((r) => [r.action, r.n]));
-    assert.ok(byAction['artifact.create'] >= 4 && byAction['change.publish'] >= 4 && byAction['change.reject'] === 1, JSON.stringify(byAction));
+    assert.ok(byAction['artifact.create'] >= 4 && byAction['change.publish'] >= 4 && byAction['change.reject'] === 2 && byAction['artifact.rollback'] === 1, JSON.stringify(byAction));
   });
 });

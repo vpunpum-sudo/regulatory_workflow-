@@ -14,6 +14,7 @@ import { describeDiff, diffGraphs } from '../ai/changeset.js';
 import { MAX_UPLOAD_BYTES, type FileService } from '../files/service.js';
 import type { IntegrationService } from '../integration/service.js';
 import { SignatureError, type InboundWebhooks } from '../integration/inbound.js';
+import type { MigrationService } from '../design/migration.js';
 import type { DataService } from '../data/service.js';
 
 /**
@@ -34,6 +35,7 @@ export interface ApiDeps {
   data?: DataService;
   integration?: IntegrationService;
   webhooks?: InboundWebhooks;
+  migrations?: MigrationService;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -214,6 +216,8 @@ export function createApi(deps: ApiDeps): Server {
     route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), str(body, 'key'), str(body, 'name'), str(body, 'ownerTeam'), obj(body, 'body') as never));
     route('POST', '/api/artifacts/import', async ({ p, body }) => a.import(p, obj(body, 'file') as unknown as ExportedVersion, str(body, 'ownerTeam')));
     route('POST', '/api/artifacts/:kind/:key/drafts', async ({ p, params }) => a.newDraft(p, kind(params.kind), params.key!));
+    route('POST', '/api/artifacts/:kind/:key/rollback', async ({ p, params, body }) => a.rollback(p, kind(params.kind), params.key!, Number(body?.toVersion)));
+    route('GET', '/api/artifacts/:kind/:key/history', async ({ p, params }) => a.history(p, kind(params.kind), params.key!));
     route('GET', '/api/versions/:id', async ({ p, params }) => {
       const v = await a.get(params.id!);
       await policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
@@ -265,6 +269,22 @@ export function createApi(deps: ApiDeps): Server {
       if (d !== 'approve' && d !== 'reject') throw new ValidationError('decision must be approve or reject');
       return a.review(p, params.id!, d, typeof body?.comment === 'string' ? body.comment : undefined);
     });
+  }
+
+  const mig = deps.migrations;
+  if (mig) {
+    route('GET', '/api/migrations', async ({ p, query }) => mig.plans(p, query.get('workflow') ?? undefined));
+    route('POST', '/api/migrations', async ({ p, body }) => mig.create(p, {
+      workflow: str(body, 'workflow'), fromRelease: Number(body?.fromRelease), toRelease: Number(body?.toRelease),
+      nodeMap: body?.nodeMap ?? undefined, transform: body?.transform ?? undefined, note: opt(body, 'note') ?? undefined,
+    }));
+    route('GET', '/api/migrations/:id/simulate', async ({ p, params }) => mig.simulate(p, params.id!));
+    route('POST', '/api/migrations/:id/review', async ({ p, params, body }) => {
+      const d = body?.decision;
+      if (d !== 'approve' && d !== 'reject') throw new ValidationError('decision must be approve or reject');
+      return mig.review(p, params.id!, d, typeof body?.comment === 'string' ? body.comment : undefined);
+    });
+    route('POST', '/api/migrations/:id/instances/:instanceId', async ({ p, params }) => mig.migrate(p, params.id!, params.instanceId!));
   }
 
   async function principal(req: IncomingMessage): Promise<Principal> {
