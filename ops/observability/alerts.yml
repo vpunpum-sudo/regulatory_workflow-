@@ -1,0 +1,105 @@
+# Alert rules (Prometheus). Dev/Test examples: thresholds follow the assumed NFR values (D10) and
+# are changed when the organization confirms its own. Every alert names the runbook section
+# (docs/phase6/10-runbook.md) that says what to check and do.
+# Scrape: API on :9465 (job "workflow-api"), Worker on :9464 (job "workflow-worker"); both are
+# internal ports, not exposed to users.
+groups:
+  - name: workflow-availability
+    rules:
+      - alert: WorkflowApiDown
+        expr: up{job="workflow-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "API ไม่ตอบ /metrics เกิน 2 นาที"
+          runbook: "docs/phase6/10-runbook.md#api-ไม่ตอบ"
+      - alert: WorkflowWorkerDown
+        expr: up{job="workflow-worker"} == 0 or workflow_worker_up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Worker หยุด: งานตั้งเวลา, SLA, อีเมล และการผนึก Audit จะค้าง"
+          runbook: "docs/phase6/10-runbook.md#worker-หยุดหรือคิวงานค้าง"
+      - alert: WorkflowDatabasePoolWaiting
+        expr: workflow_db_pool_connections{state="waiting"} > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "มีคำขอรอ Connection ฐานข้อมูลเกิน 5 นาที"
+          runbook: "docs/phase6/10-runbook.md#ฐานข้อมูลช้าหรือเต็ม"
+  - name: workflow-performance
+    rules:
+      - alert: WorkflowApiErrors
+        expr: sum(rate(workflow_api_requests_total{status=~"5.."}[5m])) / sum(rate(workflow_api_requests_total[5m])) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "คำขอ API ผิดพลาด (5xx) เกิน 2%"
+          runbook: "docs/phase6/10-runbook.md#api-ผิดพลาดหรือช้า"
+      - alert: WorkflowApiSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(workflow_api_request_duration_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "API p95 เกิน 500 ms (NFR-03)"
+          runbook: "docs/phase6/10-runbook.md#api-ผิดพลาดหรือช้า"
+  - name: workflow-security
+    rules:
+      - alert: WorkflowSignInFailuresSpike
+        expr: rate(workflow_api_unauthenticated_total[5m]) > 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "มีคำขอที่ไม่ผ่านการยืนยันตัวตนมากผิดปกติ (อาจเป็นการเดารหัสหรือ Token หมดอายุพร้อมกัน)"
+          runbook: "docs/phase6/10-runbook.md#คำขอถูกปฏิเสธมากผิดปกติ"
+      - alert: WorkflowRateLimited
+        expr: rate(workflow_api_rate_limited_total[5m]) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "มีผู้ใช้หรือที่อยู่ถูกจำกัดอัตราต่อเนื่อง"
+          runbook: "docs/phase6/10-runbook.md#คำขอถูกปฏิเสธมากผิดปกติ"
+      - alert: WorkflowAuditNotSealed
+        expr: workflow_audit_unsealed_oldest_seconds > 600
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Audit Log มีแถวที่ยังไม่ถูกผนึกเข้า Hash Chain เกิน 10 นาที (ผู้ผนึกใน Worker หยุด)"
+          runbook: "docs/phase6/10-runbook.md#audit-ไม่ถูกผนึก"
+  - name: workflow-work-flow
+    rules:
+      - alert: WorkflowJobsBacklog
+        expr: workflow_jobs_overdue_seconds > 120
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "มี Job ที่ถึงเวลาแล้วรอเกิน 2 นาที (Worker ตามไม่ทัน)"
+          runbook: "docs/phase6/10-runbook.md#worker-หยุดหรือคิวงานค้าง"
+      - alert: WorkflowDeadJobs
+        expr: workflow_jobs{status="dead"} > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "มี Job ที่ลองครบแล้วยังล้มเหลว (ควรมีข้อขัดข้องให้ Process Owner)"
+          runbook: "docs/phase6/10-runbook.md#ข้อขัดข้องค้างนาน"
+      - alert: WorkflowIncidentWaiting
+        expr: workflow_incident_oldest_seconds > 3600
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "มีข้อขัดข้องรอการจัดการเกิน 1 ชั่วโมง"
+          runbook: "docs/phase6/10-runbook.md#ข้อขัดข้องค้างนาน"
+      - alert: WorkflowSlaBreachedMany
+        expr: workflow_tasks_open{sla="breached"} > 20
+        for: 30m
+        labels: { severity: info }
+        annotations:
+          summary: "งานเกิน SLA มากกว่า 20 งานนาน 30 นาที"
+          runbook: "docs/phase6/10-runbook.md#งานเกิน-sla-มาก"
+      - alert: WorkflowEmailStuck
+        expr: workflow_outbox_oldest_seconds > 600
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "อีเมลแจ้งงานรอส่งเกิน 10 นาที"
+          runbook: "docs/phase6/10-runbook.md#อีเมลแจ้งงานไม่ถูกส่ง"
