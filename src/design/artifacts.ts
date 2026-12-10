@@ -14,6 +14,7 @@ import type { DataService } from '../data/service.js';
 import type { IntegrationService } from '../integration/service.js';
 import { type DataSource, withDictionaryTypes, workflowDataProblems, workflowSources } from '../data/workflow-data.js';
 import type { ScreenDefinition } from '../ui/types.js';
+import { analyzeImpact, type Design, type ImpactReport } from './impact.js';
 
 /**
  * Design-time artifacts (Phase 2): workflows and screens are versioned. A version is edited as a
@@ -308,6 +309,84 @@ export class ArtifactService {
       if (pub?.nodeId === nodeId) screens.set(nodeId, pub);
     }
     return workflowSources(body.graph, screens, await this.dictionaryTypes());
+  }
+
+  /**
+   * What this version changes for the work built on it (AT-20). A workflow is compared with its
+   * latest published version; a screen is compared, inside every published workflow that uses it,
+   * with the screen version those workflows use now.
+   */
+  async impact(p: Principal, versionId: string): Promise<{ kind: ArtifactKind; key: string; workflows: Array<{ key: string; report: ImpactReport }> }> {
+    const v = await this.get(versionId);
+    await this.policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
+    if (v.kind === 'workflow') {
+      const prev = await this.db.query<{ body: WorkflowBody }>(
+        `SELECT body FROM design.artifact_versions WHERE artifact_id = $1 AND status IN ('published', 'archived') AND version < $2
+          ORDER BY (status = 'published') DESC, version DESC LIMIT 1`,
+        [v.artifactId, v.version]);
+      const before = prev.rows[0] ? await this.design(prev.rows[0].body) : null;
+      return { kind: v.kind, key: v.key, workflows: [{ key: v.key, report: analyzeImpact(before, await this.design(v.body as WorkflowBody)) }] };
+    }
+    const screen = v.body as ScreenBody;
+    const workflows: Array<{ key: string; report: ImpactReport }> = [];
+    for (const wf of await this.publishedWorkflowsUsing(v.key)) {
+      const before = await this.design(wf.body);
+      const after: Design = { ...before, screens: new Map(before.screens) };
+      for (const [nodeId, key] of Object.entries(wf.body.screens ?? {})) if (key === v.key) after.screens.set(nodeId, screen);
+      workflows.push({ key: wf.key, report: analyzeImpact(before, after) });
+    }
+    return { kind: v.kind, key: v.key, workflows };
+  }
+
+  /**
+   * What uses an artifact or a shared definition, from the current (latest published, else latest)
+   * version of every workflow and screen. kind: screen, connector, dictionary, dataset or component.
+   */
+  async dependents(p: Principal, kind: string, key: string): Promise<Array<{ kind: ArtifactKind; key: string; version: number; status: string; via: string[] }>> {
+    await this.policy.enforce(p, 'workflow.read', { type: kind, id: key });
+    const { rows } = await this.db.query<{ kind: ArtifactKind; key: string; version: number; status: string; body: any }>(
+      `SELECT DISTINCT ON (a.id) a.kind, a.key, v.version, v.status, v.body FROM design.artifacts a
+         JOIN design.artifact_versions v ON v.artifact_id = a.id AND v.status <> 'rejected'
+        ORDER BY a.id, (v.status = 'published') DESC, v.version DESC`);
+    const out: Array<{ kind: ArtifactKind; key: string; version: number; status: string; via: string[] }> = [];
+    for (const r of rows) {
+      const via: string[] = [];
+      if (r.kind === 'workflow') {
+        const body = r.body as WorkflowBody;
+        if (kind === 'screen') for (const [node, s] of Object.entries(body.screens ?? {})) if (s === key) via.push(`node ${node}`);
+        for (const n of body.graph?.nodes ?? []) {
+          if (kind === 'connector' && n.type === 'service' && n.handler.startsWith(`integration:${key}.`)) via.push(`service ${n.id}`);
+          if (kind === 'connector' && n.type === 'wait' && n.event.startsWith(`${key}.`)) via.push(`wait ${n.id}`);
+          const rules = (n as { mapping?: Array<{ target?: string }> }).mapping ?? [];
+          if (kind === 'dictionary' && rules.some((m) => m.target === key)) via.push(`mapping ${n.id}`);
+        }
+        if (kind === 'dictionary' && body.graph?.projection?.includes(key)) via.push('projection');
+      } else {
+        for (const f of (r.body as ScreenBody).fields ?? []) {
+          if (kind === 'dictionary' && f.dictionaryKey === key) via.push(`field ${f.path}`);
+          if (kind === 'dataset' && f.config?.reference === key) via.push(`field ${f.path}`);
+          if (kind === 'component' && f.component === key) via.push(`field ${f.path}`);
+        }
+      }
+      if (via.length) out.push({ kind: r.kind, key: r.key, version: r.version, status: r.status, via });
+    }
+    return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.key.localeCompare(b.key));
+  }
+
+  private async design(body: WorkflowBody): Promise<Design> {
+    const screens = new Map<string, ScreenBody>();
+    for (const [nodeId, key] of Object.entries(body.screens ?? {})) {
+      const s = await this.publishedScreen(key);
+      if (s) screens.set(nodeId, s);
+    }
+    return { graph: body.graph, screens, screenKeys: body.screens };
+  }
+
+  private async publishedWorkflowsUsing(screenKey: string): Promise<Array<{ key: string; body: WorkflowBody }>> {
+    const { rows } = await this.db.query<{ key: string; body: WorkflowBody }>(
+      `SELECT a.key, v.body FROM design.artifacts a JOIN design.artifact_versions v ON v.artifact_id = a.id
+        WHERE a.kind = 'workflow' AND v.status = 'published' ORDER BY a.key`);
+    return rows.filter((r) => Object.values(r.body.screens ?? {}).includes(screenKey));
   }
 
   /** Screens pinned by the release behind a runtime definition, keyed by node id. */

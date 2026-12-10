@@ -210,3 +210,22 @@
   - `npm test` 209/209 ผ่าน
   - `scripts/phase4-gate-e2e.ts` ผ่าน
 - จุดเริ่มงานถัดไป: รอผู้ใช้อนุมัติปิด Phase 4
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 21)
+- Phase / งาน: ปิด Phase 4 และเริ่ม Phase 5
+- สิ่งที่ทำ:
+  - ผู้ใช้อนุมัติปิด Phase 4 และบันทึกไว้ใน `docs/PHASE-4-GATE.md`
+  - เขียนแผน `docs/phase5/00-plan.md`
+- จุดเริ่มงานถัดไป: Phase 5 งานที่ 1 (Dependency Graph + Impact Analysis)
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 22)
+- Phase / งาน: Phase 5 งานที่ 1: Dependency Graph และ Impact Analysis
+- สิ่งที่ทำ:
+  - `src/design/impact.ts`
+  - API `/api/versions/:id/impact` และ `/api/dependents/:kind/:key`
+  - ส่วนผลกระทบในหน้า "รออนุมัติ"
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 215/215 ผ่าน
+  - `scripts/impact-e2e.ts` ผ่าน
+- จุดเริ่มงานถัดไป: งานที่ 2 Change Request ครบวงจร (Rollback, SoD, เวอร์ชันเดิมทำต่อ)

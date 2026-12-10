@@ -1,6 +1,6 @@
 # สรุป Gate ปิด Phase 4 (Data Mapping & Integration)
 
-วันที่: 10 ธ.ค. 2569 · ผู้จัดทำ: Claude (AI) · สถานะ: **รอผู้ใช้อนุมัติ**
+วันที่: 10 ธ.ค. 2569 · ผู้จัดทำ: Claude (AI) · สถานะ: **อนุมัติแล้ว** (ผู้ใช้เลือก "ปิด Phase 4 แล้วเริ่ม Phase 5" เมื่อ 10 ธ.ค. 2569)
 อ้างอิงเกณฑ์: `docs/phase4/00-plan.md` งานที่ 6: "Scenario C (ลดรูป) รันกับ Mock API และ Test API, E2E ใน CI"
 ขอบเขต Phase 4 ตาม `docs/spec/DEVELOPMENT_PLAN.md`: Data Dictionary, Reference Data, Mapping, Expression, Lineage, Projection, Integration Gateway, Webhook, Scheduled Integration, Inbound API
 
@@ -68,9 +68,9 @@
 | 1 | Data Dictionary, Reference Data, ผูกช่องหน้าจอกับพจนานุกรม | #23 | `docs/phase4/01-shared-data.md` |
 | 2 | Mapping Editor, Expression (JSON Logic), Lineage, ประวัติค่า, Projection | #24 | `02-mapping.md` |
 | 3 | Integration Gateway: REST, Auth, Retry/Timeout, Egress Allow-list, Secret (Envelope Encryption), Mock Fixture, Call Log | #25 | `03-integration-gateway.md` |
-| 4 | Webhook ขาเข้า (HMAC + กันซ้ำ), Node รอเหตุการณ์, Inbound API เริ่มงาน | PR นี้ | `04-webhook-schedule.md` |
-| 5 | Scheduled Integration (ทุก N นาที / ทุกวันตามเวลาไทย) | PR นี้ | `04-webhook-schedule.md` |
-| 6 | Gate: Scenario C กับ Mock และ Test API | PR นี้ | เอกสารนี้ |
+| 4 | Webhook ขาเข้า (HMAC + กันซ้ำ), Node รอเหตุการณ์, Inbound API เริ่มงาน | #26 | `04-webhook-schedule.md` |
+| 5 | Scheduled Integration (ทุก N นาที / ทุกวันตามเวลาไทย) | #26 | `04-webhook-schedule.md` |
+| 6 | Gate: Scenario C กับ Mock และ Test API | #26 | เอกสารนี้ |
 
 ## 4. ยังไม่ได้ทำ / ข้อจำกัด
 | เรื่อง | ผลกระทบ | เสนอทำเมื่อ |

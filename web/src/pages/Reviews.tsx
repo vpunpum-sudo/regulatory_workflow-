@@ -1,17 +1,83 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 
+interface ImpactItem { severity: 'broken' | 'suggestion'; where: string; nodeId: string; screen?: string; path: string; message: string; candidates?: string[] }
+interface Report { changes: string[]; items: ImpactItem[]; screens: Array<{ nodeId: string; screen: string; status: string }>; upstream: Record<string, { before: string[]; after: string[] }> }
+interface Impact { kind: string; key: string; workflows: Array<{ key: string; report: Report }> }
+
+const STATUS_TH: Record<string, string> = { unchanged: 'ไม่กระทบ', affected: 'ได้รับผลกระทบ', added: 'เพิ่มใหม่', removed: 'ถูกนำออก' };
+
+/** Impact analysis of one change request: what breaks, what to add, which screens stay as they are, before/after. */
+function ImpactView({ impact }: { impact: Impact }) {
+  if (!impact.workflows.length) return <p className="muted">ยังไม่มี Workflow ที่เผยแพร่แล้วใช้หน้าจอนี้</p>;
+  return (
+    <section className="impact" aria-label="ผลกระทบ">
+      <h4>ผลกระทบ (Impact Analysis)</h4>
+      {impact.workflows.map(({ key, report }) => {
+        const broken = report.items.filter((i) => i.severity === 'broken');
+        const add = report.items.filter((i) => i.severity === 'suggestion');
+        const moved = Object.entries(report.upstream).filter(([, u]) => u.before.join() !== u.after.join());
+        return (
+          <div key={key}>
+            {impact.kind === 'screen' && <p className="muted">ใน Workflow <code>{key}</code></p>}
+            {broken.length === 0 && add.length === 0 && <p className="ok">ไม่พบข้อมูลที่ขาดหลังการเปลี่ยนแปลงนี้</p>}
+            {broken.length > 0 && (
+              <ul className="impact-list" aria-label="ต้องแก้">
+                {broken.map((i) => (
+                  <li key={`${i.where}${i.nodeId}${i.path}`} className="del">
+                    <strong>ต้องแก้:</strong> {i.message}
+                    {i.candidates && <span className="muted"> · ใช้แทนได้: {i.candidates.map((c) => <code key={c}>{c}</code>)}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {add.length > 0 && (
+              <ul className="impact-list" aria-label="ควรเพิ่ม">
+                {add.map((i) => <li key={`${i.nodeId}${i.path}`} className="add"><strong>ควรเพิ่ม:</strong> {i.message}</li>)}
+              </ul>
+            )}
+            <table className="grid">
+              <thead><tr><th>หน้าจอ</th><th>ขั้นตอน</th><th>สถานะ</th></tr></thead>
+              <tbody>
+                {report.screens.map((s) => (
+                  <tr key={s.nodeId}><td><code>{s.screen}</code></td><td>{s.nodeId}</td><td className={`st-${s.status}`}>{STATUS_TH[s.status] ?? s.status}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            {moved.length > 0 && (
+              <table className="grid" aria-label="ก่อนและหลัง">
+                <thead><tr><th>ขั้นตอน</th><th>ข้อมูลที่มีแน่นอน: ก่อน</th><th>หลัง</th></tr></thead>
+                <tbody>
+                  {moved.map(([id, u]) => (
+                    <tr key={id}><td>{id}</td><td>{u.before.join(', ') || '—'}</td><td>{u.after.join(', ') || '—'}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 interface CR { id: string; title: string; source: string; requested_by: string; kind: string; key: string; version: number; version_id: string; created_at: string }
 
 export function Reviews() {
   const [rows, setRows] = useState<CR[]>([]);
   const [diff, setDiff] = useState<Record<string, string[]>>({});
+  const [impact, setImpact] = useState<Record<string, Impact>>({});
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const load = () => api<CR[]>('GET', '/api/change-requests').then(async (crs) => {
     setRows(crs);
     const d: Record<string, string[]> = {};
-    for (const c of crs) d[c.id] = (await api('GET', `/api/change-requests/${c.id}/diff`)).lines;
+    const im: Record<string, Impact> = {};
+    for (const c of crs) {
+      d[c.id] = (await api('GET', `/api/change-requests/${c.id}/diff`)).lines;
+      im[c.id] = await api<Impact>('GET', `/api/versions/${c.version_id}/impact`);
+    }
     setDiff(d);
+    setImpact(im);
   }).catch((e) => setMsg({ text: e.message, error: true }));
   useEffect(() => void load(), []);
 
@@ -35,6 +101,7 @@ export function Reviews() {
           <h3>{c.title}</h3>
           <p className="muted">{c.kind} <code>{c.key}</code> v{c.version} · ขอโดย {c.requested_by}{c.source === 'ai' ? ' · เสนอโดย AI' : ''}</p>
           <ul className="diff">{(diff[c.id] ?? []).map((l) => <li key={l} className={l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : 'chg'}>{l}</li>)}</ul>
+          {impact[c.id] && <ImpactView impact={impact[c.id]!} />}
           <div className="row">
             <a href={`#/builder/${c.version_id}`}>ดูแบบเต็ม</a>
             <span className="spacer" />
