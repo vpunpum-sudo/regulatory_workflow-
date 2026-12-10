@@ -32,6 +32,10 @@ import type { AuditService } from '../audit/service.js';
 export interface ApiDeps {
   db: Db;
   verifier: TokenVerifier;
+  /** Where the token is in the request; default is "Authorization: Bearer". Cloudflare Access uses a header of its own. */
+  tokenFrom?: (headers: IncomingMessage['headers']) => string;
+  /** E-mail addresses that always hold platform_admin (first administrator of a new installation). */
+  bootstrapAdmins?: readonly string[];
   inbox: TaskInbox;
   backend: ExecutionBackend;
   artifacts?: ArtifactService;
@@ -74,7 +78,7 @@ const MAX_HOOK_BYTES = 256_000;
 export interface ApiServer extends Server { routeTable: Array<{ method: string; path: string; open: boolean }> }
 
 export function createApi(deps: ApiDeps): ApiServer {
-  const directory = new Directory(deps.db);
+  const directory = new Directory(deps.db, deps.bootstrapAdmins);
   const auditInfo = (p: Principal, action: string, type: string, id: string, data: Record<string, unknown>) => deps.db.query(
     `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, $3, $4, $5, 'info', $6)`,
     [p.userId, p.subject, action, type, id, data]);
@@ -429,7 +433,7 @@ export function createApi(deps: ApiDeps): ApiServer {
   }
 
   async function principal(req: IncomingMessage): Promise<Principal> {
-    const token = bearerToken(req.headers.authorization);
+    const token = deps.tokenFrom ? deps.tokenFrom(req.headers) : bearerToken(req.headers.authorization);
     const key = createHash('sha256').update(token).digest('hex');
     const hit = cache.get(key);
     if (hit && hit.until > Date.now()) return hit.p;

@@ -14,6 +14,11 @@ export interface IdentityClaims {
   groups: string[];
   /** Realm roles from the IdP. */
   roles: string[];
+  /**
+   * True when the IdP does not carry groups and roles (Cloudflare Access): teams and roles are
+   * managed in the platform's own tables and a sign-in must not overwrite them.
+   */
+  managedLocally?: boolean;
 }
 
 export class AuthenticationError extends Error {
