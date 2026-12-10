@@ -65,14 +65,17 @@ export class IntegrationGateway {
   private readonly now: () => number;
   private readonly tokens = new Map<string, { token: string; expires: number }>();
   private readonly windows = new Map<string, number[]>();
+  private readonly mockOnly: boolean;
 
   constructor(
     private readonly db: Db,
     private readonly keyring: Keyring | null,
-    opts: { fetch?: typeof fetch; now?: () => number } = {},
+    /** mockOnly (simulation): every connector answers from its fixtures; nothing leaves the process. */
+    opts: { fetch?: typeof fetch; now?: () => number; mockOnly?: boolean } = {},
   ) {
     this.fetch = opts.fetch ?? fetch;
     this.now = opts.now ?? Date.now;
+    this.mockOnly = opts.mockOnly ?? false;
   }
 
   /** Service handler for `connector.operation`, or undefined when the name is not of that form. */
@@ -98,7 +101,7 @@ export class IntegrationGateway {
       await this.db.query(
         `INSERT INTO integ.call_log (connector_key, operation, mode, instance_id, node_id, attempt, method, url, request, status, response, error, duration_ms)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-        [connectorKey, opKey, c.mode, ctx.instanceId ?? null, ctx.nodeId ?? null, ctx.attempt ?? null, op.method,
+        [connectorKey, opKey, this.mockOnly ? 'mock' : c.mode, ctx.instanceId ?? null, ctx.nodeId ?? null, ctx.attempt ?? null, op.method,
           maskUrl(url, extra, secrets), JSON.stringify(clip(redact(request, extra, secrets))), out.status ?? null,
           out.body === undefined ? null : JSON.stringify(clip(redact(out.body, extra, secrets))), out.error ? String(redact(out.error, extra, secrets)) : null,
           Math.max(0, Math.round(this.now() - started))],
@@ -110,7 +113,7 @@ export class IntegrationGateway {
       url = req.url;
       request = { query: req.query, body: req.body, headers: { ...op.headers } };
       this.rateLimit(connectorKey, c.rateLimitPerMinute);
-      const res = c.mode === 'mock'
+      const res = c.mode === 'mock' || this.mockOnly
         ? await this.mock(c.fixtures ?? [], opKey, input, ctx.signal)
         : await this.live(connectorKey, c, op, req, ctx, secrets);
       await log({ status: res.status, body: res.body });

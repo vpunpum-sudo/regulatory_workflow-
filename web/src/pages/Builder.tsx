@@ -5,6 +5,7 @@ import { NODE_TYPES, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEd
 import type { WorkflowNode } from '../../../src/runtime/types';
 import { MappingRules, ProjectionPicker, type DictEntry, type Source } from './MappingEditor';
 import { ScreenDesigner } from './ScreenDesigner';
+import { SimulationPanel } from './SimulationPanel';
 
 interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Version { id: string; kind: string; key: string; version: number; status: string; body: any; rowVersion: number; lock: { username: string } | null }
@@ -144,6 +145,7 @@ function Editor({ versionId }: { versionId: string }) {
   const [problems, setProblems] = useState<string[] | null>(null);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [simOpen, setSimOpen] = useState(false);
   const [me, setMe] = useState<string>('');
   const [screens, setScreens] = useState<Record<string, string>>({});
   const [screenKeys, setScreenKeys] = useState<string[]>([]);
@@ -297,6 +299,7 @@ function Editor({ versionId }: { versionId: string }) {
         <span className="spacer" />
         {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}
         <button onClick={validate}>ตรวจความถูกต้อง</button>
+        <button aria-pressed={simOpen} onClick={() => setSimOpen(!simOpen)}>ทดสอบจำลอง</button>
         {editable && <button className="primary" onClick={submit}>ส่งขออนุมัติ</button>}
         <button onClick={exportFile}>ส่งออก</button>
       </div>
@@ -339,6 +342,7 @@ function Editor({ versionId }: { versionId: string }) {
           )}
         </aside>
       </div>
+      {simOpen && <SimulationPanel versionId={versionId} workflow={v.key} canEdit dirty={dirty} />}
     </div>
   );
 }

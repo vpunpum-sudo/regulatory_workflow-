@@ -15,6 +15,7 @@ import { MAX_UPLOAD_BYTES, type FileService } from '../files/service.js';
 import type { IntegrationService } from '../integration/service.js';
 import { SignatureError, type InboundWebhooks } from '../integration/inbound.js';
 import type { MigrationService } from '../design/migration.js';
+import type { SimulationService } from '../sim/service.js';
 import type { DataService } from '../data/service.js';
 
 /**
@@ -36,6 +37,7 @@ export interface ApiDeps {
   integration?: IntegrationService;
   webhooks?: InboundWebhooks;
   migrations?: MigrationService;
+  simulation?: SimulationService;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -285,6 +287,16 @@ export function createApi(deps: ApiDeps): Server {
       return mig.review(p, params.id!, d, typeof body?.comment === 'string' ? body.comment : undefined);
     });
     route('POST', '/api/migrations/:id/instances/:instanceId', async ({ p, params }) => mig.migrate(p, params.id!, params.instanceId!));
+  }
+
+  const sims = deps.simulation;
+  if (sims) {
+    route('GET', '/api/workflows/:key/sim-cases', async ({ p, params }) => sims.cases(p, params.key!));
+    route('PUT', '/api/workflows/:key/sim-cases', async ({ p, params, body }) => sims.putCase(p, params.key!, obj(body, 'case') as never));
+    route('DELETE', '/api/workflows/:key/sim-cases/:name', async ({ p, params }) => (await sims.deleteCase(p, params.key!, decodeURIComponent(params.name!)), { ok: true }));
+    route('POST', '/api/versions/:id/simulate', async ({ p, params, body }) => sims.run(p, params.id!, obj(body, 'case') as never));
+    route('POST', '/api/versions/:id/regression', async ({ p, params }) => sims.regression(p, params.id!));
+    route('GET', '/api/versions/:id/regression', async ({ p, params }) => sims.latest(p, params.id!));
   }
 
   async function principal(req: IncomingMessage): Promise<Principal> {

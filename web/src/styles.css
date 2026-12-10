@@ -71,3 +71,10 @@ button.link { background: none; border: none; color: #b42318; padding: 0; cursor
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .history { margin: 4px 0 12px; background: #fafbfc; } .history td, .history th { font-size: 13px; }
 label.stack { display: flex; flex-direction: column; gap: 4px; flex: 1; font-size: 13px; } label.stack textarea { font-family: ui-monospace, monospace; }
+.sim-panel { max-height: 48vh; overflow: auto; border-top: 2px solid #d0d6de; background: #fff; padding: 12px 16px; }
+.sim-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.sim-panel h3 { margin: 4px 0; font-size: 16px; }
+.sim-report { border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.sim-report.pass { background: #e9f6ee; } .sim-report.fail { background: #fdecee; }
+.sim-report h4 { margin: 2px 0 6px; } .sim-report ol { margin: 0; padding-left: 18px; font-size: 13px; }
+.sim-report li.ok { color: #1d7a3a; } .sim-report li.error { color: #b00020; }
