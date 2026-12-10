@@ -113,8 +113,12 @@ test('Scenario C through the API: queue, claim, delegate, screen permissions, co
   assert.equal((await call('bob', 'POST', `/api/tasks/${b.taskId}/delegate`, { username: 'bea' })).status, 200);
   assert.equal((await call('bob', 'POST', `/api/tasks/${b.taskId}/complete`, { data: { b_design: {} } })).status, 403, 'bob handed it over');
   const tampered = await call('bea', 'POST', `/api/tasks/${b.taskId}/complete`, { data: { a_request: { customer: { name: 'x' } }, b_design: { route_length_m: 420, cable_type: 'FO-24' } } });
-  assert.equal(tampered.status, 422);
+  assert.equal(tampered.status, 403, 'AT-04: a read-only field sent through the API is a permission denial');
   assert.deepEqual(tampered.body.fields.map((f: any) => [f.path, f.code]), [['a_request.customer.name', 'forbidden']]);
+  const denied = await db.query(`SELECT reason, data FROM audit.log WHERE action = 'task.complete' AND decision = 'deny' AND resource_id = $1 AND data ? 'fields'`, [b.taskId]);
+  assert.deepEqual(denied.rows.map((r) => [r.reason, r.data.fields]), [['field not writable for this team', ['a_request.customer.name']]]);
+  const typo = await call('bea', 'POST', `/api/tasks/${b.taskId}/complete`, { data: { b_design: { route_length_m: -1, cable_type: 'FO-24' } } });
+  assert.equal(typo.status, 422, 'an invalid value is still 422');
   assert.equal((await call('bea', 'POST', `/api/tasks/${b.taskId}/comments`, { body: 'ตรวจหน้างานแล้ว' })).status, 200);
   assert.equal((await call('bea', 'POST', `/api/tasks/${b.taskId}/complete`, { data: { b_design: { route_length_m: 420, cable_type: 'FO-24', needs_permit: false } } })).status, 200);
 

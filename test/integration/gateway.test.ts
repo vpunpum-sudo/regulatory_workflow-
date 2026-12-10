@@ -295,3 +295,22 @@ test('a service step calls a connector: retries 503, a 400 is an incident at onc
   const problems = (await call('dana', 'POST', `/api/versions/${draft.body.id}/validate`)).body.problems;
   assert.ok(problems.includes('service "survey": connector operation "survey_api.nope" does not exist'), problems.join('\n'));
 });
+
+test('AT-32: no secret value in any API response or stored row', async () => {
+  const secrets = [API_KEY, CLIENT_SECRET];
+  // Everything the integration screens can read, as the most privileged readers.
+  for (const user of ['dana', 'erin', 'root']) {
+    for (const path of ['/api/integration/connectors', '/api/integration/secrets', '/api/integration/calls', '/api/integration/schedules', '/api/integration/egress']) {
+      const text = JSON.stringify((await call(user, 'GET', path)).body);
+      for (const s of secrets) assert.ok(!text.includes(s), `${user} ${path} leaks a secret`);
+    }
+  }
+  // Every row of every table, as text: only the encrypted secret store may hold it, and there only as ciphertext.
+  const tables = (await db.query(`SELECT table_schema AS s, table_name AS t FROM information_schema.tables
+    WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')`)).rows;
+  assert.ok(tables.length > 20);
+  for (const { s, t } of tables) {
+    const hit = await db.query(`SELECT 1 FROM "${s}"."${t}" x WHERE to_jsonb(x)::text LIKE ANY($1) LIMIT 1`, [secrets.map((v) => `%${v}%`)]);
+    assert.equal(hit.rowCount, 0, `${s}.${t} holds a secret in clear text`);
+  }
+});

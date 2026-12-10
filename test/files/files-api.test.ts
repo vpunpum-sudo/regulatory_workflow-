@@ -35,11 +35,11 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n'
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
 const HTML = Buffer.from('<html><script>alert(1)</script></html>');
 
-async function call(user: string, method: string, path: string, body?: unknown) {
+async function call(user: string | null, method: string, path: string, body?: unknown) {
   const raw = Buffer.isBuffer(body);
   const res = await fetch(`${base}${path}`, {
     method,
-    headers: { authorization: `Bearer ${await token(user)}`, ...(body !== undefined && !raw ? { 'content-type': 'application/json' } : {}), ...(raw ? { 'content-type': 'application/octet-stream' } : {}) },
+    headers: { ...(user ? { authorization: `Bearer ${await token(user)}` } : {}), ...(body !== undefined && !raw ? { 'content-type': 'application/json' } : {}), ...(raw ? { 'content-type': 'application/octet-stream' } : {}) },
     body: body === undefined ? undefined : raw ? new Uint8Array(body as Buffer) : JSON.stringify(body),
   });
   const type = res.headers.get('content-type') ?? '';
@@ -155,6 +155,12 @@ test('attachments: upload rules, submission check, who may read', async () => {
   assert.equal((await call('bob', 'GET', `/api/tasks/${b.taskId}/files/${pdf.body.id}`)).status, 200);
   assert.equal((await call('bob', 'GET', `/api/tasks/${b.taskId}/files/${png.id}`)).status, 404);
   assert.equal((await call('carol', 'GET', `/api/tasks/${b.taskId}/files/${pdf.body.id}`)).status, 403, 'not team B');
+  // AT-29: there is no direct link to the object store. File metadata carries no storage key or URL,
+  // and the only way to the bytes is this API, which asks for a valid token every time.
+  for (const f of [pdf.body, ...(await call('bob', 'GET', `/api/tasks/${b.taskId}/files`)).body]) {
+    assert.doesNotMatch(JSON.stringify(f), /https?:|s3:|bucket|objectKey|storageKey/i, JSON.stringify(f));
+  }
+  assert.equal((await call(null, 'GET', `/api/tasks/${b.taskId}/files/${pdf.body.id}`)).status, 401, 'no token');
   const audit = (await db.query(`SELECT action, count(*)::int AS n FROM audit.log WHERE resource_type = 'file' GROUP BY action ORDER BY action`)).rows;
   assert.deepEqual(audit, [{ action: 'file.read', n: 2 }, { action: 'file.upload', n: 2 }]);
 });

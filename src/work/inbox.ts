@@ -3,7 +3,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.
 import type { Principal } from '../iam/directory.js';
 import { Policy, type Action } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
-import type { TaskScreenService } from '../ui/task-screens.js';
+import { SubmissionRejected, type TaskScreenService } from '../ui/task-screens.js';
 import type { ScreenProjection } from '../ui/types.js';
 
 /**
@@ -170,7 +170,21 @@ export class TaskInbox {
   async complete(p: Principal, taskId: string, payload: Record<string, unknown>) {
     const t = await this.authorize(p, 'task.complete', taskId);
     if (t.claimed_by !== p.userId) throw new ConflictError('claim the task before completing it');
-    const task = await this.screens.submit(taskId, p.username, t.team_key!, payload);
+    let task;
+    try {
+      task = await this.screens.submit(taskId, p.username, t.team_key!, payload);
+    } catch (err) {
+      // AT-04: writing a field this team may only read (or not see) is a permission denial, not a typo.
+      const forbidden = err instanceof SubmissionRejected ? err.errors.filter((e) => e.code === 'forbidden').map((e) => e.path) : [];
+      if (forbidden.length) {
+        await this.db.query(
+          `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, reason, data)
+           VALUES ($1, $2, 'task.complete', 'task', $3, 'deny', 'field not writable for this team', $4)`,
+          [p.userId, p.subject, taskId, { team: t.team_key, fields: forbidden }],
+        );
+      }
+      throw err;
+    }
     await this.audit(p, 'task.complete', taskId, {});
     return task;
   }
