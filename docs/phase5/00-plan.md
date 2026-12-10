@@ -13,7 +13,7 @@ Gate (จาก `docs/spec/DEVELOPMENT_PLAN.md`): **Scenario D, E ผ่าน �
 | 1 | Dependency Graph และ Impact Analysis แบบ Deterministic: Workflow ↔ หน้าจอ ↔ ช่อง ↔ Mapping ↔ Data Dictionary ↔ Connector พร้อม Before/After Diff ในหน้าคำขอเปลี่ยนแปลง | Unit + API Test (AT-20) | **เสร็จ**
 | 2 | Change Request / Release ครบวงจร: Review, SoD (AT-28), Rollback เป็นเวอร์ชันใหม่ (AT-23), Instance เดิมทำต่อบนเวอร์ชันเดิม (AT-21) | API Test + E2E | **เสร็จ**
 | 3 | Instance Migration ทีละรายการ: Node Map + Data Transform → Validate → Simulation → อนุมัติ → ย้าย พร้อม Audit (AT-22) | API Test + E2E | **เสร็จ**
-| 4 | Simulation Namespace: Virtual Clock, Mock Users, Mock API (Fixture เดิมของ Connector), Error Injection, Assertion, Regression Suite | Test + E2E |
+| 4 | Simulation Namespace: Virtual Clock, Mock Users, Mock API (Fixture เดิมของ Connector), Error Injection, Assertion, Regression Suite | Test + E2E | **เสร็จ**
 | 5 | AI Assistant: Prompt Template, Change Set สำหรับ Workflow/หน้าจอ/Mapping, Validator Loop, Usage/Budget, AI ล่มแล้วงานปกติไม่สะดุด (AT-24, AT-26, AT-27) | Test ด้วย Provider จำลอง (Deterministic) |
 | 6 | Golden Set: ชุดคำขอ → Change Set ที่คาดหวัง + Eval Harness (เกณฑ์ Valid ≥ 90%) | รันกับ Provider จำลองใน CI |
 | 7 | Gate: Scenario D (เปลี่ยนเส้นทาง A→B เป็น A→C) และ Scenario E (เพิ่ม Component `ext.boq_calculator` แล้ว Regression ของ Workflow เดิมผ่าน) | E2E ใน CI |

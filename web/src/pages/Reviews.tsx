@@ -61,6 +61,38 @@ function ImpactView({ impact }: { impact: Impact }) {
   );
 }
 
+interface RegRow { workflow: string; case: string; passed: boolean; failed?: string }
+
+/** Regression results of the version under review; the reviewer can run the suite again. */
+function RegressionView({ versionId }: { versionId: string }) {
+  const [rows, setRows] = useState<RegRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const load = () => api<RegRow[]>('GET', `/api/versions/${versionId}/regression`).then(setRows).catch((e) => setErr(e.message));
+  useEffect(() => void load(), [versionId]);
+  const run = async () => {
+    setBusy(true); setErr(null);
+    try { await api('POST', `/api/versions/${versionId}/regression`); await load(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  const passed = rows?.filter((r) => r.passed).length ?? 0;
+  return (
+    <section className="impact" aria-label="ผลทดสอบ Regression">
+      <h4>ทดสอบจำลอง (Regression)</h4>
+      {rows && rows.length === 0 && <p className="muted">ยังไม่ได้รันกับฉบับนี้</p>}
+      {rows && rows.length > 0 && (
+        <>
+          <p className={passed === rows.length ? 'ok' : 'error'}>ผ่าน {passed}/{rows.length} กรณี</p>
+          <ul className="impact-list">
+            {rows.filter((r) => !r.passed).map((r) => <li key={r.workflow + r.case} className="del"><strong>{r.workflow} · {r.case}:</strong> {r.failed}</li>)}
+          </ul>
+        </>
+      )}
+      {err && <p className="error">{err}</p>}
+      <button disabled={busy} onClick={run}>{busy ? 'กำลังจำลอง…' : 'รันชุดทดสอบ'}</button>
+    </section>
+  );
+}
+
 interface CR { id: string; title: string; source: string; requested_by: string; kind: string; key: string; version: number; version_id: string; created_at: string }
 
 export function Reviews() {
@@ -102,6 +134,7 @@ export function Reviews() {
           <p className="muted">{c.kind} <code>{c.key}</code> v{c.version} · ขอโดย {c.requested_by}{c.source === 'ai' ? ' · เสนอโดย AI' : ''}</p>
           <ul className="diff">{(diff[c.id] ?? []).map((l) => <li key={l} className={l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : 'chg'}>{l}</li>)}</ul>
           {impact[c.id] && <ImpactView impact={impact[c.id]!} />}
+          <RegressionView versionId={c.version_id} />
           <div className="row">
             <a href={`#/builder/${c.version_id}`}>ดูแบบเต็ม</a>
             <span className="spacer" />

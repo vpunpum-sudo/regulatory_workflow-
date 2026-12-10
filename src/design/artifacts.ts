@@ -404,6 +404,33 @@ export class ArtifactService {
     return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.key.localeCompare(b.key));
   }
 
+  /**
+   * What a simulation of a workflow version runs: its graph (with dictionary types) and its screens
+   * (the published ones, or `screenOverride` for a screen key whose draft is being tested).
+   */
+  async simulationInput(workflowVersionId: string, screenOverride?: { key: string; body: ScreenBody; version: number }) {
+    const v = await this.get(workflowVersionId);
+    if (v.kind !== 'workflow') throw new ValidationError('only a workflow can be simulated');
+    const body = v.body as WorkflowBody;
+    const screens = new Map<string, ScreenDefinition>();
+    for (const [nodeId, key] of Object.entries(body.screens ?? {})) {
+      if (screenOverride?.key === key) { screens.set(nodeId, { ...screenOverride.body, key, version: screenOverride.version }); continue; }
+      const pub = await this.db.query<{ body: ScreenBody; version: number }>(
+        `SELECT v.body, v.version FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+          WHERE a.kind = 'screen' AND a.key = $1 AND v.status = 'published' ORDER BY v.version DESC LIMIT 1`, [key]);
+      if (pub.rows[0]) screens.set(nodeId, { ...pub.rows[0].body, key, version: pub.rows[0].version });
+    }
+    return { key: v.key, graph: withDictionaryTypes(body.graph, await this.dictionaryTypes()), screens };
+  }
+
+  /** Published workflow versions, optionally only those that use a screen. */
+  async publishedWorkflowVersions(screenKey?: string): Promise<Array<{ id: string; key: string }>> {
+    const { rows } = await this.db.query<{ id: string; key: string; body: WorkflowBody }>(
+      `SELECT v.id, a.key, v.body FROM design.artifacts a JOIN design.artifact_versions v ON v.artifact_id = a.id
+        WHERE a.kind = 'workflow' AND v.status = 'published' ORDER BY a.key`);
+    return rows.filter((r) => !screenKey || Object.values(r.body.screens ?? {}).includes(screenKey)).map((r) => ({ id: r.id, key: r.key }));
+  }
+
   private async design(body: WorkflowBody): Promise<Design> {
     const screens = new Map<string, ScreenBody>();
     for (const [nodeId, key] of Object.entries(body.screens ?? {})) {
