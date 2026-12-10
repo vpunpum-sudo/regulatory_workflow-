@@ -10,7 +10,7 @@ Gate (จาก `docs/spec/DEVELOPMENT_PLAN.md`): **Scenario D, E ผ่าน �
 
 | # | งาน | ผลที่ตรวจได้ |
 |---|---|---|
-| 1 | Dependency Graph และ Impact Analysis แบบ Deterministic: Workflow ↔ หน้าจอ ↔ ช่อง ↔ Mapping ↔ Data Dictionary ↔ Connector พร้อม Before/After Diff ในหน้าคำขอเปลี่ยนแปลง | Unit + API Test (AT-20) |
+| 1 | Dependency Graph และ Impact Analysis แบบ Deterministic: Workflow ↔ หน้าจอ ↔ ช่อง ↔ Mapping ↔ Data Dictionary ↔ Connector พร้อม Before/After Diff ในหน้าคำขอเปลี่ยนแปลง | Unit + API Test (AT-20) | **เสร็จ**
 | 2 | Change Request / Release ครบวงจร: Review, SoD (AT-28), Rollback เป็นเวอร์ชันใหม่ (AT-23), Instance เดิมทำต่อบนเวอร์ชันเดิม (AT-21) | API Test + E2E |
 | 3 | Instance Migration ทีละรายการ: Node Map + Data Transform → Validate → Simulation → อนุมัติ → ย้าย พร้อม Audit (AT-22) | API Test + E2E |
 | 4 | Simulation Namespace: Virtual Clock, Mock Users, Mock API (Fixture เดิมของ Connector), Error Injection, Assertion, Regression Suite | Test + E2E |

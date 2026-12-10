@@ -235,6 +235,8 @@ export function createApi(deps: ApiDeps): Server {
       return { problems: await a.validate(params.id!) };
     });
     route('POST', '/api/versions/:id/submit', async ({ p, params, body }) => ({ changeRequestId: await a.submit(p, params.id!, str(body, 'title')) }));
+    route('GET', '/api/versions/:id/impact', async ({ p, params }) => a.impact(p, params.id!));
+    route('GET', '/api/dependents/:kind/:key', async ({ p, params }) => a.dependents(p, params.kind!, params.key!));
     route('GET', '/api/versions/:id/export', async ({ p, params }) => a.export(p, params.id!));
     route('GET', '/api/change-requests', async ({ p }) => {
       await policy.enforce(p, 'workflow.read', { type: 'change_request' });
