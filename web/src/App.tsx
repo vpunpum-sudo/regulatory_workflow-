@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'oidc-client-ts';
-import { api } from './api';
-import { currentUser, userManager } from './auth';
+import { api, ApiError } from './api';
+import { currentUser, supabaseMode, userManager } from './auth';
+import { signInWithPassword } from './supabase-auth';
+import { AccessAdmin } from './pages/AccessAdmin';
 import { Builder } from './pages/Builder';
 import { Integrations } from './pages/Integrations';
 import { Inbox } from './pages/Inbox';
@@ -28,6 +30,8 @@ export function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [denied, setDenied] = useState(false);
+  const [cred, setCred] = useState({ email: '', password: '' });
   const hash = useHash();
   const [locale, setLocale] = useLocale();
 
@@ -35,10 +39,37 @@ export function App() {
     currentUser().then(setUser).catch((e) => setError(String(e)));
   }, []);
   useEffect(() => {
-    if (user) api<Me>('GET', '/api/me').then(setMe).catch((e) => setError(e.message));
+    if (user) api<Me>('GET', '/api/me').then(setMe).catch((e) => {
+      if (e instanceof ApiError && e.status === 403) setDenied(true); else setError(e.message);
+    });
   }, [user]);
 
   if (user === undefined) return <p className="pad">กำลังโหลด…</p>;
+  if (user && denied) {
+    return (
+      <main className="login">
+        <h1>Workflow Platform</h1>
+        <p className="error" role="alert">บัญชีนี้ยังไม่ได้รับอนุญาตให้ใช้ระบบ กรุณาแจ้งผู้ดูแลระบบให้เพิ่มอีเมลของคุณ</p>
+        <button onClick={() => userManager.signoutRedirect()}>ออกจากระบบ</button>
+      </main>
+    );
+  }
+  if (!user && supabaseMode) {
+    return (
+      <main className="login">
+        <h1>Workflow Platform</h1>
+        <form className="card" onSubmit={(e) => {
+          e.preventDefault();
+          signInWithPassword(cred.email, cred.password).then(() => window.location.reload()).catch((err) => setError(err.message));
+        }}>
+          <input type="email" required autoComplete="username" aria-label="อีเมล" placeholder="อีเมล" value={cred.email} onChange={(e) => setCred({ ...cred, email: e.target.value })} />
+          <input type="password" required autoComplete="current-password" aria-label="รหัสผ่าน" placeholder="รหัสผ่าน" value={cred.password} onChange={(e) => setCred({ ...cred, password: e.target.value })} />
+          <button className="primary" type="submit">เข้าสู่ระบบ</button>
+          {error && <p className="error" role="alert">{error}</p>}
+        </form>
+      </main>
+    );
+  }
   if (!user) {
     return (
       <main className="login">
@@ -62,6 +93,7 @@ export function App() {
           {(can('workflow_designer') || can('change_approver')) && <a href="#/data" className={page === 'data' ? 'active' : ''}>ข้อมูลกลาง</a>}
           {(can('workflow_designer') || can('change_approver')) && <a href="#/integrations" className={page === 'integrations' ? 'active' : ''}>การเชื่อมต่อ</a>}
           {can('change_approver') && <a href="#/reviews" className={page === 'reviews' ? 'active' : ''}>รออนุมัติ</a>}
+          {me?.roles.includes('platform_admin') && <a href="#/access" className={page === 'access' ? 'active' : ''}>สิทธิ์ผู้ใช้</a>}
           {can('auditor') && <a href="#/audit" className={page === 'audit' ? 'active' : ''}>Audit Log</a>}
           {can('process_owner') && <a href="#/ops" className={page === 'ops' ? 'active' : ''}>ติดตามงาน</a>}
           {(can('workflow_designer') || can('change_approver')) && <a href="#/migrations" className={page === 'migrations' ? 'active' : ''}>ย้ายงาน</a>}
@@ -84,6 +116,7 @@ export function App() {
         {page === 'integrations' && <Integrations />}
         {page === 'ops' && <Operations />}
         {page === 'audit' && <AuditLog />}
+        {page === 'access' && me?.roles.includes('platform_admin') && <AccessAdmin />}
         {page === 'migrations' && <Migrations me={me?.username ?? ''} canApprove={!!can('change_approver')} canEdit={!!can('workflow_designer')} />}
       </main>
     </div>

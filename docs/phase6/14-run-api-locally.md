@@ -27,3 +27,18 @@ API ต้องมี URL https ที่ Cloudflare เข้าถึงไ�
 
 ## หน้าช่วยตั้งค่า .env.api
 เปิด `/setup/env.html` บนเว็บที่ deploy (หรือเปิดไฟล์ `web/public/setup/env.html` ในเบราว์เซอร์โดยตรง) กรอกค่าแล้วคัดลอกทั้งก้อนไปวางใน `.env.api` หน้านี้ทำงานในเบราว์เซอร์เท่านั้น ไม่ส่งค่าไปที่ใด
+
+## ล็อกอินกลาง (Supabase Auth, อีเมล+รหัสผ่าน) และหน้า "สิทธิ์ผู้ใช้"
+ใช้แทน Cloudflare Access ได้: ตั้ง `AUTH_MODE=oidc` ที่ API และ `VITE_AUTH_MODE=supabase` ที่หน้าเว็บ ไม่มีโหมดที่ปิดการยืนยันตัวตน
+
+**ฝั่ง API (`.env.api`):** `AUTH_MODE=oidc`, `OIDC_ISSUER=https://<ref>.supabase.co/auth/v1`, `OIDC_AUDIENCE=authenticated`, `BOOTSTRAP_ADMINS=<อีเมลผู้ดูแลคนแรก>` (จำเป็น ไม่งั้นไม่มีใครเข้าได้) API ตรวจลายเซ็น token กับ JWKS ของโปรเจกต์กลาง, ตรวจอีเมลที่ยืนยันแล้ว และให้เข้าได้เฉพาะอีเมลที่อยู่ในรายชื่ออนุญาตหรือ `BOOTSTRAP_ADMINS`
+**ฝั่งหน้าเว็บ (Cloudflare → Worker → Settings → Build → Variables):** `VITE_AUTH_MODE=supabase`, `VITE_SUPABASE_URL=https://<ref>.supabase.co`, `VITE_SUPABASE_ANON_KEY=<publishable key>` แล้ว build ใหม่ (publishable key เปิดเผยได้ ห้ามใส่ service_role หรือ secret key)
+**ฐานข้อมูล:** มี migration 021 (ตาราง `iam.allowed_users`) ต้องมีในฐานข้อมูลก่อนรัน API
+
+**สิ่งที่ต้องตรวจในโปรเจกต์กลาง (Central-auth-portal) ด้วยตัวเอง ผมไม่ได้แก้อะไรในนั้น:**
+1. Project settings → JWT Keys: ต้องเป็นกุญแจแบบ asymmetric (ECC P-256 หรือ RSA) ถ้ายังเป็น legacy HS256 shared secret ต้องย้ายก่อน ระบบนี้ไม่รับ HS256
+2. Authentication → Providers → Email: เปิด "Confirm email" เพื่อให้อีเมลในบัญชีผ่านการยืนยันแล้ว (ระบบเราปฏิเสธ token ที่อีเมลยังไม่ยืนยัน) ถ้าไม่ต้องการให้คนทั่วไปสมัครเอง ปิด sign-ups
+3. คัดลอก Publishable key (API Keys) มาใส่ `VITE_SUPABASE_ANON_KEY` ล็อกอินด้วยอีเมล+รหัสผ่านไม่ต้องเพิ่ม Redirect URL
+4. ผู้ใช้ต้องมีบัญชีในโปรเจกต์กลางอยู่แล้ว ระบบเราไม่สร้างหรือเปลี่ยนรหัสผ่านให้
+
+**ขั้นตอนใช้งาน:** ผู้ดูแลคนแรกล็อกอิน (ตาม `BOOTSTRAP_ADMINS`) → เมนู "สิทธิ์ผู้ใช้" → เพิ่มอีเมลคนที่อนุญาต → เมื่อคนนั้นเข้าระบบครั้งแรกแล้ว จึงกำหนดบทบาทและทีมได้ ทุกการเปลี่ยนแปลงมีผลทันทีและบันทึกใน Audit Log ผู้ดูแลเพิกถอนตัวเองหรือผู้ดูแลเริ่มต้นไม่ได้

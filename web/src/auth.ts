@@ -1,3 +1,4 @@
+import { supabaseSignOut, supabaseUser } from './supabase-auth';
 import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
 
 /**
@@ -5,6 +6,9 @@ import { UserManager, WebStorageStateStore, type User } from 'oidc-client-ts';
  * cookie, which Access turns into a signed header for the API, so the page keeps no token of its own.
  */
 export const accessMode = import.meta.env.VITE_AUTH_MODE === 'access';
+
+/** VITE_AUTH_MODE=supabase: e-mail and password against the central Supabase Auth (see supabase-auth.ts). */
+export const supabaseMode = import.meta.env.VITE_AUTH_MODE === 'supabase';
 
 // OIDC Authorization Code + PKCE against the Dev/Test Keycloak realm (ADR-005).
 const oidc = new UserManager({
@@ -19,7 +23,14 @@ const oidc = new UserManager({
 });
 
 /** What the page uses of the sign-in library; in Access mode there is nothing to sign in to or out of here. */
-export const userManager = accessMode
+export const userManager = supabaseMode
+  ? {
+      getUser: supabaseUser,
+      signinRedirect: async () => { window.location.reload(); },
+      signoutRedirect: supabaseSignOut,
+      signinRedirectCallback: async (): Promise<User> => { throw new Error('not used'); },
+    }
+  : accessMode
   ? {
       getUser: async (): Promise<User | null> => null,
       signinRedirect: async () => { window.location.reload(); },

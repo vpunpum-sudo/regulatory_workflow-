@@ -4,6 +4,7 @@ import type { Db } from '../db/pool.js';
 import type { ApiMetrics } from '../obs/metrics.js';
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import { Directory, type Principal } from '../iam/directory.js';
+import { AccessAdmin } from '../iam/access-admin.js';
 import { AuthenticationError, bearerToken, type TokenVerifier } from '../iam/oidc.js';
 import { ForbiddenError, Policy } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
@@ -36,6 +37,11 @@ export interface ApiDeps {
   tokenFrom?: (headers: IncomingMessage['headers']) => string;
   /** E-mail addresses that always hold platform_admin (first administrator of a new installation). */
   bootstrapAdmins?: readonly string[];
+  /**
+   * Central-IdP deployments (AUTH_MODE=oidc): a valid token is not enough, the e-mail must be on the
+   * allow list (iam.allowed_users) or be a bootstrap administrator. Managed on /api/admin/access.
+   */
+  requireAllowlist?: boolean;
   inbox: TaskInbox;
   backend: ExecutionBackend;
   artifacts?: ArtifactService;
@@ -83,6 +89,8 @@ export function createApi(deps: ApiDeps): ApiServer {
     `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, $3, $4, $5, 'info', $6)`,
     [p.userId, p.subject, action, type, id, data]);
   const policy = new Policy(deps.db);
+  const access = new AccessAdmin(deps.db, deps.bootstrapAdmins);
+  const deniedLogged = new Map<string, number>();
   const cache = new Map<string, { p: Principal; until: number }>();
   const ttl = deps.principalTtlMs ?? 60_000;
 
@@ -125,6 +133,39 @@ export function createApi(deps: ApiDeps): ApiServer {
     await directory.ensureTeam(key, str(body, 'name'), org);
     await auditInfo(p, 'iam.team.save', 'team', key, { name: str(body, 'name'), orgUnit: org });
     return { key };
+  });
+  // Access control (platform admin): who may sign in, and their roles and teams. Changes apply at once.
+  route('GET', '/api/admin/access', async ({ p }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'access' });
+    return access.list();
+  });
+  route('POST', '/api/admin/access', async ({ p, body }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'access' });
+    const email = await access.allow(p.userId, str(body, 'email'), opt(body, 'note'));
+    cache.clear();
+    await auditInfo(p, 'iam.access.allow', 'access', email, { note: opt(body, 'note') });
+    return { email };
+  });
+  route('DELETE', '/api/admin/access/:email', async ({ p, params }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'access' });
+    const email = await access.revoke(p.userId, decodeURIComponent(params.email!));
+    cache.clear();
+    await auditInfo(p, 'iam.access.revoke', 'access', email, {});
+    return { email };
+  });
+  route('PUT', '/api/admin/users/:id/roles', async ({ p, params, body }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'user', id: params.id });
+    const roles = await access.setRoles(p.userId, params.id!, strArray(body, 'roles'));
+    cache.clear();
+    await auditInfo(p, 'iam.user.roles', 'user', params.id!, { roles });
+    return { roles };
+  });
+  route('PUT', '/api/admin/users/:id/teams', async ({ p, params, body }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'user', id: params.id });
+    const teams = await access.setTeams(params.id!, strArray(body, 'teams'));
+    cache.clear();
+    await auditInfo(p, 'iam.user.teams', 'user', params.id!, { teams });
+    return { teams };
   });
   route('GET', '/api/tasks', async ({ p, query }) => (query.get('view') === 'team' ? deps.inbox.team(p) : deps.inbox.mine(p)));
   route('GET', '/api/tasks/:id/screen', async ({ p, params }) => deps.inbox.open(p, params.id!));
@@ -438,6 +479,18 @@ export function createApi(deps: ApiDeps): ApiServer {
     const hit = cache.get(key);
     if (hit && hit.until > Date.now()) return hit.p;
     const claims = await deps.verifier.verify(token);
+    if (deps.requireAllowlist && !(await access.isAllowed(claims.email))) {
+      // One audit row per e-mail every ten minutes, so a stranger cannot fill the log.
+      const who = (claims.email ?? claims.subject).toLowerCase();
+      if ((deniedLogged.get(who) ?? 0) < Date.now() - 600_000) {
+        if (deniedLogged.size > 10_000) deniedLogged.clear();
+        deniedLogged.set(who, Date.now());
+        await deps.db.query(
+          `INSERT INTO audit.log (actor_subject, action, resource_type, resource_id, decision, reason, data)
+           VALUES ($1, 'iam.sign_in', 'user', $1, 'deny', 'not on the allow list', $2)`, [claims.subject, { email: claims.email }]);
+      }
+      throw new ForbiddenError('this account is not allowed to use this system; ask an administrator to add your e-mail');
+    }
     const { principal: p } = await directory.signIn(claims);
     if (cache.size > 10_000) cache.clear();
     cache.set(key, { p, until: Date.now() + ttl });
@@ -612,4 +665,10 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
     'content-security-policy': "default-src 'none'; frame-ancestors 'none'", ...headers,
   });
   res.end(JSON.stringify(body));
+}
+
+function strArray(body: any, key: string): string[] {
+  const v = body?.[key];
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) throw new ValidationError(`${key} must be a list of strings`);
+  return v as string[];
 }
