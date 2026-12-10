@@ -19,7 +19,7 @@ export interface InboxItem {
   team: string | null;
   claimedBy: string | null;
   dueAt: Date | null;
-  slaState: 'ok' | 'breached';
+  slaState: 'ok' | 'warning' | 'breached';
   createdAt: Date;
   /** Key of the workflow definition and the step's label, for display. */
   workflowKey: string;
@@ -40,7 +40,7 @@ interface TaskRow {
   team_key: string | null;
   claimed_by: string | null;
   due_at: Date | null;
-  sla_state: 'ok' | 'breached';
+  sla_state: 'ok' | 'warning' | 'breached';
   created_at: Date;
   workflow_key: string;
   label: string | null;
@@ -56,7 +56,7 @@ const OPEN = `SELECT o.*, d.key AS workflow_key,
     FROM work.open_tasks o JOIN rt.instances i ON i.id = o.instance_id JOIN rt.definitions d ON d.id = i.definition_id`;
 
 // Overdue first, then by due date, then oldest.
-const ORDER = `ORDER BY (sla_state = 'breached') DESC, due_at NULLS LAST, created_at`;
+const ORDER = `ORDER BY (sla_state = 'breached') DESC, (sla_state = 'warning') DESC, due_at NULLS LAST, created_at`;
 
 export class TaskInbox {
   private readonly policy: Policy;

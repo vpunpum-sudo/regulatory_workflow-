@@ -303,3 +303,15 @@
   - เพิ่มแผน `docs/phase6/00-plan.md`
 - คำสั่งทดสอบที่รัน + ผลจริง: ไม่มี (งานเอกสาร) ผลก่อนหน้านี้: PR #31 ผ่าน `test` และ `e2e` ใน CI
 - จุดเริ่มงานถัดไป: Phase 6 งานที่ 1: ตาราง AT เทียบกับ Test
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 28)
+- Phase / งาน: Phase 6 งาน 1 (ตาราง AT) รอบ 1a และ 1b
+- สิ่งที่ทำ:
+  - `docs/phase6/01-traceability.md`: ตาราง AT-01..36 เทียบ Test ที่รันใน CI
+  - 1a (PR #33): AT-04 ตอบ 403 + Audit, AT-15 ครบ 50 ครั้ง, AT-29, AT-32 กวาดหา Secret ทุกตาราง
+  - 1b: SLA เตือนก่อนครบ, Role `process_owner`, หน้า "ติดตามงาน", คิวข้อขัดข้องพร้อม Retry / Skip / Cancel, พัก/ทำต่อ/ยกเลิกงาน (`docs/phase6/02-operations.md`)
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm test` 242/242 ผ่าน (ก่อนเพิ่มกรณีสิทธิ์ใน iam.test.ts)
+  - `scripts/ops-e2e.ts` ผ่าน 6 ขั้น
+- การตัดสินใจที่รอ: Role Process Owner ใน REQUIREMENTS ยังเป็น [ข้อเสนอ]
+- จุดเริ่มงานถัดไป: 1c Audit Hash Chain (AT-30)

@@ -7,6 +7,7 @@ import { Integrations } from './pages/Integrations';
 import { Inbox } from './pages/Inbox';
 import { Reviews } from './pages/Reviews';
 import { Migrations } from './pages/Migrations';
+import { Operations } from './pages/Operations';
 import { SharedData } from './pages/SharedData';
 import { useLocale } from './locale';
 
@@ -60,6 +61,7 @@ export function App() {
           {(can('workflow_designer') || can('change_approver')) && <a href="#/data" className={page === 'data' ? 'active' : ''}>ข้อมูลกลาง</a>}
           {(can('workflow_designer') || can('change_approver')) && <a href="#/integrations" className={page === 'integrations' ? 'active' : ''}>การเชื่อมต่อ</a>}
           {can('change_approver') && <a href="#/reviews" className={page === 'reviews' ? 'active' : ''}>รออนุมัติ</a>}
+          {can('process_owner') && <a href="#/ops" className={page === 'ops' ? 'active' : ''}>ติดตามงาน</a>}
           {(can('workflow_designer') || can('change_approver')) && <a href="#/migrations" className={page === 'migrations' ? 'active' : ''}>ย้ายงาน</a>}
         </nav>
         <span className="who">
@@ -78,6 +80,7 @@ export function App() {
         {page === 'reviews' && <Reviews />}
         {page === 'data' && <SharedData />}
         {page === 'integrations' && <Integrations />}
+        {page === 'ops' && <Operations />}
         {page === 'migrations' && <Migrations me={me?.username ?? ''} canApprove={!!can('change_approver')} canEdit={!!can('workflow_designer')} />}
       </main>
     </div>

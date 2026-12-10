@@ -20,13 +20,13 @@
 | AT-08 | Join N-of-M | ผ่าน | `test/runtime/conformance.ts` "n_of_m join fires once…" | |
 | AT-09 | Return ใน Parallel | ผ่าน | `test/runtime/loops-returns.test.ts` cancel_siblings / keep_siblings | |
 | AT-10 | Scenario A + เอกสาร | ผ่าน | `test/scenarios/scenarios.test.ts` (AT-10), `test/files/files-api.test.ts`, `scripts/scenarios-e2e.ts` | |
-| AT-11 | SLA เกิน | ผ่านบางส่วน | `test/work/escalation.test.ts`, `test/runtime/calendar.test.ts`, `test/runtime/conformance.ts` "SLA breach…" | ยังไม่มีเตือนก่อนครบกำหนด และยังไม่มี Dashboard |
+| AT-11 | SLA เกิน | ผ่าน | `test/api/ops-api.test.ts` (เตือนก่อนครบ → เกิน, Dashboard), `test/work/escalation.test.ts`, `test/runtime/calendar.test.ts`, `scripts/ops-e2e.ts` | |
 | AT-12 | Scenario C ลดรูป | ผ่าน | `scripts/phase4-gate-e2e.ts`, `scripts/ui-smoke.ts`, `test/integration/gateway.test.ts` masked call log | |
 | AT-13 | Timeout + Retry | ผ่าน | `test/runtime/conformance.ts` retries / timeout, `test/integration/gateway.test.ts` idempotency key | |
-| AT-14 | Retry ครบ → Incident | ผ่านบางส่วน | `test/runtime/conformance.ts` "retries exhausted raise an incident" | ไม่มี API/หน้าจอ Retry / Skip / Cancel พร้อมเหตุผล |
+| AT-14 | Retry ครบ → Incident | ผ่าน | `test/api/ops-api.test.ts` (Retry / Skip พร้อมค่าที่กรอก / Cancel ต้องมีเหตุผล + Audit), `scripts/ops-e2e.ts`, `test/runtime/conformance.ts` | |
 | AT-15 | Concurrent Submit | ผ่าน | `test/runtime/conformance.ts` "AT-15: two users complete one task 50 times at once…" | |
 | AT-16 | Crash Recovery | ผ่าน | `test/runtime/pg-runtime.test.ts` SIGKILL กลางการเรียก, Timer ที่ครบขณะไม่มี Worker, fencing | |
-| AT-17 | Cancel / Suspend / Resume | ผ่านบางส่วน | `test/runtime/conformance.ts` "suspend blocks work…" (ระดับ Engine) | ยังไม่มี API ให้ผู้ดูแลสั่ง และยังไม่ตรวจ Instance ที่มี Parallel + Timer |
+| AT-17 | Cancel / Suspend / Resume | ผ่าน | `test/api/ops-api.test.ts` (Instance ที่มี Parallel + Timer: Timer ไม่ทำงานขณะพัก, ยกเลิกแล้วไม่มี Token/Task/Job ค้าง), `scripts/ops-e2e.ts` | |
 | AT-18 | Simulation แยก Production | ผ่าน | `test/sim/simulator.test.ts` "a live connector answers from its fixtures…", "…leaves nothing behind" | |
 | AT-19 | Simulation Error Injection | ผ่าน | `test/sim/simulator.test.ts` "mock answers, injected errors…" | |
 | AT-20 | Scenario D Impact | ผ่าน | `test/design/impact.test.ts`, `test/api/impact-api.test.ts`, `scripts/impact-e2e.ts`, `scripts/phase5-gate-e2e.ts` | |
@@ -50,6 +50,7 @@
 ## สรุป
 - เริ่มต้น: ผ่าน 24 ข้อ, ผ่านบางส่วน 8 ข้อ, ยังไม่มี 4 ข้อ (รวม 36)
 - หลังรอบ 1a (AT-04, 15, 29, 32): ผ่าน 28, ผ่านบางส่วน 4, ยังไม่มี 4
+- หลังรอบ 1b (AT-11, 14, 17): ผ่าน 31, ผ่านบางส่วน 1 (AT-30), ยังไม่มี 4 (AT-31, 34, 35, 36)
 - ข้อที่ต้องสร้างฟีเจอร์เพิ่ม (อยู่ใน Spec อยู่แล้ว ไม่ใช่ขยาย Scope):
   1. Operations API + หน้าจอ: รายการ Instance, Suspend / Resume / Cancel, Incident Retry / Skip / Cancel พร้อมเหตุผล, SLA เตือนก่อนครบ + Dashboard (AT-11, 14, 17)
   2. Audit Hash Chain + ตัวตรวจ (AT-30)

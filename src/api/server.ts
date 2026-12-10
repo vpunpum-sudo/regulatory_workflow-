@@ -19,6 +19,7 @@ import type { SimulationService } from '../sim/service.js';
 import type { AiAssistant } from '../ai/assistant.js';
 import type { ComponentService } from '../design/components.js';
 import type { DataService } from '../data/service.js';
+import type { OpsService } from '../ops/service.js';
 
 /**
  * HTTP API (Phase 2). Every request carries an OIDC bearer token; the principal is synced from
@@ -44,6 +45,8 @@ export interface ApiDeps {
   components?: ComponentService;
   /** AI Assistant; without it the /api/ai routes answer 404 and manual editing is unaffected. */
   assistant?: AiAssistant;
+  /** Operations: dashboard, instances, exception queue (Process Owner, platform admin). */
+  ops?: OpsService;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -325,6 +328,28 @@ export function createApi(deps: ApiDeps): Server {
     route('POST', '/api/versions/:id/ai/proposals', async ({ p, params, body }) => ai.propose(p, params.id!, str(body, 'request')));
     route('POST', '/api/ai/proposals/:id/apply', async ({ p, params }) => ai.apply(p, params.id!));
     route('POST', '/api/ai/proposals/:id/discard', async ({ p, params }) => (await ai.discard(p, params.id!), { ok: true }));
+  }
+
+  const ops = deps.ops;
+  if (ops) {
+    route('GET', '/api/ops/dashboard', async ({ p }) => ops.dashboard(p));
+    route('GET', '/api/ops/instances', async ({ p, query }) => ops.instances(p, {
+      workflow: query.get('workflow') ?? undefined, status: query.get('status') ?? undefined, limit: Number(query.get('limit') ?? 50),
+    }));
+    route('GET', '/api/ops/instances/:id', async ({ p, params }) => ops.instance(p, params.id!));
+    route('POST', '/api/ops/instances/:id/suspend', async ({ p, params, body }) => ops.suspend(p, params.id!, str(body, 'reason')));
+    route('POST', '/api/ops/instances/:id/resume', async ({ p, params, body }) => ops.resume(p, params.id!, str(body, 'reason')));
+    route('POST', '/api/ops/instances/:id/cancel', async ({ p, params, body }) => ops.cancel(p, params.id!, str(body, 'reason')));
+    route('GET', '/api/ops/incidents', async ({ p, query }) => ops.incidents(p, {
+      status: query.get('status') === 'resolved' ? 'resolved' : 'open', workflow: query.get('workflow') ?? undefined,
+    }));
+    route('GET', '/api/ops/incidents/:id', async ({ p, params }) => ops.incident(p, params.id!));
+    route('POST', '/api/ops/incidents/:id/:action', async ({ p, params, body }) => {
+      const action = params.action;
+      if (action !== 'retry' && action !== 'skip' && action !== 'cancel') throw new ValidationError('action must be retry, skip or cancel');
+      const output = body?.output === undefined ? undefined : obj(body, 'output');
+      return ops.resolve(p, params.id!, action, str(body, 'reason'), output);
+    });
   }
 
   async function principal(req: IncomingMessage): Promise<Principal> {
