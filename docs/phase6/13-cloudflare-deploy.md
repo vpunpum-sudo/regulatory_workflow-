@@ -39,3 +39,5 @@
 
 ## ตั้งค่า Workers Builds (ครั้งเดียว)
 Settings → Builds: Git repository = `vpunpum-sudo/regulatory_workflow-`, **Production branch = `main`**, Root directory = `/`, Build command ว่าง (ไฟล์ `wrangler.jsonc` รัน `npm run build:cloudflare` เอง), Deploy command = `npx wrangler deploy` ถ้า build ติดตั้งแค่ ~22 แพ็กเกจและฟ้องว่าหาไฟล์ static ไม่เจอ แปลว่ากำลัง build branch ผิด (ไม่ใช่ main)
+
+หมายเหตุ: ถ้า Production branch ไม่ได้บันทึกเป็น `main` Cloudflare จะถือว่า build ของ main เป็น preview และรัน `wrangler preview` ซึ่งล้ม (ต้องมี block `previews`) ให้ตั้งและกดบันทึก Production branch = `main` ใน Settings → Builds ก่อน
