@@ -8,6 +8,7 @@
     "migrate": "tsx src/db/migrate.ts",
     "worker": "tsx src/runtime/worker-main.ts",
     "api": "tsx src/api/main.ts",
+    "api:hosted": "node --env-file=.env.api --import tsx src/api/container-main.ts",
     "web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "seed": "tsx scripts/dev-seed.ts",

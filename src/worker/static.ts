@@ -1,12 +1,26 @@
 /**
- * Worker for the free plan: the web app is served from static assets (see wrangler.jsonc) and this code only
- * answers /api/*, which is not hosted here yet. The full system is src/worker/index.ts (Containers, paid plan).
+ * Worker for the free plan: the web app is served from static assets (see wrangler.jsonc). This code only handles /api/*.
+ * If the API_ORIGIN variable is set (https URL of an API hosted elsewhere, e.g. a Cloudflare Tunnel), requests are
+ * forwarded there with the Cloudflare Access headers, so the browser stays on one origin (no CORS). The API still verifies
+ * the Access JWT itself. Without API_ORIGIN it answers 503. The full system is src/worker/index.ts (Containers, paid plan).
  */
+interface Env { API_ORIGIN?: string }
+
+const json = (status: number, body: object) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
 export default {
-  async fetch(): Promise<Response> {
-    return new Response(
-      JSON.stringify({ error: 'unavailable', message: 'The API is not hosted on this deployment yet. See docs/phase6/13-cloudflare-deploy.md.' }),
-      { status: 503, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } },
-    );
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const origin = env.API_ORIGIN?.trim().replace(/\/+$/, '');
+    if (!origin) return json(503, { error: 'unavailable', message: 'The API is not hosted on this deployment yet. See docs/phase6/14-run-api-locally.md.' });
+    if (!/^https:\/\//.test(origin)) return json(500, { error: 'misconfigured', message: 'API_ORIGIN must be an https URL.' });
+    const url = new URL(req.url);
+    const headers = new Headers(req.headers);
+    headers.delete('host');
+    try {
+      return await fetch(origin + url.pathname + url.search, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body, redirect: 'manual' });
+    } catch {
+      return json(502, { error: 'bad_gateway', message: 'The API is not reachable.' });
+    }
   },
 };
