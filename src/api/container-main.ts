@@ -4,12 +4,18 @@
  * the Worker that starts the container (see src/worker/index.ts):
  *   DATABASE_URL                          PostgreSQL (Supabase)
  *   S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION   Cloudflare R2 through its S3 API
- *   ACCESS_TEAM_DOMAIN, ACCESS_AUD        the Access application in front of the Worker (required)
+ *   AUTH_MODE                             access (default) | oidc: sign-in through a central IdP such as Supabase Auth
+ *   ACCESS_TEAM_DOMAIN, ACCESS_AUD        AUTH_MODE=access: the Access application in front of the Worker (required)
+ *   OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URL   AUTH_MODE=oidc: token issuer, audience (Supabase: authenticated) and
+ *                                         key set (default <issuer>/.well-known/jwks.json). Only people on the
+ *                                         allow list (or BOOTSTRAP_ADMINS) get in; keys must be asymmetric.
  *   BOOTSTRAP_ADMINS                      comma-separated e-mail addresses of the first administrators
  *   INTEGRATION_KEK                       key-encryption key for connector secrets (optional)
- * It refuses to start without the Access settings, so it can never serve unauthenticated.
+ * It refuses to start without the settings of its sign-in mode, so it can never serve unauthenticated.
  */
+import type { IncomingHttpHeaders } from 'node:http';
 import { createPool } from '../db/pool.js';
+import { OidcVerifier } from '../iam/oidc.js';
 import { AccessVerifier, accessToken } from '../iam/access.js';
 import { S3Store } from '../files/s3.js';
 import { Keyring } from '../integration/secrets.js';
@@ -32,6 +38,17 @@ const need = (name: string) => {
 const log = (o: object) => console.log(JSON.stringify({ level: 'info', ...o }));
 const logError = (part: string) => (err: unknown) => console.error(JSON.stringify({ level: 'error', part, msg: (err as Error).message }));
 
+const authMode = process.env.AUTH_MODE ?? 'access';
+if (authMode !== 'access' && authMode !== 'oidc') throw new Error('AUTH_MODE must be access or oidc');
+const verifier = authMode === 'oidc'
+  ? (() => {
+      const issuer = need('OIDC_ISSUER').replace(/\/$/, '');
+      if (!/^https:\/\//.test(issuer)) throw new Error('OIDC_ISSUER must be an https URL');
+      return new OidcVerifier({ issuer, audience: need('OIDC_AUDIENCE'), jwksUrl: process.env.OIDC_JWKS_URL ?? `${issuer}/.well-known/jwks.json`, managedLocally: true });
+    })()
+  : new AccessVerifier({ teamDomain: need('ACCESS_TEAM_DOMAIN'), audience: need('ACCESS_AUD') });
+
+if (authMode === 'oidc') need('BOOTSTRAP_ADMINS'); // otherwise nobody could ever be let in
 const db = createPool(need('DATABASE_URL'));
 const store = S3Store.fromEnv();
 const keyring = Keyring.fromEnv();
@@ -39,7 +56,7 @@ const { deps, components } = composeApi(db, {
   keyring,
   store,
   provider: await providerFromEnv(process.env.AI_PROVIDER ?? 'off'),
-  verifier: new AccessVerifier({ teamDomain: need('ACCESS_TEAM_DOMAIN'), audience: need('ACCESS_AUD') }),
+  verifier,
   rateLimit: { perUser: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 600) },
 });
 await components.load();
@@ -47,7 +64,7 @@ await components.load();
 const metrics = new ApiMetrics();
 const server = createApi({
   ...deps, metrics, accessLog: true,
-  tokenFrom: (h) => accessToken(h),
+  ...(authMode === 'access' ? { tokenFrom: (h: IncomingHttpHeaders) => accessToken(h) } : { requireAllowlist: true }),
   bootstrapAdmins: (process.env.BOOTSTRAP_ADMINS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 });
 // Health and metrics on their own port, reachable by the Worker that fronts this container but not public.

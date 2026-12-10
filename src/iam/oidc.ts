@@ -38,13 +38,22 @@ export interface OidcOptions {
   /** Override for tests; by default keys are fetched from the issuer's JWKS endpoint and cached. */
   keys?: JWTVerifyGetKey;
   clockToleranceSec?: number;
+  /** Where the issuer publishes its signing keys. Default: the Keycloak path under the issuer. */
+  jwksUrl?: string;
+  /**
+   * A central IdP that only proves who the person is (e.g. Supabase Auth): the platform keeps teams
+   * and roles itself, the e-mail is required and must be verified, and the user name is the e-mail.
+   */
+  managedLocally?: boolean;
+  /** With managedLocally: accept only tokens whose e-mail is verified (default true). */
+  requireVerifiedEmail?: boolean;
 }
 
 export class OidcVerifier implements TokenVerifier {
   private readonly keys: JWTVerifyGetKey;
 
   constructor(private readonly opts: OidcOptions) {
-    this.keys = opts.keys ?? createRemoteJWKSet(new URL(`${opts.issuer.replace(/\/$/, '')}/protocol/openid-connect/certs`));
+    this.keys = opts.keys ?? createRemoteJWKSet(new URL(opts.jwksUrl ?? `${opts.issuer.replace(/\/$/, '')}/protocol/openid-connect/certs`));
   }
 
   async verify(token: string): Promise<IdentityClaims> {
@@ -60,6 +69,7 @@ export class OidcVerifier implements TokenVerifier {
     } catch (err) {
       throw new AuthenticationError(`invalid token: ${(err as Error).message}`);
     }
+    if (this.opts.managedLocally) return this.managedClaims(payload);
     const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
     return {
       subject: payload.sub!,
@@ -68,6 +78,25 @@ export class OidcVerifier implements TokenVerifier {
       name: typeof payload.name === 'string' ? payload.name : null,
       groups: strings(payload.groups),
       roles: strings(payload.roles),
+    };
+  }
+
+  private managedClaims(payload: import('jose').JWTPayload): IdentityClaims {
+    const meta = (payload.user_metadata ?? {}) as Record<string, unknown>;
+    const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+    if (!email) throw new AuthenticationError('token has no e-mail');
+    if (this.opts.requireVerifiedEmail !== false && payload.email_verified !== true && meta.email_verified !== true) {
+      throw new AuthenticationError('e-mail is not verified');
+    }
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+    return {
+      subject: payload.sub!,
+      username: email,
+      email,
+      name: str(payload.name) ?? str(meta.full_name) ?? str(meta.name),
+      groups: [],
+      roles: [],
+      managedLocally: true,
     };
   }
 }
