@@ -143,6 +143,7 @@ try {
   }
   writeFileSync(join(dir, 'objects.json'), JSON.stringify(manifest));
   const backupMs = performance.now() - t0;
+  const srcAttached = Number((await src.query<{ n: string }>(`SELECT count(*) n FROM files.objects WHERE attached_at IS NOT NULL`)).rows[0]!.n);
   const after = await counts(src);
   const moved = Object.keys(before).filter((k) => before[k] !== after[k]).map((k) => `${k}: ${before[k]} → ${after[k]}`);
   expect(!moved.length, `the source changed while it was being backed up (${moved.join('; ')}); run the drill on an idle system`);
@@ -214,7 +215,7 @@ try {
   // Every attachment is in the new bucket with the sha256 recorded in the database.
   const files = (await restored.query<{ storage_key: string; sha256: string }>(
     `SELECT storage_key, sha256 FROM files.objects WHERE attached_at IS NOT NULL ORDER BY id`)).rows;
-  expect(files.length === attached, `expected ${attached} attached files, restored has ${files.length}`);
+  expect(files.length === srcAttached && srcAttached >= attached, `expected ${srcAttached} attached files (${attached} from this drill), restored has ${files.length}`);
   let bad = 0;
   for (const f of files) {
     const bytes = await dstStore.get(f.storage_key).catch(() => null);
