@@ -8,6 +8,8 @@
  *                 | anthropic (real model: needs credentials and the owner's approval)
  *   AI_MONTHLY_TOKEN_BUDGET   default 2000000
  *   RATE_LIMIT_PER_MINUTE     requests per signed-in user per minute, default 600
+ *   API_METRICS_PORT  default 9465 (0 = any free port): /metrics, /health, /ready on 127.0.0.1 (internal port, not the public API)
+ *   LOG_REQUESTS  off to silence the one-line JSON access log (default on)
  */
 import { createPool } from '../db/pool.js';
 import { OidcVerifier } from '../iam/oidc.js';
@@ -16,6 +18,7 @@ import { Keyring } from '../integration/secrets.js';
 import { providerFromEnv } from '../ai/providers.js';
 import { composeApi } from './compose.js';
 import { createApi } from './server.js';
+import { ApiMetrics, startObservability } from '../obs/metrics.js';
 
 const db = createPool();
 // Attachments: S3-compatible storage (SeaweedFS in Dev/Test; S3_* variables, see .env.example).
@@ -32,10 +35,12 @@ const { deps, components } = composeApi(db, {
 });
 const loaded = await components.load();
 if (loaded.length) console.log(JSON.stringify({ level: 'info', msg: `registered components: ${loaded.join(', ')}` }));
-const server = createApi(deps);
+const metrics = new ApiMetrics();
+const server = createApi({ ...deps, metrics, accessLog: process.env.LOG_REQUESTS !== 'off' });
+const obs = startObservability({ port: Number(process.env.API_METRICS_PORT ?? 9465), metrics, db });
 const port = Number(process.env.PORT ?? 3001);
 server.listen(port, '127.0.0.1', () => console.log(JSON.stringify({ level: 'info', msg: `api listening on 127.0.0.1:${port}` })));
 
-const stop = () => server.close(() => void db.end());
+const stop = () => { obs.close(); server.close(() => void db.end()); };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);

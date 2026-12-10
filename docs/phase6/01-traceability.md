@@ -43,7 +43,7 @@
 | AT-31 | หน่วยงานที่สอง | ผ่าน | `test/api/org-units-api.test.ts`, `scripts/org-unit-e2e.ts` | คัดลอก Template พร้อมจับคู่ทีม (`docs/phase6/06-org-unit-template.md`); Design อ่านข้ามหน่วยงานได้โดยตั้งใจ |
 | AT-32 | Secret ไม่รั่ว | ผ่าน | `test/integration/gateway.test.ts` "AT-32: no secret value in any API response or stored row" (กวาดทุกตาราง), masked call log; AI redaction ใน `test/api/ai-api.test.ts` | Log ของ Process ตรวจในงาน 5 (Observability) |
 | AT-33 | Webhook Replay | ผ่าน | `test/integration/webhook.test.ts` "…replay protection", "repeats change nothing" | |
-| AT-34 | Backup/Restore | ยังไม่มี | | Phase 6 งาน 4 (DR Drill) |
+| AT-34 | Backup/Restore | ผ่านในเครื่อง | `scripts/dr-drill.ts` (กู้ไปฐานข้อมูลและ Bucket ใหม่: แถวทุกตารางเท่ากัน, ไฟล์ตรง sha256, Audit Head Hash เดียวกัน, ทำงานต่อได้, 1.9 วินาที) | `docs/phase6/08-backup-dr.md`; RPO 15 นาทีต้องใช้ PITR/WAL บนระบบจริง และซ้อมซ้ำที่ขนาดจริง |
 | AT-35 | Annotation ไม่ทำลายต้นฉบับ | ผ่าน | `test/files/files-api.test.ts` "AT-35", `scripts/annotate-mobile-e2e.ts` (วาดบน PDF, เปิดใหม่, Hash เดิม) | |
 | AT-36 | Mobile | ผ่าน | `scripts/annotate-mobile-e2e.ts` (Scenario A บน Pixel 7, แผนที่แจ้งว่าใช้บนมือถือไม่ได้) | |
 
@@ -89,3 +89,5 @@ CI job `e2e` (`scripts/e2e.sh`) รันทุก Scenario ต่อกัน�
 ## Security ASVS L2 (งาน 2)
 รายงานและหลักฐานต่อหมวด: `docs/phase6/05-security-asvs.md`
 Test ที่เพิ่ม: `test/api/security.test.ts` (ทุก Route ปฏิเสธเมื่อไม่มี Token, Headers, Rate limit), `test/security/sql-static.test.ts`, ขั้น "Security check" ใน CI
+
+- หลังรอบงาน 4 (AT-34): ผ่านครบ 36 ในเครื่อง; ที่เหลือคือสิ่งที่ต้องทำบนระบบจริง (ดู Gate)

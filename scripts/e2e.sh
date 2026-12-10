@@ -37,3 +37,4 @@ npx tsx scripts/phase5-gate-e2e.ts "$out"
 npx tsx scripts/ops-e2e.ts "$out"
 npx tsx scripts/org-unit-e2e.ts "$out"
 npx tsx scripts/annotate-mobile-e2e.ts "$out"
+npx tsx scripts/dr-drill.ts

@@ -351,3 +351,15 @@
 - การตัดสินใจที่รอ: KMS/Vault, สแกน Virus, Pen-test ภายนอก
 - เพิ่มเติม งาน 1d (AT-31): คัดลอก Template พร้อมจับคู่ทีม และบังคับ Data Scope ตาม Org Unit (`docs/phase6/06-org-unit-template.md`)
   - `test/api/org-units-api.test.ts` ผ่าน, `scripts/org-unit-e2e.ts` 5 ขั้น ผ่าน
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 32)
+- Phase / งาน: Phase 6 งาน 3–7 (Load test, Backup/DR, Observability, Runbook/คู่มือ/UAT, สรุป Gate)
+- สิ่งที่ทำ:
+  - `scripts/load-test.ts`: 450 ผู้ใช้พร้อมกัน และพุ่งสูง 750 งาน (`docs/phase6/07-load-test.md`)
+  - `scripts/dr-drill.ts` (อยู่ใน e2e.sh): สำรอง กู้คืนไปฐานข้อมูลและ Bucket ใหม่ ตรวจครบ (AT-34) (`08-backup-dr.md`)
+  - `src/obs/metrics.ts`: Metrics, Health, Request ID, Access Log แบบ JSON; `ops/observability/` (Alert 13 ตัว, Dashboard) (`09-observability.md`)
+  - Runbook, คู่มือผู้ใช้, Checklist UAT (`10`–`12`) และ `docs/PHASE-6-GATE.md`
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm test` 270/270 ผ่าน (รวม `test/obs/*` 6 ตัวใหม่)
+  - load-test ผ่านทั้ง A, B, C; dr-drill ผ่านทุกขั้น; security-check ผ่าน
+- การตัดสินใจที่รอ: ปิด Phase 6 ฝั่งในเครื่อง และรายการในข้อ 4 ของ `docs/PHASE-6-GATE.md`

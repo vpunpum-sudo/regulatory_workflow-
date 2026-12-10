@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Db } from '../db/pool.js';
+import type { ApiMetrics } from '../obs/metrics.js';
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import { Directory, type Principal } from '../iam/directory.js';
 import { AuthenticationError, bearerToken, type TokenVerifier } from '../iam/oidc.js';
@@ -54,6 +55,10 @@ export interface ApiDeps {
   rateLimit?: { perUser?: number; authFailuresPerIp?: number; openPerIp?: number };
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
+  /** Request counters and latency for /metrics (see src/obs/metrics.ts). */
+  metrics?: ApiMetrics;
+  /** One JSON log line per request on stdout: id, method, route, status, ms, user id. No bodies, tokens or query strings. */
+  accessLog?: boolean;
 }
 
 type Handler = (ctx: { p: Principal; params: Record<string, string>; body: any; query: URLSearchParams; headers: IncomingMessage["headers"] }) => Promise<unknown>;
@@ -437,6 +442,20 @@ export function createApi(deps: ApiDeps): ApiServer {
 
   const server = createServer(async (req, res) => {
     const ip = req.socket.remoteAddress ?? '?';
+    // Every answer carries a request id, so a user's report can be matched to the log line.
+    const incoming = req.headers['x-request-id'];
+    const requestId = typeof incoming === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(incoming) ? incoming : randomUUID();
+    res.setHeader('x-request-id', requestId);
+    const started = performance.now();
+    const seen: { route: string; user: string | null } = { route: 'unmatched', user: null };
+    deps.metrics && (deps.metrics.inFlight += 1);
+    res.on('close', () => {
+      const ms = performance.now() - started;
+      if (deps.metrics) { deps.metrics.inFlight -= 1; deps.metrics.observe(req.method ?? '?', seen.route, res.statusCode, ms / 1000); }
+      if (deps.accessLog) {
+        console.log(JSON.stringify({ level: res.statusCode >= 500 ? 'error' : 'info', msg: 'request', requestId, method: req.method, route: seen.route, status: res.statusCode, ms: Math.round(ms), user: seen.user }));
+      }
+    });
     try {
       if (limits.authFailures.blocked(ip)) return send(res, 429, { error: 'rate_limited', message: 'too many failed sign-ins' }, { 'retry-after': '60' });
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -445,11 +464,12 @@ export function createApi(deps: ApiDeps): ApiServer {
       let open = false;
       let params: Record<string, string> = {};
       let pathKnown = false;
-      for (const [m, re, h, isRaw, isOpen] of routes) {
+      for (const [m, re, h, isRaw, isOpen, path] of routes) {
         const match = re.exec(url.pathname);
         if (!match) continue;
         pathKnown = true;
         if (m === req.method) {
+          seen.route = path;
           handler = h;
           raw = isRaw;
           open = isOpen;
@@ -460,6 +480,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       if (!handler) return send(res, pathKnown ? 405 : 404, { error: pathKnown ? 'method not allowed' : 'not found' });
       if (open && !limits.open.take(ip)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
       const p = open ? (undefined as unknown as Principal) : await principal(req);
+      if (!open) seen.user = p.userId;
       if (!open && !limits.perUser.take(p.userId)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
       const body = open && raw ? await readBytes(req, MAX_HOOK_BYTES) : raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' ? await readJson(req) : undefined;
       const out = await handler({ p, params, body, query: url.searchParams, headers: req.headers });
