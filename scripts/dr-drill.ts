@@ -76,6 +76,8 @@ const dir = mkdtempSync(join(tmpdir(), 'dr-'));
 let child: ChildProcess | null = null;
 let restored: ReturnType<typeof createPool> | null = null;
 let ok = false;
+let dstStoreForCleanup: S3Store | null = null;
+let restoredKeys: string[] = [];
 try {
   // ---------------------------------------------------------------- 1. work
   const alice = await token('alice');
@@ -173,8 +175,19 @@ try {
     .split('\n').filter((l) => !/^SET transaction_timeout\b/.test(l)).join('\n');
   execFileSync('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', RESTORE_DB, ...pgArgs('postgres').slice(0, 6)], { env: PGENV, input: sql, stdio: ['pipe', 'ignore', 'inherit'], maxBuffer: 1 << 30 });
   const dstStore = S3Store.fromEnv({ ...process.env, S3_BUCKET: RESTORE_BUCKET });
+  dstStoreForCleanup = dstStore;
   await dstStore.ensureBucket();
-  for (const m of JSON.parse(readFileSync(join(dir, 'objects.json'), 'utf8')) as typeof manifest) await dstStore.put(m.key, readFileSync(join(dir, 'objects', m.file)), 'application/pdf');
+  // A brand new bucket can answer 500 for its first writes while the store allocates space for it
+  // (seen with SeaweedFS in CI), so each object is retried for up to 30 seconds.
+  const putWithRetry = async (key: string, bytes: Buffer) => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await dstStore.put(key, bytes, 'application/octet-stream'); } catch (err) {
+        if (attempt >= 30) throw err;
+        await sleep(1000);
+      }
+    }
+  };
+  for (const m of JSON.parse(readFileSync(join(dir, 'objects.json'), 'utf8')) as typeof manifest) { await putWithRetry(m.key, readFileSync(join(dir, 'objects', m.file))); restoredKeys.push(m.key); }
   const dataMs = performance.now() - r0;
   child = spawn('npx', ['tsx', 'src/api/main.ts'], {
     env: { ...process.env, DATABASE_URL: RESTORE_URL.toString(), S3_BUCKET: RESTORE_BUCKET, PORT: String(RESTORE_PORT), RATE_LIMIT_PER_MINUTE: '1000000', API_METRICS_PORT: '0' },
@@ -254,6 +267,11 @@ try {
   const admin = createPool(ADMIN_URL.toString());
   await admin.query(`DROP DATABASE IF EXISTS ${RESTORE_DB} WITH (FORCE)`).catch(() => undefined);
   await admin.end();
+  // The drill's own bucket goes away again (a bucket holds on to storage volumes of the store).
+  if (dstStoreForCleanup) {
+    for (const k of restoredKeys) await dstStoreForCleanup.delete(k).catch(() => undefined);
+    await dstStoreForCleanup.deleteBucket().catch(() => undefined);
+  }
   rmSync(dir, { recursive: true, force: true });
   if (report) writeFileSync(report, JSON.stringify({ ...result, pass: ok }, null, 2));
 }

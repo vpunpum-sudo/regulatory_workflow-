@@ -63,6 +63,12 @@ export class S3Store implements ObjectStore {
     if (res.status !== 204 && res.status !== 200) throw new Error(`delete ${key}: ${res.status}`);
   }
 
+  /** Removes the (empty) bucket; a missing bucket is fine. Used to clean up after a restore drill. */
+  async deleteBucket(): Promise<void> {
+    const res = await this.request('DELETE', '');
+    if (![200, 204, 404].includes(res.status)) throw new Error(`delete bucket: ${res.status}`);
+  }
+
   private async request(method: string, key: string, body?: Buffer, extra: Record<string, string> = {}) {
     const url = new URL(this.cfg.endpoint);
     const path = `/${encode(this.cfg.bucket)}${key ? `/${key.split('/').map(encode).join('/')}` : ''}`;

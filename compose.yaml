@@ -47,7 +47,9 @@ services:
   objects:
     # S3-compatible object storage for attachments (SeaweedFS, Apache-2.0).
     image: chrislusf/seaweedfs:4.57
-    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
+    # Every bucket grows its own set of volumes; the default limit (8) is used up by two buckets, which
+    # breaks restoring into a new bucket (scripts/dr-drill.ts). Dev/Test only.
+    command: ["server", "-dir=/data", "-volume.max=100", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
     ports: ["127.0.0.1:${S3_PORT:-8333}:8333"]
     volumes:
       - objdata:/data
