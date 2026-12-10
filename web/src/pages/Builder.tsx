@@ -13,11 +13,51 @@ export function Builder({ versionId }: { versionId?: string }) {
   return versionId ? <Editor versionId={versionId} /> : <ArtifactList />;
 }
 
+interface HistoryRow {
+  id: string; version: number; status: string; created_by: string; published_at: string | null; published_by: string | null;
+  based_on: number | null; title: string | null; source: string | null; release_no: number | null; active_instances: number;
+}
+
+const STATUS_TH: Record<string, string> = { draft: 'ฉบับร่าง', in_review: 'รออนุมัติ', published: 'ใช้งานอยู่', archived: 'เลิกใช้แล้ว', rejected: 'ไม่อนุมัติ' };
+
+/** Version history of one artifact, with rollback to an earlier published version (AT-23). */
+function History({ row, onError }: { row: ArtifactRow; onError: (m: string) => void }) {
+  const [rows, setRows] = useState<HistoryRow[] | null>(null);
+  useEffect(() => { api<HistoryRow[]>('GET', `/api/artifacts/${row.kind}/${row.key}/history`).then(setRows).catch((e) => onError(e.message)); }, [row.kind, row.key]);
+  const open = row.latest.status === 'draft' || row.latest.status === 'in_review';
+  const rollback = async (h: HistoryRow) => {
+    try {
+      const v = await api('POST', `/api/artifacts/${row.kind}/${row.key}/rollback`, { toVersion: h.version });
+      window.location.hash = `#/builder/${v.id}`;
+    } catch (e) { onError((e as Error).message); }
+  };
+  if (!rows) return null;
+  return (
+    <table className="history" aria-label={`ประวัติ ${row.key}`}>
+      <thead><tr><th>ฉบับ</th><th>สถานะ</th><th>คำขอเปลี่ยนแปลง</th><th>สร้างโดย</th><th>Release</th><th>งานที่ยังทำอยู่</th><th /></tr></thead>
+      <tbody>
+        {rows.map((h) => (
+          <tr key={h.id}>
+            <td>v{h.version}{h.based_on && h.based_on !== h.version - 1 ? <span className="muted"> (จาก v{h.based_on})</span> : null}</td>
+            <td>{STATUS_TH[h.status] ?? h.status}</td>
+            <td>{h.title ?? '—'}{h.source === 'ai' ? ' · AI' : ''}</td>
+            <td>{h.created_by}</td>
+            <td>{h.release_no ? `#${h.release_no}` : '—'}</td>
+            <td>{h.release_no ? h.active_instances : '—'}</td>
+            <td>{h.status === 'archived' && <button disabled={open} title={open ? 'มีฉบับร่างหรือคำขอที่รออยู่' : undefined} onClick={() => rollback(h)}>ย้อนกลับเป็นฉบับนี้</button>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function ArtifactList() {
   const [rows, setRows] = useState<ArtifactRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [form, setForm] = useState({ key: '', name: '', ownerTeam: 'platform' });
   const [screenForm, setScreenForm] = useState({ key: '', name: '', nodeId: '', team: '' });
+  const [shown, setShown] = useState<string | null>(null);
   const load = () => api<ArtifactRow[]>('GET', '/api/artifacts').then(setRows).catch((e) => setMsg(e.message));
   useEffect(() => void load(), []);
 
@@ -59,14 +99,21 @@ function ArtifactList() {
       <table>
         <thead><tr><th>ชนิด</th><th>Key</th><th>ชื่อ</th><th>ทีมเจ้าของ</th><th>ฉบับใช้งาน</th><th>ฉบับล่าสุด</th><th /></tr></thead>
         <tbody>
-          {rows.map((r) => (
-            <tr key={`${r.kind}:${r.key}`}>
-              <td>{r.kind === 'workflow' ? 'Workflow' : 'หน้าจอ'}</td><td><code>{r.key}</code></td><td>{r.name}</td><td>{r.owner_team}</td>
-              <td>{r.published_version ? `v${r.published_version}` : '—'}</td>
-              <td><a href={`#/builder/${r.latest.id}`}>v{r.latest.version} · {r.latest.status}</a></td>
-              <td>{r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? 'แก้ไขต่อ' : 'สร้างฉบับร่างใหม่'}</button>}</td>
-            </tr>
-          ))}
+          {rows.map((r) => {
+            const id = `${r.kind}:${r.key}`;
+            return [
+              <tr key={id}>
+                <td>{r.kind === 'workflow' ? 'Workflow' : 'หน้าจอ'}</td><td><code>{r.key}</code></td><td>{r.name}</td><td>{r.owner_team}</td>
+                <td>{r.published_version ? `v${r.published_version}` : '—'}</td>
+                <td><a href={`#/builder/${r.latest.id}`}>v{r.latest.version} · {r.latest.status}</a></td>
+                <td className="row">
+                  {r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? 'แก้ไขต่อ' : 'สร้างฉบับร่างใหม่'}</button>}
+                  <button aria-expanded={shown === id} onClick={() => setShown(shown === id ? null : id)}>ประวัติ</button>
+                </td>
+              </tr>,
+              shown === id && <tr key={`${id}:h`}><td colSpan={7}><History row={r} onError={setMsg} /></td></tr>,
+            ];
+          })}
         </tbody>
       </table>
       <h3>สร้าง Workflow ใหม่</h3>

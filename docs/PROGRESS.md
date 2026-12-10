@@ -229,3 +229,16 @@
   - `npm test` 215/215 ผ่าน
   - `scripts/impact-e2e.ts` ผ่าน
 - จุดเริ่มงานถัดไป: งานที่ 2 Change Request ครบวงจร (Rollback, SoD, เวอร์ชันเดิมทำต่อ)
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 23)
+- Phase / งาน: Phase 5 งานที่ 2–3: Rollback, ประวัติเวอร์ชัน, ย้ายงานข้ามเวอร์ชันทีละรายการ
+- สิ่งที่ทำ:
+  - Migration `014_migration.sql`
+  - `src/design/migration.ts` และ `PgExecutionBackend.migrate()`
+  - `ArtifactService.rollback()` และ `history()`
+  - หน้า "ย้ายงาน" และส่วนประวัติในหน้าออกแบบ
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 217/217 ผ่าน
+  - `scripts/release-e2e.ts` ผ่าน
+- จุดเริ่มงานถัดไป: งานที่ 4 Simulation Namespace + Regression Suite

@@ -14,6 +14,7 @@ import { ComponentRegistry } from '../ui/registry.js';
 import { TaskScreenService } from '../ui/task-screens.js';
 import { TaskInbox } from '../work/inbox.js';
 import { createApi } from './server.js';
+import { MigrationService } from '../design/migration.js';
 import { FileService } from '../files/service.js';
 import { S3Store } from '../files/s3.js';
 import { IntegrationGateway } from '../integration/gateway.js';
@@ -44,6 +45,7 @@ const server = createApi({
   data,
   integration,
   webhooks: new InboundWebhooks(db, backend, gateway),
+  migrations: new MigrationService(db, backend),
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
 });
 const port = Number(process.env.PORT ?? 3001);

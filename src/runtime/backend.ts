@@ -36,6 +36,27 @@ export type HandlerRegistry = Record<string, ServiceHandler>;
  * (ADR-001: Temporal is the fallback) without changing callers. Every method is a command or a
  * query on a workflow instance; there is no method that exposes how state is stored.
  */
+export interface MigrationSpec {
+  toDefinitionId: string;
+  /** Node id in the current version → node id in the new one. Nodes not listed keep their id. */
+  nodeMap?: Record<string, string>;
+  /** Mapping rules applied to the instance data on the way. */
+  transform?: Array<{ target: string; expr: unknown; type?: string; required?: boolean; onConflict?: string }>;
+}
+
+export interface MigrationResult {
+  instanceId: string;
+  fromDefinitionId: string;
+  toDefinitionId: string;
+  /** Where each open step goes. */
+  moves: Array<{ from: string; to: string; kind: string }>;
+  /** Values the transform writes. */
+  writes: Array<{ path: string; old: unknown; value: unknown }>;
+  /** Why the instance cannot move; empty when it can. */
+  problems: string[];
+  migrated: boolean;
+}
+
 export interface ExecutionBackend {
   /** Register a graph as a new published, immutable version. Returns its id. */
   publish(key: string, graph: WorkflowGraph): Promise<{ definitionId: string; version: number }>;
@@ -55,6 +76,13 @@ export interface ExecutionBackend {
    * Returns the instances that moved on; none when nothing waits.
    */
   deliverEvent(event: string, key: string, payload: Record<string, unknown>, actor: string, opts?: CommandOptions): Promise<string[]>;
+
+  /**
+   * Move one instance to another published version of its workflow (Phase 5). Every open step is
+   * moved to the node the map names (or the node with the same id) and the data is transformed.
+   * With dryRun nothing is written: the result says what would happen and what stands in the way.
+   */
+  migrate(instanceId: string, plan: MigrationSpec, actor: string, opts?: { dryRun?: boolean; ref?: Record<string, unknown> }): Promise<MigrationResult>;
 
   cancel(instanceId: string, actor: string, reason: string): Promise<InstanceView>;
   suspend(instanceId: string, actor: string, reason: string): Promise<InstanceView>;
