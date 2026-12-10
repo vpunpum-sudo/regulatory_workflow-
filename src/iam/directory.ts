@@ -7,7 +7,7 @@ import { AuthenticationError, type IdentityClaims } from './oidc.js';
  */
 
 /** ai_service: the AI Service's own identity. It may read designs, never edit or publish them (AT-26). */
-export const ROLES = ['platform_admin', 'workflow_designer', 'change_approver', 'task_worker', 'ai_service', 'process_owner'] as const;
+export const ROLES = ['platform_admin', 'workflow_designer', 'change_approver', 'task_worker', 'ai_service', 'process_owner', 'auditor'] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface Principal {

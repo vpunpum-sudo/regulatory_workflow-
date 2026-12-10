@@ -20,6 +20,7 @@ import type { AiAssistant } from '../ai/assistant.js';
 import type { ComponentService } from '../design/components.js';
 import type { DataService } from '../data/service.js';
 import type { OpsService } from '../ops/service.js';
+import type { AuditService } from '../audit/service.js';
 
 /**
  * HTTP API (Phase 2). Every request carries an OIDC bearer token; the principal is synced from
@@ -47,6 +48,8 @@ export interface ApiDeps {
   assistant?: AiAssistant;
   /** Operations: dashboard, instances, exception queue (Process Owner, platform admin). */
   ops?: OpsService;
+  /** Audit log viewer and hash-chain check (auditor, platform admin). */
+  audit?: AuditService;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -350,6 +353,16 @@ export function createApi(deps: ApiDeps): Server {
       const output = body?.output === undefined ? undefined : obj(body, 'output');
       return ops.resolve(p, params.id!, action, str(body, 'reason'), output);
     });
+  }
+
+  const audit = deps.audit;
+  if (audit) {
+    route('GET', '/api/audit', async ({ p, query }) => audit.list(p, {
+      resourceType: query.get('resourceType') ?? undefined, resourceId: query.get('resourceId') ?? undefined,
+      actor: query.get('actor') ?? undefined, action: query.get('action') ?? undefined,
+      before: query.get('before') ? Number(query.get('before')) : undefined, limit: Number(query.get('limit') ?? 100),
+    }));
+    route('GET', '/api/audit/verify', async ({ p }) => audit.verify(p));
   }
 
   async function principal(req: IncomingMessage): Promise<Principal> {

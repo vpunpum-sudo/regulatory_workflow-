@@ -4,7 +4,8 @@
  * olga (process_owner, platform) sees them on the dashboard and in the exception queue, skips one
  * with values typed in by hand, and retries the other once the Mock answers again. She then
  * suspends and resumes a third request, with a reason each time, and reads its timeline.
- * bob (a worker) has no operations page.
+ * bob (a worker) has no operations page. ann (auditor) finds olga's actions in the Audit Log with
+ * their reasons and checks the hash chain (AT-30).
  * Needs the same services as scripts/ui-smoke.ts.   npx tsx scripts/ops-e2e.ts [outDir]
  */
 import { createRequire } from 'node:module';
@@ -182,6 +183,20 @@ try {
   await page.screenshot({ path: join(out, 'ops-3-timeline.png'), fullPage: true });
   await api('alice', 'POST', `/api/tasks/${t3.taskId}/complete`, { data: {} });
   step('suspend (work cannot move) and resume, each with a reason, shown in the timeline');
+  await ctx.close();
+
+  ctx = await signIn('ann');
+  if (await page.getByRole('link', { name: 'ติดตามงาน' }).count()) throw new Error('an auditor does not operate work');
+  await page.getByRole('link', { name: 'Audit Log' }).click();
+  await page.getByLabel('Action').fill('incident.');
+  await page.getByRole('button', { name: 'ค้นหา' }).click();
+  const log = page.getByRole('table', { name: 'บันทึกการตรวจสอบ' });
+  await log.locator('tr', { hasText: 'incident.skip' }).getByText('ชำระที่เคาน์เตอร์แล้ว ใบเสร็จ R-77').waitFor();
+  await log.locator('tr', { hasText: 'incident.retry' }).getByText('olga').waitFor();
+  await page.getByRole('button', { name: 'ตรวจห่วงโซ่ Hash' }).click();
+  await page.getByText(/ห่วงโซ่ Hash ถูกต้อง: ผนึกแล้ว \d+ จาก \d+ แถว/).waitFor();
+  await page.screenshot({ path: join(out, 'ops-4-audit.png'), fullPage: true });
+  step('ann (auditor): olga\'s actions with their reasons in the Audit Log; the hash chain verifies');
   await ctx.close();
 } catch (err) {
   if (page) await page.screenshot({ path: join(out, 'ops-FAILED.png'), fullPage: true }).catch(() => {});

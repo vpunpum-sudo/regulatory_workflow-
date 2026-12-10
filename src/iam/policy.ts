@@ -87,10 +87,12 @@ export function decide(p: Principal, action: Action, r: Resource): Decision {
       return p.teams.has(r.team) ? { allow: true, reason: `process_owner of ${r.team}` } : { allow: false, reason: `owned by ${r.team}` };
     case 'instance.start':
       return has('task_worker') ? { allow: true, reason: 'task_worker' } : { allow: false, reason: 'needs task_worker' };
+    case 'audit.read':
+      // Auditor: reads the audit log and its hash chain, nothing else (REQUIREMENTS §1).
+      return has('auditor') ? { allow: true, reason: 'auditor' } : { allow: false, reason: 'needs auditor or platform_admin' };
     case 'task.reassign':
     case 'integration.admin':
     case 'iam.manage':
-    case 'audit.read':
       return { allow: false, reason: 'needs platform_admin' };
   }
 }

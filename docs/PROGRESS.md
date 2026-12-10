@@ -315,3 +315,15 @@
   - `scripts/ops-e2e.ts` ผ่าน 6 ขั้น
 - การตัดสินใจที่รอ: Role Process Owner ใน REQUIREMENTS ยังเป็น [ข้อเสนอ]
 - จุดเริ่มงานถัดไป: 1c Audit Hash Chain (AT-30)
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 29)
+- Phase / งาน: Phase 6 งาน 1c: Audit Hash Chain (AT-30)
+- สิ่งที่ทำ:
+  - Migration `019_audit_chain.sql`: ตาราง `audit.chain` และฟังก์ชัน `audit.seal` / `audit.verify`
+  - Worker ผนึก Audit ทุก 2 วินาที
+  - Role `auditor` และผู้ใช้ Dev `ann`
+  - หน้า Audit Log (`docs/phase6/03-audit-chain.md`)
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `test/iam/audit-chain.test.ts` 3/3 ผ่าน
+  - `scripts/ops-e2e.ts` 7 ขั้น ผ่าน
+- จุดเริ่มงานถัดไป: 1d Org Unit Data Scope (AT-31)

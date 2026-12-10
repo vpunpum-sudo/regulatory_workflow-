@@ -30,6 +30,10 @@
       {
         "name": "process_owner",
         "description": "Process Owner: dashboard and exception handling for the workflows their teams own (Dev/Test)"
+      },
+      {
+        "name": "auditor",
+        "description": "Auditor: reads the audit log and checks its hash chain (Dev/Test)"
       }
     ]
   },
@@ -305,6 +309,27 @@
       ],
       "realmRoles": [
         "process_owner"
+      ],
+      "groups": [
+        "/org/platform"
+      ]
+    },
+    {
+      "username": "ann",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ann",
+      "lastName": "Auditor",
+      "email": "ann@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "auditor"
       ],
       "groups": [
         "/org/platform"

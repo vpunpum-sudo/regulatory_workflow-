@@ -91,7 +91,7 @@ describe('Directory sync and audit', () => {
     await db.query("INSERT INTO audit.log (action, resource_type, decision) VALUES ('test', 'test', 'info')");
     await assert.rejects(db.query('UPDATE audit.log SET decision = $1', ['allow']), /append-only/);
     await assert.rejects(db.query('DELETE FROM audit.log'), /append-only/);
-    await assert.rejects(db.query('TRUNCATE audit.log'), /append-only/);
+    await assert.rejects(db.query('TRUNCATE audit.log'), /append-only|referenced in a foreign key/, 'refused: by the trigger, or first by the hash chain that references it');
   });
 
   test('policy denies are audited and enforce throws', async () => {
@@ -114,6 +114,7 @@ describe('Permission matrix (deny by default)', () => {
   const admin = principal(['platform_admin'], [], 'root');
   const nobody = principal([], ['team_b'], 'eve');
   const owner = principal(['process_owner'], ['platform'], 'olga');
+  const auditor = principal(['auditor'], [], 'ann');
   // AT-26: the AI Service identity reads, and is refused everything else even with other roles.
   const ai = principal(['ai_service', 'change_approver', 'workflow_designer', 'platform_admin'], ['platform'], 'ai');
   const cases: Array<[Principal, Action, Resource, boolean]> = [
@@ -145,6 +146,10 @@ describe('Permission matrix (deny by default)', () => {
     [approver, 'ops.read', { type: 'workflow', team: 'platform' }, false],
     [admin, 'ops.manage', { type: 'workflow', team: 'team_b' }, true],
     [ai, 'ops.read', { type: 'workflow', team: 'platform' }, false],
+    [auditor, 'audit.read', { type: 'audit' }, true],
+    [auditor, 'workflow.read', { type: 'workflow' }, false],
+    [auditor, 'ops.read', { type: 'workflow', team: 'platform' }, false],
+    [admin, 'audit.read', { type: 'audit' }, true],
   ];
   for (const [p, action, r, allow] of cases) {
     test(`${p.username} ${action} ${JSON.stringify(r)} → ${allow ? 'allow' : 'deny'}`, () => {
