@@ -181,7 +181,12 @@ export class DataService {
 
   /** Where each mapped value of an instance comes from, and every change to it. */
   async instanceData(p: Principal, instanceId: string) {
-    await this.policy.enforce(p, 'data.read', { type: 'instance', id: instanceId });
+    // Run data stays inside its org unit (AT-31): the unit of the workflow the instance runs.
+    const org = await this.db.query<{ org: string }>(
+      `SELECT o.key AS org FROM rt.instances i JOIN design.releases r ON r.runtime_definition_id = i.definition_id
+         JOIN design.artifacts a ON a.id = r.workflow_artifact_id JOIN iam.org_units o ON o.id = a.org_unit_id
+        WHERE i.id = $1 LIMIT 1`, [instanceId]);
+    await this.policy.enforce(p, 'data.read', { type: 'instance', id: instanceId, orgUnit: org.rows[0]?.org ?? null });
     const hidden = await this.hiddenFor(p);
     const lineage = await this.db.query(
       `SELECT l.path, l.node_id, l.sources, l.expression, d.key AS workflow, d.version, l.updated_at

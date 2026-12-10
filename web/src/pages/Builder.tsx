@@ -54,12 +54,76 @@ function History({ row, onError }: { row: ArtifactRow; onError: (m: string) => v
   );
 }
 
+/**
+ * Another org unit takes a published workflow as its own (AT-31): new keys, an owner team of the
+ * unit, and a team of the unit for every team the template names. The copies are drafts that go
+ * through review as usual.
+ */
+function CopyTemplate({ from, onError }: { from: string; onError: (m: string) => void }) {
+  const [tpl, setTpl] = useState<{ version: number; teams: string[]; screens: string[] } | null>(null);
+  const [teams, setTeams] = useState<{ key: string; name: string; orgUnit: string }[]>([]);
+  const [myUnits, setMyUnits] = useState<string[]>([]);
+  const [form, setForm] = useState({ key: '', name: '', ownerTeam: '', screenPrefix: '' });
+  const [map, setMap] = useState<Record<string, string>>({});
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ version: number; teams: string[]; screens: string[] }>('GET', `/api/artifacts/workflow/${from}/template`).then(setTpl).catch((e) => onError(e.message));
+    api<{ key: string; name: string; orgUnit: string }[]>('GET', '/api/teams').then(setTeams).catch(() => setTeams([]));
+    api<{ orgUnits?: string[] }>('GET', '/api/me').then((m) => setMyUnits(m.orgUnits ?? [])).catch(() => setMyUnits([]));
+  }, [from]);
+  const unit = teams.find((t) => t.key === form.ownerTeam)?.orgUnit;
+  const choices = teams.filter((t) => (unit ? t.orgUnit === unit : myUnits.includes(t.orgUnit)));
+  const copy = async () => {
+    try {
+      const r = await api<{ workflow: { versionId: string }; screens: { key: string }[] }>('POST', '/api/artifacts/copy', {
+        from, ...form, screenPrefix: form.screenPrefix || undefined, teamMap: map,
+      });
+      setDone(`คัดลอกแล้ว: Workflow และหน้าจอ ${r.screens.length} หน้า เป็นฉบับร่าง ส่งหน้าจอเข้ารีวิวก่อน แล้วจึงส่ง Workflow`);
+      window.location.hash = `#/builder/${r.workflow.versionId}`;
+    } catch (e) { onError((e as Error).message); }
+  };
+  if (!tpl) return <p className="muted">กำลังโหลด…</p>;
+  return (
+    <div className="copy-template" aria-label={`ใช้ ${from} เป็นต้นแบบ`}>
+      <p className="small muted">ต้นแบบ: <code>{from}</code> v{tpl.version} พร้อมหน้าจอ {tpl.screens.length} หน้า ต้นฉบับไม่ถูกแก้</p>
+      <div className="row">
+        <input aria-label="key ใหม่" placeholder="key ใหม่ เช่น north_engineering" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
+        <input aria-label="ชื่อใหม่" placeholder="ชื่อ" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <select aria-label="ทีมเจ้าของ" value={form.ownerTeam} onChange={(e) => setForm({ ...form, ownerTeam: e.target.value })}>
+          <option value="">ทีมเจ้าของ…</option>
+          {teams.filter((t) => myUnits.includes(t.orgUnit)).map((t) => <option key={t.key} value={t.key}>{t.name} ({t.orgUnit})</option>)}
+        </select>
+        <input aria-label="คำนำหน้า key หน้าจอ" placeholder="คำนำหน้า key หน้าจอ (ไม่บังคับ)" value={form.screenPrefix} onChange={(e) => setForm({ ...form, screenPrefix: e.target.value })} />
+      </div>
+      <table className="team-map">
+        <thead><tr><th>ทีมในต้นแบบ</th><th>ทีมของหน่วยงานนี้</th></tr></thead>
+        <tbody>
+          {tpl.teams.map((t) => (
+            <tr key={t}>
+              <td><code>{t}</code></td>
+              <td>
+                <select aria-label={`ทีมแทน ${t}`} value={map[t] ?? ''} onChange={(e) => setMap({ ...map, [t]: e.target.value })}>
+                  <option value="">เลือกทีม…</option>
+                  {choices.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam || tpl.teams.some((t) => !map[t])} onClick={copy}>คัดลอกเป็นฉบับร่าง</button>
+      {done && <p className="ok">{done}</p>}
+    </div>
+  );
+}
+
 function ArtifactList() {
   const [rows, setRows] = useState<ArtifactRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [form, setForm] = useState({ key: '', name: '', ownerTeam: 'platform' });
   const [screenForm, setScreenForm] = useState({ key: '', name: '', nodeId: '', team: '' });
   const [shown, setShown] = useState<string | null>(null);
+  const [copying, setCopying] = useState<string | null>(null);
   const load = () => api<ArtifactRow[]>('GET', '/api/artifacts').then(setRows).catch((e) => setMsg(e.message));
   useEffect(() => void load(), []);
 
@@ -111,9 +175,11 @@ function ArtifactList() {
                 <td className="row">
                   {r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? 'แก้ไขต่อ' : 'สร้างฉบับร่างใหม่'}</button>}
                   <button aria-expanded={shown === id} onClick={() => setShown(shown === id ? null : id)}>ประวัติ</button>
+                  {r.kind === 'workflow' && r.published_version && <button aria-expanded={copying === r.key} onClick={() => setCopying(copying === r.key ? null : r.key)}>ใช้เป็นต้นแบบ</button>}
                 </td>
               </tr>,
               shown === id && <tr key={`${id}:h`}><td colSpan={7}><History row={r} onError={setMsg} /></td></tr>,
+              copying === r.key && <tr key={`${id}:c`}><td colSpan={7}><CopyTemplate from={r.key} onError={setMsg} /></td></tr>,
             ];
           })}
         </tbody>

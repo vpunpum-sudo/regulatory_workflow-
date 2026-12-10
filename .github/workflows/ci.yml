@@ -29,6 +29,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:web
+      - name: Security check (npm audit of production packages, licences, secrets in tracked files)
+        run: npx tsx scripts/security-check.ts
       - name: Start Dev/Test Keycloak and Mailpit for integration tests
         run: POSTGRES_PORT=5433 docker compose up -d --wait keycloak mail objects
       - run: npm test
