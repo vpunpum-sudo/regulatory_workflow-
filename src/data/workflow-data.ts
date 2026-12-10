@@ -24,7 +24,7 @@ type Screens = Map<string, Pick<ScreenDefinition, 'nodeId' | 'fields' | 'dataSch
 export function workflowSources(graph: WorkflowGraph, screens: Screens, dictionary: Map<string, DataType>): DataSource[] {
   const out: DataSource[] = [{ path: 'input', type: 'object', from: 'input', via: 'start' }];
   for (const n of graph.nodes) {
-    if (n.type !== 'task' && n.type !== 'service') continue;
+    if (n.type !== 'task' && n.type !== 'service' && n.type !== 'wait') continue;
     const screen = screens.get(n.id);
     let typed = false;
     for (const f of screen?.fields ?? []) {
@@ -38,7 +38,7 @@ export function workflowSources(graph: WorkflowGraph, screens: Screens, dictiona
   // Targets written by any mapping; a rule's type is its own, the dictionary's or what its expression gives.
   const base = new Map(out.map((s) => [s.path, s.type]));
   for (const n of graph.nodes) {
-    if (n.type !== 'task' && n.type !== 'service') continue;
+    if (n.type !== 'task' && n.type !== 'service' && n.type !== 'wait') continue;
     for (const r of Array.isArray(n.mapping) ? n.mapping : []) {
       if (typeof r?.target !== 'string') continue;
       const inferred = typeOf(r.expr, base).type;
@@ -57,7 +57,7 @@ export function workflowDataProblems(graph: WorkflowGraph, screens: Screens, dic
   const problems: string[] = [];
   for (const n of graph.nodes) {
     if (n.type === 'service' && n.input) problems.push(...mappingProblems(`node "${n.id}" input`, n.input, { sources: types, input: true }));
-    if ((n.type === 'task' || n.type === 'service') && n.mapping) {
+    if ((n.type === 'task' || n.type === 'service' || n.type === 'wait') && n.mapping) {
       problems.push(...mappingProblems(`node "${n.id}" mapping`, n.mapping, { sources: types, dictionary, reserved }));
     }
   }
@@ -73,6 +73,6 @@ export function withDictionaryTypes(graph: WorkflowGraph, dictionary: Map<string
     rules?.map((r) => (r.type || !dictionary.has(r.target) ? r : { ...r, type: dictionary.get(r.target)! }));
   return {
     ...graph,
-    nodes: graph.nodes.map((n) => (n.type === 'task' || n.type === 'service') && n.mapping ? { ...n, mapping: typed(n.mapping) } : n),
+    nodes: graph.nodes.map((n) => (n.type === 'task' || n.type === 'service' || n.type === 'wait') && n.mapping ? { ...n, mapping: typed(n.mapping) } : n),
   };
 }

@@ -13,6 +13,7 @@ import type { HandlerRegistry } from './backend.js';
 import { PgExecutionBackend, PgExecutionWorker } from './pg-backend.js';
 import { IntegrationGateway } from '../integration/gateway.js';
 import { Keyring } from '../integration/secrets.js';
+import { Scheduler } from '../integration/scheduler.js';
 import { WorkerRunner, prometheusText } from './worker-runner.js';
 
 /** Service handlers available in Dev/Test. Steps named `integration:<connector>.<operation>` go through the Integration Gateway. */
@@ -22,8 +23,16 @@ const handlers: HandlerRegistry = {
 
 const id = process.env.WORKER_ID ?? `${hostname()}-${process.pid}`;
 const db = createPool();
-const runner = new WorkerRunner(new PgExecutionWorker(db, new PgExecutionBackend(db), handlers, { id, integration: new IntegrationGateway(db, Keyring.fromEnv()) }), {
+const backend = new PgExecutionBackend(db);
+const gateway = new IntegrationGateway(db, Keyring.fromEnv());
+const runner = new WorkerRunner(new PgExecutionWorker(db, backend, handlers, { id, integration: gateway }), {
   onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, msg: (err as Error).message })),
+});
+
+// Scheduled integration: due schedules start workflows or call connectors.
+const scheduler = new WorkerRunner(new Scheduler(db, backend, gateway), {
+  idleMs: 5_000,
+  onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, part: 'scheduler', msg: (err as Error).message })),
 });
 
 // Escalation on SLA breach.
@@ -64,7 +73,7 @@ async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   console.log(JSON.stringify({ level: 'info', worker: id, msg: `${signal}: stopping` }));
-  await Promise.all([runner.stop(), escalator.stop(), notifier?.stop()]);
+  await Promise.all([runner.stop(), escalator.stop(), scheduler.stop(), notifier?.stop()]);
   metrics.close();
   await db.end();
   console.log(JSON.stringify({ level: 'info', worker: id, msg: 'stopped', ...runner.metrics }));
@@ -74,5 +83,6 @@ process.on('SIGINT', () => void shutdown('SIGINT'));
 
 runner.start();
 escalator.start();
+scheduler.start();
 notifier?.start();
 console.log(JSON.stringify({ level: 'info', worker: id, msg: 'started' }));

@@ -14,6 +14,7 @@ export const NODE_TYPES: Array<{ type: WorkflowNode['type']; th: string }> = [
   { type: 'task', th: 'งานของคน' },
   { type: 'service', th: 'งานอัตโนมัติ' },
   { type: 'timer', th: 'รอเวลา' },
+  { type: 'wait', th: 'รอเหตุการณ์' },
   { type: 'exclusive', th: 'ทางเลือก/รวมทาง' },
   { type: 'parallel', th: 'แยกทำพร้อมกัน' },
   { type: 'join', th: 'รอรวม' },

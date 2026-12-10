@@ -1,10 +1,10 @@
 import jsonLogic from 'json-logic-js';
-import { run } from '../data/expression.js';
+import { run, typeOf } from '../data/expression.js';
 import { PATH, mappingProblems } from '../data/mapping.js';
 import { ValidationError } from '../engine/errors.js';
 import type { Condition, WorkflowEdge, WorkflowGraph, WorkflowNode } from './types.js';
 
-const NODE_TYPES = new Set(['start', 'end', 'task', 'service', 'timer', 'exclusive', 'parallel', 'join']);
+const NODE_TYPES = new Set(['start', 'end', 'task', 'service', 'timer', 'wait', 'exclusive', 'parallel', 'join']);
 
 /**
  * Design-time validation of a graph. A graph that passes can be executed without the engine
@@ -43,7 +43,7 @@ export function validateGraph(graph: WorkflowGraph): void {
       problems.push(`node "${n.id}" has no outgoing edge`);
     }
     if (n.type === 'start' && inc.length) problems.push(`start node "${n.id}" has incoming edges`);
-    if (['start', 'task', 'service', 'timer', 'join'].includes(n.type) && out.length > 1) {
+    if (['start', 'task', 'service', 'timer', 'wait', 'join'].includes(n.type) && out.length > 1) {
       problems.push(`node "${n.id}" (${n.type}) must have one outgoing edge; use an exclusive or parallel gateway`);
     }
     if (n.type === 'exclusive') {
@@ -74,8 +74,13 @@ export function validateGraph(graph: WorkflowGraph): void {
       }
     }
     if (n.type === 'timer' && !(n.durationMs >= 0)) problems.push(`timer "${n.id}" needs durationMs >= 0`);
+    if (n.type === 'wait') {
+      if (typeof n.event !== 'string' || !/^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$/.test(n.event)) problems.push(`wait "${n.id}": event must be "<connector>.<event>"`);
+      if (n.correlate === undefined) problems.push(`wait "${n.id}" needs correlate (the key that matches its event)`);
+      else problems.push(...typeOf(n.correlate, null).problems.map((m) => `wait "${n.id}": ${m}`));
+    }
     if (n.type === 'service' && !n.handler) problems.push(`service "${n.id}" needs a handler`);
-    if ((n.type === 'task' || n.type === 'service') && n.mapping !== undefined) {
+    if ((n.type === 'task' || n.type === 'service' || n.type === 'wait') && n.mapping !== undefined) {
       problems.push(...mappingProblems(`node "${n.id}" mapping`, n.mapping, { sources: null, reserved: ids }));
     }
     if (n.type === 'service' && n.input !== undefined) {

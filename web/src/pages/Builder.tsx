@@ -174,7 +174,7 @@ function Editor({ versionId }: { versionId: string }) {
 
   const addNode = (type: WorkflowNode['type']) => {
     const id = uniqueId(type, nodes.map((n) => n.id));
-    const node = { id, type, ...(type === 'timer' ? { durationMs: 86_400_000 } : {}), ...(type === 'join' ? { policy: 'all' } : {}), ...(type === 'service' ? { handler: '' } : {}) } as WorkflowNode;
+    const node = { id, type, ...(type === 'timer' ? { durationMs: 86_400_000 } : {}), ...(type === 'join' ? { policy: 'all' } : {}), ...(type === 'service' ? { handler: '' } : {}), ...(type === 'wait' ? { event: '', correlate: { var: 'input.ref' } } : {}) } as WorkflowNode;
     // New steps go on a free row below the existing diagram, left to right, so they never overlap.
     setNodes((ns) => [...ns, { id, position: nextFreeSpot(ns), data: { node, label: nodeLabel(node) }, className: `wf-node wf-${type}`, sourcePosition: Position.Right, targetPosition: Position.Left }]);
     setSelected({ kind: 'node', id });
@@ -357,11 +357,17 @@ function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys,
         <MappingRules title="ข้อมูลที่ส่งให้ Handler (Input)" input rules={n.input ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
           onChange={(r) => onChange({ input: r })} />
       )}
-      {(node.type === 'task' || node.type === 'service') && (
+      {(node.type === 'task' || node.type === 'service' || node.type === 'wait') && (
         <MappingRules title="Data Mapping หลังจบขั้นตอน" rules={n.mapping ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
           onChange={(r) => onChange({ mapping: r })} />
       )}
       {node.type === 'timer' && num('durationMs', 'รอ (ชั่วโมง)', 3_600_000)}
+      {node.type === 'wait' && (
+        <>
+          {text('event', 'เหตุการณ์ (connector.event)')}
+          <JsonField label="Key ที่ใช้จับคู่เหตุการณ์ (JSON Logic) เช่น {&quot;var&quot;:&quot;a_request.ref&quot;}" value={n.correlate} disabled={disabled} onChange={(v) => onChange({ correlate: v })} />
+        </>
+      )}
       {node.type === 'join' && (
         <>
           <Field label="นโยบาย">
@@ -375,6 +381,20 @@ function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys,
       )}
       {node.type === 'end' && text('outcome', 'ผลลัพธ์')}
     </div>
+  );
+}
+
+function JsonField({ label, value, disabled, onChange }: { label: string; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
+  const [draft, setDraft] = useState(value === undefined ? '' : JSON.stringify(value));
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <>
+      <Field label={label}>
+        <textarea rows={2} disabled={disabled} value={draft} onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => { try { onChange(draft.trim() ? JSON.parse(draft) : undefined); setErr(null); } catch { setErr('JSON ไม่ถูกต้อง'); } }} />
+      </Field>
+      {err && <p className="error">{err}</p>}
+    </>
   );
 }
 

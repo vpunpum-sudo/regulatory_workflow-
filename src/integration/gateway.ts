@@ -170,7 +170,8 @@ export class IntegrationGateway {
     if (!rowCount) throw new IntegrationError(`egress to "${host}" is not on the allow-list`, false);
   }
 
-  private async secret(name: string): Promise<string> {
+  /** A secret's value, for server-side use only (auth headers, webhook signatures). */
+  async secret(name: string): Promise<string> {
     if (!this.keyring) throw new IntegrationError('secrets are unavailable: INTEGRATION_KEK is not set', false);
     const r = (await this.db.query('SELECT kek_id, wrapped_dek, ciphertext, expires_at FROM integ.secrets WHERE key = $1', [name])).rows[0];
     if (!r) throw new IntegrationError(`secret "${name}" does not exist`, false);

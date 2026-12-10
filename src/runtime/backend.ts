@@ -50,6 +50,12 @@ export interface ExecutionBackend {
   /** Complete an open human task. Of concurrent completions of one task, exactly one succeeds. */
   completeTask(taskId: string, actor: string, output: Record<string, unknown>, opts?: CommandOptions): Promise<TaskView>;
 
+  /**
+   * Deliver an external event to every instance waiting for it with this correlation key.
+   * Returns the instances that moved on; none when nothing waits.
+   */
+  deliverEvent(event: string, key: string, payload: Record<string, unknown>, actor: string, opts?: CommandOptions): Promise<string[]>;
+
   cancel(instanceId: string, actor: string, reason: string): Promise<InstanceView>;
   suspend(instanceId: string, actor: string, reason: string): Promise<InstanceView>;
   resume(instanceId: string, actor: string): Promise<InstanceView>;

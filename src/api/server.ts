@@ -13,6 +13,7 @@ import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/a
 import { describeDiff, diffGraphs } from '../ai/changeset.js';
 import { MAX_UPLOAD_BYTES, type FileService } from '../files/service.js';
 import type { IntegrationService } from '../integration/service.js';
+import { SignatureError, type InboundWebhooks } from '../integration/inbound.js';
 import type { DataService } from '../data/service.js';
 
 /**
@@ -32,11 +33,12 @@ export interface ApiDeps {
   /** Data Dictionary and Reference Data; without it the /api/data routes answer 404. */
   data?: DataService;
   integration?: IntegrationService;
+  webhooks?: InboundWebhooks;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
 
-type Handler = (ctx: { p: Principal; params: Record<string, string>; body: any; query: URLSearchParams }) => Promise<unknown>;
+type Handler = (ctx: { p: Principal; params: Record<string, string>; body: any; query: URLSearchParams; headers: IncomingMessage["headers"] }) => Promise<unknown>;
 
 /** A non-JSON answer (file download). */
 class Binary {
@@ -44,6 +46,7 @@ class Binary {
 }
 
 const MAX_BODY = 1_000_000;
+const MAX_HOOK_BYTES = 256_000;
 
 export function createApi(deps: ApiDeps): Server {
   const directory = new Directory(deps.db);
@@ -51,9 +54,10 @@ export function createApi(deps: ApiDeps): Server {
   const cache = new Map<string, { p: Principal; until: number }>();
   const ttl = deps.principalTtlMs ?? 60_000;
 
-  const routes: Array<[string, RegExp, Handler, boolean]> = [];
-  const route = (method: string, path: string, h: Handler, raw = false) =>
-    routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h, raw]);
+  const routes: Array<[string, RegExp, Handler, boolean, boolean]> = [];
+  /** raw: the body is passed as bytes. open: no user sign-in (the handler must authenticate the caller itself). */
+  const route = (method: string, path: string, h: Handler, raw = false, open = false) =>
+    routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h, raw, open]);
 
   route('GET', '/api/teams', async () => (await deps.db.query('SELECT key, name FROM iam.teams ORDER BY key')).rows);
   route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort() }));
@@ -105,6 +109,12 @@ export function createApi(deps: ApiDeps): Server {
     route('PUT', '/api/data/datasets/:key/records/:code', async ({ p, params, body }) =>
       data.putRecord(p, params.key!, decodeURIComponent(params.code!), body?.data === null ? null : obj(body, 'data'), opt(body, 'validFrom') ?? undefined));
   }
+  const hooks = deps.webhooks;
+  if (hooks) {
+    // Signed by the sending system (HMAC), not by a user token.
+    route('POST', '/api/hooks/:connector/:event', async ({ params, body, headers }) =>
+      hooks.receive(params.connector!, params.event!, headers, body as Buffer), true, true);
+  }
   const integ = deps.integration;
   if (integ) {
     route('GET', '/api/integration/connectors', async ({ p }) => integ.connectors(p));
@@ -123,6 +133,10 @@ export function createApi(deps: ApiDeps): Server {
     route('GET', '/api/integration/secrets', async ({ p }) => integ.secrets(p));
     route('PUT', '/api/integration/secrets/:key', async ({ p, params, body }) => integ.putSecret(p, params.key!, {
       value: str(body, 'value'), ownerTeam: str(body, 'ownerTeam'), expiresAt: opt(body, 'expiresAt'),
+    }));
+    route('GET', '/api/integration/schedules', async ({ p }) => integ.schedules(p));
+    route('PUT', '/api/integration/schedules/:key', async ({ p, params, body }) => integ.putSchedule(p, params.key!, {
+      name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), spec: body?.spec, enabled: body?.enabled !== false,
     }));
     route('GET', '/api/integration/egress', async ({ p }) => integ.allowlist(p));
     route('POST', '/api/integration/egress', async ({ p, body }) => integ.allowHost(p, str(body, 'host'), opt(body, 'note') ?? undefined));
@@ -268,28 +282,30 @@ export function createApi(deps: ApiDeps): Server {
       const url = new URL(req.url ?? '/', 'http://localhost');
       let handler: Handler | undefined;
       let raw = false;
+      let open = false;
       let params: Record<string, string> = {};
       let pathKnown = false;
-      for (const [m, re, h, isRaw] of routes) {
+      for (const [m, re, h, isRaw, isOpen] of routes) {
         const match = re.exec(url.pathname);
         if (!match) continue;
         pathKnown = true;
         if (m === req.method) {
           handler = h;
           raw = isRaw;
+          open = isOpen;
           params = { ...match.groups };
           break;
         }
       }
       if (!handler) return send(res, pathKnown ? 405 : 404, { error: pathKnown ? 'method not allowed' : 'not found' });
-      const p = await principal(req);
-      const body = raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' ? await readJson(req) : undefined;
-      const out = await handler({ p, params, body, query: url.searchParams });
+      const p = open ? (undefined as unknown as Principal) : await principal(req);
+      const body = open && raw ? await readBytes(req, MAX_HOOK_BYTES) : raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' ? await readJson(req) : undefined;
+      const out = await handler({ p, params, body, query: url.searchParams, headers: req.headers });
       if (out instanceof Binary) return sendBinary(res, out);
       send(res, 200, out);
     } catch (err) {
       const [status, code] =
-        err instanceof AuthenticationError ? [401, 'unauthenticated']
+        err instanceof AuthenticationError || err instanceof SignatureError ? [401, 'unauthenticated']
           : err instanceof ForbiddenError ? [403, 'forbidden']
             : err instanceof NotFoundError ? [404, 'not_found']
               : err instanceof ConflictError ? [409, 'conflict']

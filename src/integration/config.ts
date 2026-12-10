@@ -38,6 +38,15 @@ export interface Fixture {
   error?: string;
 }
 
+/**
+ * Inbound webhook event (FR-INT-02): `deliver` continues instances waiting at a wait node for
+ * `<connector>.<event>` whose key equals `correlate` evaluated on `{ body }`; `start` starts the
+ * latest release of `workflow` with `input` built from `{ body }` (Inbound API for other systems).
+ */
+export type InboundEvent =
+  | { action: 'deliver'; correlate: unknown }
+  | { action: 'start'; workflow: string; input?: MappingRule[]; businessKey?: unknown };
+
 export interface ConnectorConfig {
   baseUrl: string;
   /** mock: answers come from fixtures and nothing leaves the server. */
@@ -49,6 +58,8 @@ export interface ConnectorConfig {
   sensitiveFields?: string[];
   operations: Record<string, Operation>;
   fixtures?: Fixture[];
+  /** Webhooks this system sends us, signed with HMAC-SHA256 using `secret`. */
+  inbound?: { secret: string; toleranceSec?: number; events: Record<string, InboundEvent> };
 }
 
 const KEY = '^[a-z][a-z0-9_]{0,62}$';
@@ -114,6 +125,34 @@ const schema = {
     },
   },
 };
+const inboundSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['secret', 'events'],
+  properties: {
+    secret: { type: 'string', pattern: KEY },
+    toleranceSec: { type: 'integer', minimum: 30, maximum: 3600 },
+    events: {
+      type: 'object',
+      propertyNames: { pattern: KEY },
+      minProperties: 1,
+      additionalProperties: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['action'],
+        properties: {
+          action: { enum: ['deliver', 'start'] },
+          correlate: {},
+          workflow: { type: 'string', pattern: KEY },
+          input: rules,
+          businessKey: {},
+        },
+      },
+    },
+  },
+};
+(schema.properties as Record<string, unknown>).inbound = inboundSchema;
+
 const ajv = new Ajv({ allErrors: true, strict: true, strictRequired: false });
 const validate = ajv.compile(schema);
 
@@ -146,6 +185,17 @@ export function connectorProblems(config: unknown): string[] {
     }
     for (const h of Object.keys(op.headers ?? {})) {
       if (/^(authorization|cookie|x-api-key)$/i.test(h)) problems.push(`operation "${k}": header "${h}" must come from auth, not be written in the config`);
+    }
+  }
+  for (const [k, ev] of Object.entries(c.inbound?.events ?? {})) {
+    const e = ev as Record<string, unknown>;
+    if (e.action === 'deliver') {
+      if (e.correlate === undefined) problems.push(`inbound event "${k}": deliver needs correlate`);
+      else problems.push(...typeOf(e.correlate, null).problems.map((m) => `inbound event "${k}": ${m}`));
+    } else {
+      if (typeof e.workflow !== 'string') problems.push(`inbound event "${k}": start needs workflow`);
+      if (e.input) problems.push(...mappingProblems(`inbound event "${k}" input`, e.input, { sources: null, input: true }));
+      if (e.businessKey !== undefined) problems.push(...typeOf(e.businessKey, null).problems.map((m) => `inbound event "${k}": ${m}`));
     }
   }
   (c.fixtures ?? []).forEach((f, i) => {
