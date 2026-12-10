@@ -1,5 +1,6 @@
 node_modules/
 dist/
 .env
+.env.api
 e2e-shots/
 e2e-logs/
