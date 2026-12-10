@@ -14,8 +14,8 @@ Gate (จาก `docs/spec/DEVELOPMENT_PLAN.md`): **Scenario D, E ผ่าน �
 | 2 | Change Request / Release ครบวงจร: Review, SoD (AT-28), Rollback เป็นเวอร์ชันใหม่ (AT-23), Instance เดิมทำต่อบนเวอร์ชันเดิม (AT-21) | API Test + E2E | **เสร็จ**
 | 3 | Instance Migration ทีละรายการ: Node Map + Data Transform → Validate → Simulation → อนุมัติ → ย้าย พร้อม Audit (AT-22) | API Test + E2E | **เสร็จ**
 | 4 | Simulation Namespace: Virtual Clock, Mock Users, Mock API (Fixture เดิมของ Connector), Error Injection, Assertion, Regression Suite | Test + E2E | **เสร็จ**
-| 5 | AI Assistant: Prompt Template, Change Set สำหรับ Workflow/หน้าจอ/Mapping, Validator Loop, Usage/Budget, AI ล่มแล้วงานปกติไม่สะดุด (AT-24, AT-26, AT-27) | Test ด้วย Provider จำลอง (Deterministic) |
-| 6 | Golden Set: ชุดคำขอ → Change Set ที่คาดหวัง + Eval Harness (เกณฑ์ Valid ≥ 90%) | รันกับ Provider จำลองใน CI |
+| 5 | AI Assistant: Prompt Template, Change Set สำหรับ Workflow/หน้าจอ/Mapping, Validator Loop, Usage/Budget, AI ล่มแล้วงานปกติไม่สะดุด (AT-24, AT-26, AT-27) | Test ด้วย Provider จำลอง (Deterministic) | **เสร็จ** (Provider จำลอง)
+| 6 | Golden Set: ชุดคำขอ → Change Set ที่คาดหวัง + Eval Harness (เกณฑ์ Valid ≥ 90%) | รันกับ Provider จำลองใน CI | **เสร็จ** 32/32 (โมเดลจริงรออนุมัติ)
 | 7 | Gate: Scenario D (เปลี่ยนเส้นทาง A→B เป็น A→C) และ Scenario E (เพิ่ม Component `ext.boq_calculator` แล้ว Regression ของ Workflow เดิมผ่าน) | E2E ใน CI |
 
 สิ่งที่ต้องขออนุมัติก่อนทำ:

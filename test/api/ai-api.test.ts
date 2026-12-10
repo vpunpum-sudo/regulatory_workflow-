@@ -1,0 +1,233 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
+import { createApi } from '../../src/api/server.js';
+import type { Db } from '../../src/db/pool.js';
+import { ArtifactService } from '../../src/design/artifacts.js';
+import { Directory } from '../../src/iam/directory.js';
+import { OidcVerifier } from '../../src/iam/oidc.js';
+import { PgExecutionBackend } from '../../src/runtime/pg-backend.js';
+import { ComponentRegistry } from '../../src/ui/registry.js';
+import { TaskScreenService } from '../../src/ui/task-screens.js';
+import { TaskInbox } from '../../src/work/inbox.js';
+import { freshDb } from '../helpers.js';
+import { scenarioAGraph, scenarioAScreens } from '../../scenarios/definitions.js';
+import { SimulationService } from '../../src/sim/service.js';
+import { Simulator } from '../../src/sim/simulator.js';
+import { AiAssistant } from '../../src/ai/assistant.js';
+import { RecordedProvider, type Recording } from '../../src/ai/recorded-provider.js';
+import { templateOfSystem } from '../../src/ai/eval.js';
+
+const ISSUER = 'http://idp.test/realms/workflow-dev';
+let db: Db;
+let server: Server;
+let base: string;
+let artifacts: ArtifactService;
+let token: (user: string) => Promise<string>;
+const users: Record<string, string[]> = {
+  dana: ['workflow_designer'],
+  erin: ['change_approver'],
+  sam: ['workflow_designer', 'change_approver'],
+  bob: ['task_worker'],
+};
+
+const T = 'workflow-change@2';
+const SKIP_B = 'ตัดทีม B ออก ให้งานจากทีม A ไปทีม C เลย';
+const recordings: Recording[] = [
+  {
+    template: T, request: SKIP_B,
+    outputs: [{
+      summary: 'ส่งงานจากทีม A ไปทีม C โดยตรง',
+      ops: [
+        { op: 'remove_edge', id: 'e3' },
+        { op: 'remove_node', id: 'b_review' },
+        { op: 'update_edge', id: 'e2', set: { to: 'c_approve' } },
+      ],
+      assumptions: ['ทีม C ไม่เห็นความเห็นของทีม B อีกต่อไป'],
+      questions: [],
+    }],
+  },
+  {
+    // AT-27: every answer is wrong, in a different way each time.
+    template: T, request: 'ลบจุดเริ่มต้นของงาน',
+    outputs: [
+      { summary: 'x', ops: [{ op: 'remove_node', id: 'start' }], assumptions: [], questions: [] },
+      { summary: 'x', ops: [{ op: 'publish', id: 'v1' }], assumptions: [], questions: [] },
+      { summary: 'x', ops: [{ op: 'update_node', id: 'ghost', set: { label: 'x' } }], assumptions: [], questions: [] },
+    ],
+  },
+  {
+    template: T, request: 'เปลี่ยนชื่อขั้นตอนอนุมัติเป็น อนุมัติขั้นสุดท้าย',
+    outputs: [{ summary: 'เปลี่ยนชื่อ', ops: [{ op: 'update_node', id: 'c_approve', set: { label: 'อนุมัติขั้นสุดท้าย' } }], assumptions: [], questions: [] }],
+  },
+];
+const provider = new RecordedProvider(recordings, templateOfSystem);
+
+async function call(user: string, method: string, path: string, body?: unknown) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${await token(user)}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: (await res.json()) as any };
+}
+async function publish(versionId: string) {
+  const cr = await call('dana', 'POST', `/api/versions/${versionId}/submit`, { title: 'publish' });
+  assert.equal(cr.status, 200, JSON.stringify(cr.body));
+  assert.equal((await call('erin', 'POST', `/api/change-requests/${cr.body.changeRequestId}/review`, { decision: 'approve' })).status, 200);
+}
+
+before(async () => {
+  db = await freshDb();
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'k', alg: 'RS256' };
+  token = (u) => new SignJWT({ preferred_username: u, groups: ['/org/platform'], roles: users[u]! })
+    .setProtectedHeader({ alg: 'RS256', kid: 'k' }).setSubject(`sub-${u}`).setIssuer(ISSUER).setAudience('workflow-api')
+    .setIssuedAt().setExpirationTime('5m').sign(privateKey);
+  const dir = new Directory(db);
+  await dir.ensureOrgUnit('org', 'Org');
+  await dir.ensureTeam('platform', 'Platform', 'org');
+  const backend = new PgExecutionBackend(db);
+  const registry = new ComponentRegistry();
+  artifacts = new ArtifactService(db, backend, registry);
+  const simulation = new SimulationService(db, artifacts, new Simulator(db, registry));
+  server = createApi({
+    db, backend, artifacts, simulation,
+    assistant: new AiAssistant(db, artifacts, simulation, { provider, monthlyTokenBudget: 1_000_000 }),
+    inbox: new TaskInbox(db, backend, new TaskScreenService(backend, registry)),
+    verifier: new OidcVerifier({ issuer: ISSUER, audience: 'workflow-api', keys: createLocalJWKSet({ keys: [jwk] }) }),
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  for (const [key, body] of Object.entries(scenarioAScreens)) {
+    await publish((await call('dana', 'POST', '/api/artifacts', { kind: 'screen', key, name: key, ownerTeam: 'platform', body })).body.id);
+  }
+  const screens = { a_request: 'scr_a_request', b_review: 'scr_a_review', c_approve: 'scr_a_approve' };
+  const v1 = (await call('dana', 'POST', '/api/artifacts', { kind: 'workflow', key: 'purchase', name: 'ขอซื้อ', ownerTeam: 'platform', body: { graph: scenarioAGraph, screens } })).body;
+  await publish(v1.id);
+  const request = { subject: 'เครื่องพิมพ์สำนักงาน', amount_thb: 12000, needed_by: '2026-07-01', priority: 'normal', items: [{ name: 'เครื่องพิมพ์', qty: 1, price: 12000 }] };
+  await call('dana', 'PUT', '/api/workflows/purchase/sim-cases', { case: {
+    name: 'อนุมัติรอบเดียว',
+    steps: [
+      { do: 'complete', node: 'a_request', as: 'team_a', data: { a_request: request } },
+      { do: 'complete', node: 'b_review', as: 'team_b', data: { b_review: { recommendation: 'approve' } } },
+      { do: 'complete', node: 'c_approve', as: 'team_c', data: { c_approve: { decision: 'approved' } } },
+    ],
+    expect: { status: 'completed', outcome: 'approved' },
+  } });
+});
+after(async () => {
+  await new Promise((r) => server.close(r));
+  await db.end();
+});
+
+test('a proposal is checked, shows impact and regression, and never touches the draft by itself (AT-26)', async () => {
+  const d = (await call('dana', 'POST', '/api/artifacts/workflow/purchase/drafts')).body;
+  assert.equal((await call('bob', 'POST', `/api/versions/${d.id}/ai/proposals`, { request: SKIP_B })).status, 403);
+
+  const pr = await call('dana', 'POST', `/api/versions/${d.id}/ai/proposals`, { request: SKIP_B });
+  assert.equal(pr.status, 200, JSON.stringify(pr.body));
+  const p = pr.body;
+  assert.equal(p.status, 'proposed', JSON.stringify(p.problems));
+  assert.equal(p.template, T);
+  assert.equal(p.provider, 'recorded');
+  assert.deepEqual(p.review, [
+    '- ลบขั้นตอน b_review (task)',
+    '- ลบเส้นทาง e3: b_review → c_approve',
+    '~ แก้ไขเส้นทาง e2: to',
+    '- เลิกผูกหน้าจอ scr_a_review กับขั้นตอน b_review',
+  ]);
+  assert.deepEqual(p.assumptions, ['ทีม C ไม่เห็นความเห็นของทีม B อีกต่อไป']);
+  assert.equal(p.impact[0].key, 'purchase');
+  assert.ok(p.impact[0].report.changes.length > 0);
+  assert.deepEqual(p.regression, [{ workflow: 'purchase', total: 1, passed: 0, failed: ['อนุมัติรอบเดียว'] }], 'the saved case shows team B is gone');
+
+  // Nothing changed yet: the draft is as it was, and nothing was stored as a simulation run.
+  const still = (await call('dana', 'GET', `/api/versions/${d.id}`)).body;
+  assert.equal(still.rowVersion, d.rowVersion);
+  assert.ok(still.body.graph.nodes.some((n: any) => n.id === 'b_review'));
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM design.sim_runs')).rows[0].n, 0);
+
+  // There is no route by which the assistant submits or publishes.
+  assert.equal((await call('dana', 'POST', `/api/ai/proposals/${p.id}/publish`)).status, 404);
+
+  // A person applies it: the draft takes the body; it stays a draft; the review is marked AI-assisted.
+  // Applying needs the edit lock like any save, so dana (who opened the draft) hands it over first.
+  await call('dana', 'DELETE', `/api/versions/${d.id}/lock`);
+  const applied = await call('sam', 'POST', `/api/ai/proposals/${p.id}/apply`);
+  assert.equal(applied.status, 200, JSON.stringify(applied.body));
+  assert.equal(applied.body.status, 'draft');
+  assert.ok(!applied.body.body.graph.nodes.some((n: any) => n.id === 'b_review'));
+  assert.deepEqual(applied.body.body.screens, { a_request: 'scr_a_request', c_approve: 'scr_a_approve' });
+  assert.equal((await call('sam', 'POST', `/api/ai/proposals/${p.id}/apply`)).status, 409);
+
+  const cr = await call('sam', 'POST', `/api/versions/${d.id}/submit`, { title: 'ตัดทีม B' });
+  assert.equal(cr.status, 200, JSON.stringify(cr.body));
+  const src = await db.query('SELECT source FROM design.change_requests WHERE id = $1', [cr.body.changeRequestId]);
+  assert.equal(src.rows[0].source, 'ai');
+  // Segregation of duties still holds: the person who applied it cannot approve it.
+  assert.equal((await call('sam', 'POST', `/api/change-requests/${cr.body.changeRequestId}/review`, { decision: 'approve' })).status, 403);
+  assert.equal((await call('erin', 'POST', `/api/change-requests/${cr.body.changeRequestId}/review`, { decision: 'approve' })).status, 200);
+
+  const audit = await db.query(`SELECT action FROM audit.log WHERE action LIKE 'ai.%' ORDER BY id`);
+  assert.deepEqual(audit.rows.map((r) => r.action), ['ai.propose', 'ai.apply']);
+});
+
+test('an answer that stays invalid is rejected after the validator loop (AT-27)', async () => {
+  const d = (await call('dana', 'POST', '/api/artifacts/workflow/purchase/drafts')).body;
+  const before = provider.calls.length;
+  const p = (await call('dana', 'POST', `/api/versions/${d.id}/ai/proposals`, { request: 'ลบจุดเริ่มต้นของงาน' })).body;
+  assert.equal(p.status, 'invalid');
+  assert.equal(p.attempts, 3);
+  assert.equal(provider.calls.length - before, 3);
+  assert.match(p.problems.join('\n'), /node "ghost" does not exist/);
+  // Each retry carries the rejected answer and the problems back to the model.
+  const third = provider.calls.at(-1)!;
+  assert.equal(third.history?.length, 4);
+  assert.match(third.prompt, /<problems>[\s\S]*must match|<problems>[\s\S]*must be equal/);
+  assert.equal((await call('dana', 'POST', `/api/ai/proposals/${p.id}/apply`)).status, 409);
+  const usage = await db.query('SELECT attempt, outcome FROM design.ai_usage WHERE proposal_id = $1 ORDER BY attempt', [p.id]);
+  assert.deepEqual(usage.rows.map((r) => r.outcome), ['invalid', 'invalid', 'invalid']);
+  assert.equal((await call('dana', 'GET', `/api/versions/${d.id}`)).body.rowVersion, d.rowVersion);
+});
+
+test('when the AI is unavailable or over budget, manual editing goes on (AT-24)', async () => {
+  const draft = (await db.query(`SELECT v.id, v.row_version FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+    WHERE a.key = 'purchase' AND v.status = 'draft' ORDER BY v.version DESC LIMIT 1`)).rows[0];
+  const p = (await call('dana', 'POST', `/api/versions/${draft.id}/ai/proposals`, { request: 'คำขอที่ไม่มีคำตอบบันทึกไว้' })).body;
+  assert.equal(p.status, 'unavailable');
+  assert.match(p.problems[0], /AI ใช้งานไม่ได้ขณะนี้ แก้ไขด้วยตนเองได้ตามปกติ/);
+
+  const v = (await call('dana', 'GET', `/api/versions/${draft.id}`)).body;
+  await call('dana', 'POST', `/api/versions/${draft.id}/lock`);
+  const nodes = v.body.graph.nodes.map((n: any) => (n.id === 'c_approve' ? { ...n, label: 'อนุมัติ (แก้เอง)' } : n));
+  const saved = await call('dana', 'PUT', `/api/versions/${draft.id}`, { body: { ...v.body, graph: { ...v.body.graph, nodes } }, rowVersion: v.rowVersion });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+
+  // A proposal made before a manual save no longer applies.
+  const stale = (await call('dana', 'POST', `/api/versions/${draft.id}/ai/proposals`, { request: 'เปลี่ยนชื่อขั้นตอนอนุมัติเป็น อนุมัติขั้นสุดท้าย' })).body;
+  assert.equal(stale.status, 'proposed');
+  const again = (await call('dana', 'GET', `/api/versions/${draft.id}`)).body;
+  const changed = again.body.graph.nodes.map((n: any) => (n.id === 'a_request' ? { ...n, label: 'ยื่นคำขอซื้อ' } : n));
+  await call('dana', 'PUT', `/api/versions/${draft.id}`, { body: { ...again.body, graph: { ...again.body.graph, nodes: changed } }, rowVersion: again.rowVersion });
+  assert.equal((await call('dana', 'POST', `/api/ai/proposals/${stale.id}/apply`)).status, 409);
+  assert.equal((await call('dana', 'POST', `/api/ai/proposals/${stale.id}/discard`)).status, 200);
+
+  // Budget: a tight monthly budget stops calls before they are made.
+  const status = (await call('dana', 'GET', '/api/ai/status')).body;
+  assert.equal(status.provider, 'recorded');
+  assert.ok(status.budget.used > 0);
+  const tight = new AiAssistant(db, artifacts, null, { provider, monthlyTokenBudget: status.budget.used });
+  const dana = await new Directory(db).signIn({ subject: 'sub-dana', username: 'dana', email: null, name: null, groups: ['/org/platform'], roles: ['workflow_designer'] });
+  const calls = provider.calls.length;
+  const over = await tight.propose(dana.principal, draft.id, 'เปลี่ยนชื่อขั้นตอนอนุมัติเป็น อนุมัติขั้นสุดท้าย');
+  assert.equal(over.status, 'budget_exceeded');
+  assert.equal(provider.calls.length, calls, 'no provider call over budget');
+
+  const list = (await call('dana', 'GET', `/api/versions/${draft.id}/ai/proposals`)).body;
+  assert.deepEqual(list.map((x: any) => x.status), ['budget_exceeded', 'discarded', 'unavailable', 'invalid']);
+  assert.equal(list[0].createdBy, 'dana');
+});

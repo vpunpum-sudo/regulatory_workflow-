@@ -1,0 +1,348 @@
+/**
+ * AI Assistant (Phase 5). A designer describes a change in words; the AI answers with a Change Set
+ * for the draft they are editing. Before anyone sees it, the platform checks the answer with the
+ * same rules as manual editing (schema, graph or screen validation, data checks), and when it fails
+ * the AI is asked again with the problems, a few times at most (the validator loop). A valid
+ * proposal also carries its impact analysis and the workflow's regression suite run against it.
+ *
+ * What the AI cannot do (AT-26): it never writes the draft, never submits and never publishes.
+ * Only a person applies a proposal to the draft; the draft then goes through the usual review by
+ * someone else, marked as AI-assisted. When the AI is unavailable or over budget (AT-24) the
+ * proposal says so and manual editing is untouched. Invalid answers are rejected (AT-27).
+ */
+import type { Db } from '../db/pool.js';
+import { withTransaction } from '../db/pool.js';
+import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
+import type { Principal } from '../iam/directory.js';
+import { Policy } from '../iam/policy.js';
+import { checksum, type ArtifactService, type ScreenBody, type VersionView, type WorkflowBody } from '../design/artifacts.js';
+import type { SimulationService, SuiteResult } from '../sim/service.js';
+import type { ImpactReport } from '../design/impact.js';
+import { applyChangeSet, checkChangeSet, describeDiff, diffGraphs, type ChangeSet } from './changeset.js';
+import { applyScreenChangeSet, checkScreenChangeSet, describeScreenDiff, type ScreenChangeSet } from './screen-changeset.js';
+import { CURRENT_TEMPLATE, TEMPLATES, type PromptTemplate } from './prompts.js';
+import { AiUnavailableError, type AiProvider } from './provider.js';
+import { redact } from './redact.js';
+
+export type ProposalStatus = 'proposed' | 'needs_clarification' | 'invalid' | 'unavailable' | 'budget_exceeded' | 'applied' | 'discarded';
+
+export interface ProposalResultBody {
+  summary?: string;
+  review: string[];
+  assumptions: string[];
+  questions: string[];
+  /** Why the last answer was rejected (invalid), or why the AI could not answer (unavailable). */
+  problems: string[];
+  impact?: Array<{ key: string; report: ImpactReport }>;
+  regression?: Array<{ workflow: string; total: number; passed: number; failed: string[] }>;
+  /** The body the draft gets when the proposal is applied. */
+  body?: WorkflowBody | ScreenBody;
+}
+
+export interface ProposalView extends ProposalResultBody {
+  id: string;
+  versionId: string;
+  status: ProposalStatus;
+  template: string;
+  provider: string;
+  attempts: number;
+  request: string;
+  changeSet: ChangeSet | ScreenChangeSet | null;
+  createdAt: string;
+  createdBy: string;
+}
+
+export interface AssistantOptions {
+  provider: AiProvider;
+  /** Tokens (input + output) allowed per calendar month across the environment. */
+  monthlyTokenBudget: number;
+  /** Provider calls per proposal, the first answer included (default 3). */
+  maxAttempts?: number;
+  maxTokensPerCall?: number;
+}
+
+interface Candidate {
+  status: 'proposed' | 'needs_clarification' | 'invalid';
+  problems: string[];
+  body?: WorkflowBody | ScreenBody;
+  review?: string[];
+}
+
+/**
+ * Checks one untrusted answer against the draft body. Pure apart from `validate`, which runs the
+ * platform's own design-time validation on the candidate body.
+ */
+export async function evaluateAnswer(
+  kind: 'workflow' | 'screen',
+  base: WorkflowBody | ScreenBody,
+  output: unknown,
+  validate: (body: WorkflowBody | ScreenBody) => Promise<string[]>,
+): Promise<Candidate> {
+  const shape = kind === 'workflow' ? checkChangeSet(output) : checkScreenChangeSet(output);
+  if (shape.length) return { status: 'invalid', problems: shape };
+  const cs = output as ChangeSet | ScreenChangeSet;
+  if (cs.ops.length === 0) {
+    return cs.questions.length ? { status: 'needs_clarification', problems: [] } : { status: 'invalid', problems: ['the answer has no operations and no questions'] };
+  }
+  let body: WorkflowBody | ScreenBody;
+  let review: string[];
+  try {
+    if (kind === 'workflow') {
+      const wf = base as WorkflowBody;
+      const graph = applyChangeSet(wf.graph, cs as ChangeSet);
+      // A screen bound to a task that no longer exists is unbound, and the reviewer is told.
+      const ids = new Set(graph.nodes.filter((n) => n.type === 'task').map((n) => n.id));
+      const screens = Object.fromEntries(Object.entries(wf.screens ?? {}).filter(([nodeId]) => ids.has(nodeId)));
+      const unbound = Object.entries(wf.screens ?? {}).filter(([nodeId]) => !ids.has(nodeId));
+      body = { ...wf, graph, ...(wf.screens ? { screens } : {}) };
+      const layout = placeNewNodes((wf as { layout?: Layout }).layout, graph);
+      if (layout) (body as { layout?: Layout }).layout = layout;
+      review = [...describeDiff(diffGraphs(wf.graph, graph)), ...unbound.map(([nodeId, key]) => `- เลิกผูกหน้าจอ ${key} กับขั้นตอน ${nodeId}`)];
+    } else {
+      body = applyScreenChangeSet(base as ScreenBody, cs as ScreenChangeSet);
+      review = describeScreenDiff(base as ScreenBody, body as ScreenBody);
+    }
+  } catch (err) {
+    if (err instanceof ValidationError) return { status: 'invalid', problems: err.message.split('\n').map((l) => l.replace(/^- /, '')).filter(Boolean) };
+    throw err;
+  }
+  const problems = await validate(body);
+  if (problems.length) return { status: 'invalid', problems };
+  return { status: 'proposed', problems: [], body, review };
+}
+
+type Layout = Record<string, { x: number; y: number }>;
+
+/**
+ * Keeps the Builder layout readable after a proposal: removed nodes leave the layout, and each new
+ * node is placed below and to the right of a step that leads into it.
+ */
+function placeNewNodes(layout: Layout | undefined, graph: WorkflowBody['graph']): Layout | undefined {
+  if (!layout) return undefined;
+  const ids = new Set(graph.nodes.map((n) => n.id));
+  const out: Layout = Object.fromEntries(Object.entries(layout).filter(([id]) => ids.has(id)));
+  let lowest = Math.max(0, ...Object.values(out).map((p) => p.y));
+  let pending = graph.nodes.filter((n) => !out[n.id]).map((n) => n.id);
+  while (pending.length) {
+    const next = pending.find((id) => graph.edges.some((e) => e.to === id && out[e.from]));
+    const id = next ?? pending[0]!;
+    const from = graph.edges.find((e) => e.to === id && out[e.from]);
+    const taken = (p: { x: number; y: number }) => Object.values(out).some((q) => Math.abs(q.x - p.x) < 60 && Math.abs(q.y - p.y) < 60);
+    let pos = from ? { x: out[from.from]!.x + 120, y: out[from.from]!.y + 130 } : { x: 80, y: (lowest += 140) };
+    while (taken(pos)) pos = { x: pos.x + 60, y: pos.y + 60 };
+    out[id] = pos;
+    pending = pending.filter((p) => p !== id);
+  }
+  return out;
+}
+
+export class AiAssistant {
+  private readonly policy: Policy;
+
+  constructor(
+    private readonly db: Db,
+    private readonly artifacts: ArtifactService,
+    private readonly sims: SimulationService | null,
+    private readonly opts: AssistantOptions,
+  ) {
+    this.policy = new Policy(db);
+  }
+
+  get providerName(): string {
+    return this.opts.provider.name;
+  }
+
+  async usedThisMonth(): Promise<number> {
+    const r = await this.db.query<{ used: string }>(
+      `SELECT COALESCE(sum(input_tokens + output_tokens), 0) AS used FROM design.ai_usage WHERE created_at >= date_trunc('month', now())`);
+    return Number(r.rows[0]!.used);
+  }
+
+  async status(p: Principal) {
+    await this.policy.enforce(p, 'workflow.read', { type: 'ai', id: 'assistant' });
+    return {
+      provider: this.opts.provider.name,
+      enabled: this.opts.provider.name !== 'off',
+      templates: CURRENT_TEMPLATE,
+      budget: { used: await this.usedThisMonth(), limit: this.opts.monthlyTokenBudget },
+    };
+  }
+
+  async propose(p: Principal, versionId: string, request: string): Promise<ProposalView> {
+    const v = await this.artifacts.get(versionId);
+    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
+    if (v.status !== 'draft') throw new ValidationError(`the AI works on drafts; this version is ${v.status}`);
+    const text = request.trim();
+    if (!text || text.length > 4000) throw new ValidationError('describe the change in 1 to 4000 characters');
+    const template = TEMPLATES[CURRENT_TEMPLATE[v.kind]]!;
+    const red = redact(text);
+    const provider = this.opts.provider;
+    const usage: Array<{ attempt: number; model: string | null; input: number; output: number; outcome: string }> = [];
+    const result: ProposalResultBody = { review: [], assumptions: [], questions: [], problems: [] };
+    let status: ProposalStatus;
+    let changeSet: ChangeSet | ScreenChangeSet | null = null;
+    let attempts = 0;
+
+    const limit = this.opts.monthlyTokenBudget;
+    const used = await this.usedThisMonth();
+    if (used >= limit) {
+      status = 'budget_exceeded';
+      result.problems = [`ใช้ AI ครบโควตาเดือนนี้แล้ว (${used} จาก ${limit} token) แก้ไขด้วยตนเองได้ตามปกติ`];
+    } else {
+      ({ status, changeSet } = await this.loop(v, template, red.text, result, usage, (n) => (attempts = n)));
+    }
+
+    if (status === 'proposed' && result.body) {
+      try {
+        result.impact = (await this.artifacts.impact(p, v.id, result.body)).workflows;
+      } catch (err) {
+        result.problems.push(`impact analysis failed: ${(err as Error).message}`);
+      }
+      if (this.sims) {
+        try {
+          result.regression = (await this.sims.check(p, v.id, result.body)).map(summarize);
+        } catch (err) {
+          result.problems.push(`regression run failed: ${(err as Error).message}`);
+        }
+      }
+    }
+
+    return withTransaction(this.db, async (tx) => {
+      const row = await tx.query<{ id: string; created_at: string }>(
+        `INSERT INTO design.ai_proposals (version_id, base_checksum, request, template, provider, status, attempts, change_set, result, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, created_at`,
+        [v.id, v.checksum, red.text, template.id, provider.name, status, attempts, changeSet === null ? null : JSON.stringify(changeSet), JSON.stringify(result), p.userId]);
+      const id = row.rows[0]!.id;
+      for (const u of usage) {
+        await tx.query(
+          `INSERT INTO design.ai_usage (proposal_id, actor, provider, model, template, attempt, input_tokens, output_tokens, outcome, redactions)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [id, p.userId, provider.name, u.model, template.id, u.attempt, u.input, u.output, u.outcome, JSON.stringify(red.counts)]);
+      }
+      await tx.query(
+        `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, 'ai.propose', 'ai_proposal', $3, 'info', $4)`,
+        [p.userId, p.subject, id, { versionId: v.id, status, attempts, template: template.id, provider: provider.name }]);
+      return this.view({ id, version_id: v.id, status, template: template.id, provider: provider.name, attempts, request: red.text, change_set: changeSet, result, created_at: row.rows[0]!.created_at, created_by: p.username });
+    });
+  }
+
+  /** The validator loop: ask, check, and on a rejected answer ask again with the problems. */
+  private async loop(
+    v: VersionView,
+    template: PromptTemplate,
+    request: string,
+    result: ProposalResultBody,
+    usage: Array<{ attempt: number; model: string | null; input: number; output: number; outcome: string }>,
+    setAttempts: (n: number) => void,
+  ): Promise<{ status: ProposalStatus; changeSet: ChangeSet | ScreenChangeSet | null }> {
+    const max = this.opts.maxAttempts ?? 3;
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    let prompt = template.prompt(v.body, request);
+    for (let attempt = 1; attempt <= max; attempt++) {
+      setAttempts(attempt);
+      let response;
+      try {
+        response = await this.opts.provider.complete({ system: template.system, prompt, history: [...history], schema: template.schema, maxTokens: this.opts.maxTokensPerCall ?? 16000 });
+      } catch (err) {
+        const reason = err instanceof AiUnavailableError ? err.message : `provider error: ${(err as Error).message}`;
+        usage.push({ attempt, model: null, input: 0, output: 0, outcome: 'unavailable' });
+        result.problems = [`AI ใช้งานไม่ได้ขณะนี้ แก้ไขด้วยตนเองได้ตามปกติ (${reason})`];
+        return { status: 'unavailable', changeSet: null };
+      }
+      const c = await evaluateAnswer(template.kind, v.body, response.output, (body) => this.artifacts.validateBody(v.id, body));
+      usage.push({ attempt, model: response.model, input: response.usage.inputTokens, output: response.usage.outputTokens, outcome: c.status });
+      const cs = c.status === 'invalid' && (template.kind === 'workflow' ? checkChangeSet(response.output) : checkScreenChangeSet(response.output)).length
+        ? null : response.output as ChangeSet | ScreenChangeSet;
+      if (cs) {
+        result.summary = cs.summary;
+        result.assumptions = cs.assumptions;
+        result.questions = cs.questions;
+      }
+      if (c.status !== 'invalid') {
+        result.problems = [];
+        if (c.status === 'proposed') {
+          result.body = c.body;
+          result.review = c.review ?? [];
+        }
+        return { status: c.status, changeSet: cs };
+      }
+      result.problems = c.problems;
+      history.push({ role: 'user', content: prompt }, { role: 'assistant', content: JSON.stringify(response.output) });
+      prompt = template.repair(response.output, c.problems);
+      if (attempt === max) return { status: 'invalid', changeSet: cs };
+    }
+    return { status: 'invalid', changeSet: null };
+  }
+
+  async list(p: Principal, versionId: string): Promise<ProposalView[]> {
+    const v = await this.artifacts.get(versionId);
+    await this.policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
+    const { rows } = await this.db.query(
+      `SELECT pr.*, u.username AS created_by FROM design.ai_proposals pr JOIN iam.users u ON u.id = pr.created_by
+        WHERE pr.version_id = $1 ORDER BY pr.created_at DESC LIMIT 20`, [versionId]);
+    return rows.map((r) => this.view(r));
+  }
+
+  /**
+   * A person applies a proposal to the draft. The draft must not have changed since the proposal
+   * was made, and the person needs the edit lock, as for any save. Nothing is submitted.
+   */
+  async apply(p: Principal, proposalId: string): Promise<VersionView> {
+    const pr = await this.row(proposalId);
+    const v = await this.artifacts.get(pr.version_id);
+    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
+    if (pr.status !== 'proposed') throw new ConflictError(`this proposal is ${pr.status}; only a valid proposal can be applied`);
+    if (v.status !== 'draft') throw new ConflictError(`the version is ${v.status}, not a draft`);
+    if (v.checksum !== pr.base_checksum) throw new ConflictError('the draft changed after this proposal was made; ask the AI again on the current draft');
+    const body = pr.result.body!;
+    // Validate again on the server instead of trusting what was stored.
+    const problems = await this.artifacts.validateBody(v.id, body);
+    if (problems.length) throw new ValidationError(`the proposal is no longer valid:\n- ${problems.join('\n- ')}`);
+    await this.artifacts.acquireLock(p, v.id);
+    const saved = await this.artifacts.saveDraft(p, v.id, body, v.rowVersion);
+    await withTransaction(this.db, async (tx) => {
+      const r = await tx.query(`UPDATE design.ai_proposals SET status = 'applied', decided_by = $2, decided_at = now() WHERE id = $1 AND status = 'proposed'`, [proposalId, p.userId]);
+      if (!r.rowCount) throw new ConflictError('this proposal was already decided');
+      await tx.query(
+        `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, 'ai.apply', 'ai_proposal', $3, 'info', $4)`,
+        [p.userId, p.subject, proposalId, { versionId: v.id, checksum: checksum(body) }]);
+    });
+    return saved;
+  }
+
+  async discard(p: Principal, proposalId: string): Promise<void> {
+    const pr = await this.row(proposalId);
+    const v = await this.artifacts.get(pr.version_id);
+    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
+    const r = await this.db.query(
+      `UPDATE design.ai_proposals SET status = 'discarded', decided_by = $2, decided_at = now() WHERE id = $1 AND status NOT IN ('applied', 'discarded')`,
+      [proposalId, p.userId]);
+    if (!r.rowCount) throw new ConflictError('this proposal was already decided');
+  }
+
+  private async row(id: string) {
+    const r = await this.db.query('SELECT * FROM design.ai_proposals WHERE id = $1', [id]);
+    if (!r.rowCount) throw new NotFoundError(`proposal ${id} not found`);
+    return r.rows[0] as { version_id: string; status: ProposalStatus; base_checksum: string; result: ProposalResultBody };
+  }
+
+  private view(r: Record<string, any>): ProposalView {
+    return {
+      id: r.id,
+      versionId: r.version_id,
+      status: r.status,
+      template: r.template,
+      provider: r.provider,
+      attempts: r.attempts,
+      request: r.request,
+      changeSet: r.change_set,
+      createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+      createdBy: r.created_by,
+      ...(r.result as ProposalResultBody),
+    };
+  }
+}
+
+function summarize(s: SuiteResult) {
+  return { workflow: s.workflow, total: s.total, passed: s.passed, failed: s.results.filter((r) => !r.passed).map((r) => r.case) };
+}

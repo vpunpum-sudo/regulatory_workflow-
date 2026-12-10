@@ -6,6 +6,7 @@ import type { WorkflowNode } from '../../../src/runtime/types';
 import { MappingRules, ProjectionPicker, type DictEntry, type Source } from './MappingEditor';
 import { ScreenDesigner } from './ScreenDesigner';
 import { SimulationPanel } from './SimulationPanel';
+import { AiPanel } from './AiPanel';
 
 interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Version { id: string; kind: string; key: string; version: number; status: string; body: any; rowVersion: number; lock: { username: string } | null }
@@ -146,6 +147,9 @@ function Editor({ versionId }: { versionId: string }) {
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  // Bumped on every load so the canvas remounts and fits the (possibly changed) graph.
+  const [generation, setGeneration] = useState(0);
   const [me, setMe] = useState<string>('');
   const [screens, setScreens] = useState<Record<string, string>>({});
   const [screenKeys, setScreenKeys] = useState<string[]>([]);
@@ -181,6 +185,7 @@ function Editor({ versionId }: { versionId: string }) {
       loadSources();
     }
     setDirty(false);
+    setGeneration((g) => g + 1);
   }, [versionId, loadSources]);
   useEffect(() => { load().catch((e) => setMsg({ text: e.message, error: true })); }, [load]);
 
@@ -299,6 +304,7 @@ function Editor({ versionId }: { versionId: string }) {
         <span className="spacer" />
         {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}
         <button onClick={validate}>ตรวจความถูกต้อง</button>
+        <button aria-pressed={aiOpen} onClick={() => setAiOpen(!aiOpen)}>ผู้ช่วย AI</button>
         <button aria-pressed={simOpen} onClick={() => setSimOpen(!simOpen)}>ทดสอบจำลอง</button>
         {editable && <button className="primary" onClick={submit}>ส่งขออนุมัติ</button>}
         <button onClick={exportFile}>ส่งออก</button>
@@ -307,10 +313,11 @@ function Editor({ versionId }: { versionId: string }) {
       <div className="canvas-area">
         <div className="canvas">
           <ReactFlow
+            key={generation}
             nodes={nodes}
             edges={edges}
-            onNodesChange={(c) => { setNodes((ns) => c.applyTo(ns) as FlowNode[]); if (editable) setDirty(true); }}
-            onEdgesChange={(c) => { setEdges((es) => c.applyTo(es) as FlowEdge[]); if (editable) setDirty(true); }}
+            onNodesChange={(c) => { setNodes((ns) => c.applyTo(ns) as FlowNode[]); if (editable && changesContent(c.toArray())) setDirty(true); }}
+            onEdgesChange={(c) => { setEdges((es) => c.applyTo(es) as FlowEdge[]); if (editable && changesContent(c.toArray())) setDirty(true); }}
             onConnect={editable ? onConnect : undefined}
             onNodeClick={(_, n) => setSelected({ kind: 'node', id: n.id })}
             onEdgeClick={(_, e) => setSelected({ kind: 'edge', id: e.id })}
@@ -342,9 +349,15 @@ function Editor({ versionId }: { versionId: string }) {
           )}
         </aside>
       </div>
+      {aiOpen && <AiPanel versionId={versionId} kind="workflow" editable={editable} dirty={dirty} onApplied={() => { load().catch((e) => setMsg({ text: e.message, error: true })); }} />}
       {simOpen && <SimulationPanel versionId={versionId} workflow={v.key} canEdit dirty={dirty} />}
     </div>
   );
+}
+
+/** Measuring and selecting do not change the workflow; only these change what is saved. */
+function changesContent(changes: Array<{ type: string }>): boolean {
+  return changes.some((x) => x.type !== 'dimensions' && x.type !== 'select');
 }
 
 function nextFreeSpot(ns: FlowNode[]): { x: number; y: number } {

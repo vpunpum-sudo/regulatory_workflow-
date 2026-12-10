@@ -16,6 +16,7 @@ import type { IntegrationService } from '../integration/service.js';
 import { SignatureError, type InboundWebhooks } from '../integration/inbound.js';
 import type { MigrationService } from '../design/migration.js';
 import type { SimulationService } from '../sim/service.js';
+import type { AiAssistant } from '../ai/assistant.js';
 import type { DataService } from '../data/service.js';
 
 /**
@@ -38,6 +39,8 @@ export interface ApiDeps {
   webhooks?: InboundWebhooks;
   migrations?: MigrationService;
   simulation?: SimulationService;
+  /** AI Assistant; without it the /api/ai routes answer 404 and manual editing is unaffected. */
+  assistant?: AiAssistant;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -297,6 +300,15 @@ export function createApi(deps: ApiDeps): Server {
     route('POST', '/api/versions/:id/simulate', async ({ p, params, body }) => sims.run(p, params.id!, obj(body, 'case') as never));
     route('POST', '/api/versions/:id/regression', async ({ p, params }) => sims.regression(p, params.id!));
     route('GET', '/api/versions/:id/regression', async ({ p, params }) => sims.latest(p, params.id!));
+  }
+
+  const ai = deps.assistant;
+  if (ai) {
+    route('GET', '/api/ai/status', async ({ p }) => ai.status(p));
+    route('GET', '/api/versions/:id/ai/proposals', async ({ p, params }) => ai.list(p, params.id!));
+    route('POST', '/api/versions/:id/ai/proposals', async ({ p, params, body }) => ai.propose(p, params.id!, str(body, 'request')));
+    route('POST', '/api/ai/proposals/:id/apply', async ({ p, params }) => ai.apply(p, params.id!));
+    route('POST', '/api/ai/proposals/:id/discard', async ({ p, params }) => (await ai.discard(p, params.id!), { ok: true }));
   }
 
   async function principal(req: IncomingMessage): Promise<Principal> {

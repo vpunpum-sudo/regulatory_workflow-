@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiPanel } from './AiPanel';
 import { api, ApiError } from '../api';
 import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
 import { ComponentRegistry } from '../../../src/ui/registry';
@@ -35,6 +36,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   const [problems, setProblems] = useState<string[] | null>(null);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [me, setMe] = useState('');
   // The frame keeps the device's real width (container queries pick the layout) and is zoomed to fit.
   const previewRef = useRef<HTMLElement>(null);
@@ -148,6 +150,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
         <span className="spacer" />
         {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}
         <button onClick={validate}>ตรวจความถูกต้อง</button>
+        <button aria-pressed={aiOpen} onClick={() => setAiOpen(!aiOpen)}>ผู้ช่วย AI</button>
         {editable && <button className="primary" onClick={submit}>ส่งขออนุมัติ</button>}
       </div>
       {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
@@ -205,6 +208,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
           )}
         </aside>
       </div>
+      {aiOpen && <AiPanel versionId={versionId} kind="screen" editable={editable} dirty={dirty} onApplied={() => { load().catch((e) => setMsg({ text: e.message, error: true })); }} />}
       <style>{screenCss}</style>
     </div>
   );

@@ -12,7 +12,7 @@ trap cleanup EXIT
 # Key-encryption key for connector secrets: a fresh random Dev/Test key per run, never a real one.
 export INTEGRATION_KEK="${INTEGRATION_KEK:-$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))")}"
 
-npm run -s api > "$logs/api.log" 2>&1 & pids+=($!)
+AI_PROVIDER=recorded npm run -s api > "$logs/api.log" 2>&1 & pids+=($!)
 METRICS_PORT=${METRICS_PORT:-9464} npm run -s worker > "$logs/worker.log" 2>&1 & pids+=($!)
 npm run -s web -- --strictPort > "$logs/web.log" 2>&1 & pids+=($!)
 
@@ -32,3 +32,4 @@ npx tsx scripts/phase4-gate-e2e.ts "$out"
 npx tsx scripts/impact-e2e.ts "$out"
 npx tsx scripts/release-e2e.ts "$out"
 npx tsx scripts/sim-e2e.ts "$out"
+npx tsx scripts/ai-e2e.ts "$out"
