@@ -111,7 +111,8 @@ export function Annotator({ name, contentType, url, api, onClose }: { name: stri
     let cancelled = false;
     (async () => {
       if (contentType === 'application/pdf') {
-        const doc = await pdfjs.getDocument({ url }).promise;
+        // pdfjs-dist >= 6.2.108 (GHSA-hq66-cqwq-w95j); XFA forms are not rendered. The page has no scripting layer.
+        const doc = await pdfjs.getDocument({ url, enableXfa: false }).promise;
         const list = Array.from({ length: doc.numPages }, (_, i) => async (canvas: HTMLCanvasElement, width: number) => {
           const page = await doc.getPage(i + 1);
           const v1 = page.getViewport({ scale: 1 });
