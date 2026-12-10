@@ -11,16 +11,18 @@ import { Notifier } from '../notify/notifier.js';
 import { Escalator } from '../work/escalation.js';
 import type { HandlerRegistry } from './backend.js';
 import { PgExecutionBackend, PgExecutionWorker } from './pg-backend.js';
+import { IntegrationGateway } from '../integration/gateway.js';
+import { Keyring } from '../integration/secrets.js';
 import { WorkerRunner, prometheusText } from './worker-runner.js';
 
-/** Service handlers available in Dev/Test. Real integrations arrive with the Integration Gateway (Phase 4). */
+/** Service handlers available in Dev/Test. Steps named `integration:<connector>.<operation>` go through the Integration Gateway. */
 const handlers: HandlerRegistry = {
   'dev.echo': async (input) => ({ echoed: Object.keys(input) }),
 };
 
 const id = process.env.WORKER_ID ?? `${hostname()}-${process.pid}`;
 const db = createPool();
-const runner = new WorkerRunner(new PgExecutionWorker(db, new PgExecutionBackend(db), handlers, { id }), {
+const runner = new WorkerRunner(new PgExecutionWorker(db, new PgExecutionBackend(db), handlers, { id, integration: new IntegrationGateway(db, Keyring.fromEnv()) }), {
   onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, msg: (err as Error).message })),
 });
 

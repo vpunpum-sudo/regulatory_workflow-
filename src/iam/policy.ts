@@ -12,6 +12,7 @@ export type Action =
   | 'task.read' | 'task.claim' | 'task.complete' | 'task.reassign'
   | 'instance.start'
   | 'data.read' | 'data.manage'
+  | 'integration.read' | 'integration.manage' | 'integration.admin'
   | 'iam.manage' | 'audit.read';
 
 export interface Resource {
@@ -30,7 +31,7 @@ export interface Decision {
   reason: string;
 }
 
-const PRIVILEGED = new Set<Action>(['workflow.publish', 'task.reassign', 'iam.manage', 'audit.read']);
+const PRIVILEGED = new Set<Action>(['workflow.publish', 'task.reassign', 'iam.manage', 'audit.read', 'integration.manage', 'integration.admin']);
 
 export function decide(p: Principal, action: Action, r: Resource): Decision {
   const has = (role: Parameters<Principal['roles']['has']>[0]) => p.roles.has(role);
@@ -67,9 +68,18 @@ export function decide(p: Principal, action: Action, r: Resource): Decision {
       if (!has('workflow_designer')) return { allow: false, reason: 'needs workflow_designer' };
       if (r.team && !p.teams.has(r.team)) return { allow: false, reason: `owned by ${r.team}` };
       return { allow: true, reason: r.team ? `workflow_designer in ${r.team}` : 'workflow_designer' };
+    case 'integration.read':
+      return has('workflow_designer') || has('change_approver')
+        ? { allow: true, reason: 'designer or approver' } : { allow: false, reason: 'needs workflow_designer or change_approver' };
+    case 'integration.manage':
+      // Connectors and secrets belong to a team, like shared data.
+      if (!has('workflow_designer')) return { allow: false, reason: 'needs workflow_designer' };
+      if (r.team && !p.teams.has(r.team)) return { allow: false, reason: `owned by ${r.team}` };
+      return { allow: true, reason: r.team ? `workflow_designer in ${r.team}` : 'workflow_designer' };
     case 'instance.start':
       return has('task_worker') ? { allow: true, reason: 'task_worker' } : { allow: false, reason: 'needs task_worker' };
     case 'task.reassign':
+    case 'integration.admin':
     case 'iam.manage':
     case 'audit.read':
       return { allow: false, reason: 'needs platform_admin' };

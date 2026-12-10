@@ -184,3 +184,15 @@
   - `npm test` 198/198 ผ่าน
   - `scripts/e2e.sh` ทั้งชุด (รวม `mapping-e2e.ts`) ผ่าน
 - จุดเริ่มงานถัดไป: Integration Gateway (REST Connector + Mock)
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 19)
+- Phase / งาน: Phase 4 งานที่ 3: Integration Gateway
+- สิ่งที่ทำ:
+  - Migration `012_integration.sql` และโค้ดใน `src/integration/` (config, gateway, secrets, service)
+  - Worker เรียก `integration:<connector>.<operation>`
+  - หน้า "การเชื่อมต่อ"
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 205/205 ผ่าน
+  - `scripts/e2e.sh` ทั้งชุด (รวม `integration-e2e.ts`) ผ่าน
+- จุดเริ่มงานถัดไป: Webhook ขาเข้า (HMAC), Event Wait, Inbound API

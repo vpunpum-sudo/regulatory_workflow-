@@ -60,3 +60,4 @@ button.danger { color: #b42318; } .small { font-size: 12px; }
 button.link { background: none; border: none; color: #b42318; padding: 0; cursor: pointer; }
 .lineage td, .lineage th { font-size: 13px; vertical-align: top; }
 .rule { min-width: 0; } .rule input, .rule select, .rule textarea { width: 100%; box-sizing: border-box; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }

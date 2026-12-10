@@ -3,7 +3,7 @@ import { withTransaction } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError, pgCode } from '../engine/errors.js';
 import { onceForKey } from '../engine/idempotency.js';
 import { MappingError, applyMapping, buildInput, getPath } from '../data/mapping.js';
-import type { ExecutionBackend, ExecutionWorker, HandlerRegistry } from './backend.js';
+import type { ExecutionBackend, ExecutionWorker, HandlerRegistry, ServiceHandler } from './backend.js';
 import { BusinessCalendar, THAI_OFFICE_HOURS } from './calendar.js';
 import { systemClock, type Clock } from './clock.js';
 import { incoming, nextEdges, node as nodeOf, validateGraph } from './definition.js';
@@ -484,6 +484,8 @@ export interface WorkerOptions {
   /** How long a claimed job stays reserved; a crashed worker's job is reclaimed after this. */
   leaseMs?: number;
   batchSize?: number;
+  /** Resolves handlers named `integration:<connector>.<operation>` (Integration Gateway). */
+  integration?: { handler(name: string): ServiceHandler | undefined };
 }
 
 /**
@@ -562,7 +564,7 @@ export class PgExecutionWorker implements ExecutionWorker {
     const graph: WorkflowGraph = def.rows[0]!.graph;
     const n = nodeOf(graph, job.node_id);
     if (n.type !== 'service') throw new ValidationError(`job ${job.id} points at non-service node ${n.id}`);
-    const handler = this.handlers[n.handler];
+    const handler = this.handlers[n.handler] ?? (n.handler.startsWith('integration:') ? this.opts.integration?.handler(n.handler.slice(12)) : undefined);
 
     let output: Record<string, unknown> | undefined;
     let error: string | undefined;
@@ -604,6 +606,8 @@ export class PgExecutionWorker implements ExecutionWorker {
           ])) ?? {};
       } catch (err) {
         error = err instanceof Error ? err.message : String(err);
+        // A handler marks a failure that retrying cannot fix (e.g. HTTP 400, a missing secret).
+        if ((err as { retryable?: unknown })?.retryable === false) final = true;
       } finally {
         clearTimeout(timer);
       }

@@ -12,6 +12,7 @@ import type { TaskInbox } from '../work/inbox.js';
 import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/artifacts.js';
 import { describeDiff, diffGraphs } from '../ai/changeset.js';
 import { MAX_UPLOAD_BYTES, type FileService } from '../files/service.js';
+import type { IntegrationService } from '../integration/service.js';
 import type { DataService } from '../data/service.js';
 
 /**
@@ -30,6 +31,7 @@ export interface ApiDeps {
   files?: FileService;
   /** Data Dictionary and Reference Data; without it the /api/data routes answer 404. */
   data?: DataService;
+  integration?: IntegrationService;
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -83,7 +85,6 @@ export function createApi(deps: ApiDeps): Server {
   }
   if (deps.data) {
     const data = deps.data;
-    const opt = (body: any, key: string) => (typeof body?.[key] === 'string' ? body[key] as string : null);
     route('GET', '/api/data/fields', async ({ p }) => data.fields(p));
     route('PUT', '/api/data/fields/:key', async ({ p, params, body }) => data.putField(p, {
       key: decodeURIComponent(params.key!), labelTh: str(body, 'labelTh'), labelEn: opt(body, 'labelEn'), dataType: str(body, 'dataType') as never,
@@ -103,6 +104,29 @@ export function createApi(deps: ApiDeps): Server {
     }));
     route('PUT', '/api/data/datasets/:key/records/:code', async ({ p, params, body }) =>
       data.putRecord(p, params.key!, decodeURIComponent(params.code!), body?.data === null ? null : obj(body, 'data'), opt(body, 'validFrom') ?? undefined));
+  }
+  const integ = deps.integration;
+  if (integ) {
+    route('GET', '/api/integration/connectors', async ({ p }) => integ.connectors(p));
+    route('PUT', '/api/integration/connectors/:key', async ({ p, params, body }) => integ.putConnector(p, params.key!, {
+      name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), config: body?.config,
+      rowVersion: typeof body?.rowVersion === 'number' ? body.rowVersion : undefined,
+    }));
+    route('POST', '/api/integration/connectors/:key/test', async ({ p, params, body }) => {
+      const input = body?.input ?? {};
+      if (typeof input !== 'object' || Array.isArray(input)) throw new ValidationError('body.input must be an object');
+      return integ.testCall(p, params.key!, str(body, 'operation'), input);
+    });
+    route('GET', '/api/integration/calls', async ({ p, query }) => integ.callLog(p, {
+      connector: query.get('connector') ?? undefined, instanceId: query.get('instanceId') ?? undefined,
+    }));
+    route('GET', '/api/integration/secrets', async ({ p }) => integ.secrets(p));
+    route('PUT', '/api/integration/secrets/:key', async ({ p, params, body }) => integ.putSecret(p, params.key!, {
+      value: str(body, 'value'), ownerTeam: str(body, 'ownerTeam'), expiresAt: opt(body, 'expiresAt'),
+    }));
+    route('GET', '/api/integration/egress', async ({ p }) => integ.allowlist(p));
+    route('POST', '/api/integration/egress', async ({ p, body }) => integ.allowHost(p, str(body, 'host'), opt(body, 'note') ?? undefined));
+    route('DELETE', '/api/integration/egress/:host', async ({ p, params }) => (await integ.removeHost(p, decodeURIComponent(params.host!)), { ok: true }));
   }
   // Published workflows with the team of their first task, so the inbox can offer "start new work".
   route('GET', '/api/workflows', async ({ p }) => {
@@ -286,6 +310,10 @@ function obj(body: any, key: string): Record<string, unknown> {
   const v = body?.[key];
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ValidationError(`body.${key} must be an object`);
   return v;
+}
+
+function opt(body: any, key: string): string | null {
+  return typeof body?.[key] === 'string' ? body[key] as string : null;
 }
 
 function str(body: any, key: string): string {

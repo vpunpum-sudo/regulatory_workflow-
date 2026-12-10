@@ -11,6 +11,7 @@ import { validateScreen } from '../ui/screen.js';
 import { sharedDataProblems } from '../data/checks.js';
 import type { DataType } from '../data/checks.js';
 import type { DataService } from '../data/service.js';
+import type { IntegrationService } from '../integration/service.js';
 import { type DataSource, withDictionaryTypes, workflowDataProblems, workflowSources } from '../data/workflow-data.js';
 import type { ScreenDefinition } from '../ui/types.js';
 
@@ -73,6 +74,8 @@ export class ArtifactService {
     private readonly registry: ComponentRegistry,
     /** Data Dictionary and Reference Data; screens that link to them are checked against it. */
     private readonly data?: DataService,
+    /** Connectors; service steps that call `integration:<connector>.<operation>` are checked against them. */
+    private readonly integration?: IntegrationService,
   ) {
     this.policy = new Policy(db);
   }
@@ -170,6 +173,12 @@ export class ArtifactService {
           else screens.set(nodeId, pub);
         }
         problems.push(...workflowDataProblems(body.graph, screens, await this.dictionaryTypes()));
+        const ops = this.integration ? await this.integration.operationNames() : null;
+        for (const n of body.graph.nodes) {
+          if (n.type === 'service' && ops && n.handler.startsWith('integration:') && !ops.has(n.handler.slice(12))) {
+            problems.push(`service "${n.id}": connector operation "${n.handler.slice(12)}" does not exist`);
+          }
+        }
         if (problems.length) throw new ValidationError(problems.join('\n'));
       } else {
         const screen = { ...(v.body as ScreenBody), key: v.key, version: v.version };
