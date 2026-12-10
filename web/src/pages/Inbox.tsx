@@ -65,7 +65,7 @@ export function Inbox() {
             <li key={t.taskId} className={`${open?.taskId === t.taskId ? 'sel' : ''} ${t.slaState === 'breached' ? 'late' : ''}`} onClick={() => setOpen(t)}>
               <strong>{t.label ?? t.nodeId}</strong> <span className="muted">· {t.team}</span>
               <div className="muted small"><code>{t.workflowKey}</code> · {t.nodeId}</div>
-              <div className="muted small">กำหนด {fmt(t.dueAt)} {t.slaState === 'breached' && <b className="late">เกิน SLA</b>} {t.claimedBy ? '· มีผู้รับแล้ว' : '· ยังไม่มีผู้รับ'}</div>
+              <div className="muted small">กำหนด {fmt(t.dueAt)} {t.slaState === 'breached' && <b className="late">เกิน SLA</b>}{t.slaState === 'warning' && <b className="warn-text">ใกล้ครบกำหนด</b>} {t.claimedBy ? '· มีผู้รับแล้ว' : '· ยังไม่มีผู้รับ'}</div>
             </li>
           ))}
         </ul>

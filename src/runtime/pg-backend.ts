@@ -11,6 +11,7 @@ import { incoming, nextEdges, node as nodeOf, validateGraph } from './definition
 import type {
   CommandOptions,
   HistoryEvent,
+  IncidentAction,
   IncidentView,
   InstanceView,
   TaskView,
@@ -19,6 +20,22 @@ import type {
 } from './types.js';
 
 type Row = Record<string, any>;
+
+const toIncident = (r: Row): IncidentView => ({
+  id: r.id,
+  instanceId: r.instance_id,
+  nodeId: r.node_id,
+  message: r.message,
+  status: r.status,
+  jobId: r.job_id === null ? null : String(r.job_id),
+  attempts: r.attempts ?? null,
+  createdAt: r.created_at,
+  resolution: r.resolution,
+  resolvedBy: r.resolved_by,
+  reason: r.reason,
+  resolvedAt: r.resolved_at,
+});
+const INCIDENT_SELECT = 'SELECT n.*, j.attempts FROM rt.incidents n LEFT JOIN rt.jobs j ON j.id = n.job_id';
 
 const toTask = (r: Row): TaskView => ({
   id: r.id,
@@ -69,14 +86,19 @@ export class PgExecutionBackend implements ExecutionBackend {
   ) {}
 
   /** SLA deadline: wall clock, or working time with the holidays stored in rt.holidays. */
-  private async slaDue(tx: Tx, n: Extract<WorkflowNode, { type: 'task' }>, now: Date): Promise<Date | null> {
+  /** When the task's SLA is due, and when to warn before it (FR-ENG-08). */
+  private async slaTimes(tx: Tx, n: Extract<WorkflowNode, { type: 'task' }>, now: Date): Promise<{ due: Date; warn: Date | null } | null> {
     if (n.slaMs === undefined) return null;
-    if (n.slaCalendar !== 'business') return new Date(now.getTime() + n.slaMs);
+    const warnMs = Math.min(n.slaWarnMs ?? Math.round(n.slaMs / 5), n.slaMs);
+    if (n.slaCalendar !== 'business') {
+      return { due: new Date(now.getTime() + n.slaMs), warn: warnMs > 0 ? new Date(now.getTime() + n.slaMs - warnMs) : null };
+    }
     const { rows } = await tx.query(
       `SELECT to_char(day, 'YYYY-MM-DD') AS day FROM rt.holidays WHERE day BETWEEN ($1::timestamptz)::date - 1 AND ($1::timestamptz)::date + 730`,
       [now],
     );
-    return this.calendar.withHolidays(rows.map((r) => r.day as string)).addWorkingTime(now, n.slaMs);
+    const cal = this.calendar.withHolidays(rows.map((r) => r.day as string));
+    return { due: cal.addWorkingTime(now, n.slaMs), warn: warnMs > 0 ? cal.addWorkingTime(now, n.slaMs - warnMs) : null };
   }
 
   async publish(key: string, graph: WorkflowGraph) {
@@ -253,6 +275,7 @@ export class PgExecutionBackend implements ExecutionBackend {
         throw new ConflictError(`instance ${instanceId} is ${inst.status}`);
       }
       await this.finish(tx, instanceId, 'cancelled', null);
+      await this.closeIncidents(tx, instanceId, actor, reason);
       await this.event(tx, instanceId, 'instance.cancelled', null, actor, { reason });
       return this.view(tx, instanceId);
     });
@@ -262,8 +285,8 @@ export class PgExecutionBackend implements ExecutionBackend {
     return this.transition(instanceId, 'running', 'suspended', 'instance.suspended', actor, { reason });
   }
 
-  async resume(instanceId: string, actor: string) {
-    return this.transition(instanceId, 'suspended', 'running', 'instance.resumed', actor, {});
+  async resume(instanceId: string, actor: string, reason?: string) {
+    return this.transition(instanceId, 'suspended', 'running', 'instance.resumed', actor, reason ? { reason } : {});
   }
 
   async getInstance(instanceId: string) {
@@ -292,8 +315,81 @@ export class PgExecutionBackend implements ExecutionBackend {
   }
 
   async listIncidents(instanceId: string): Promise<IncidentView[]> {
-    const res = await this.db.query('SELECT * FROM rt.incidents WHERE instance_id = $1 ORDER BY created_at', [instanceId]);
-    return res.rows.map((r) => ({ id: r.id, nodeId: r.node_id, message: r.message, status: r.status }));
+    const res = await this.db.query(`${INCIDENT_SELECT} WHERE n.instance_id = $1 ORDER BY n.created_at`, [instanceId]);
+    return res.rows.map(toIncident);
+  }
+
+  async getIncident(incidentId: string): Promise<IncidentView> {
+    const res = await this.db.query(`${INCIDENT_SELECT} WHERE n.id = $1`, [incidentId]);
+    if (!res.rowCount) throw new NotFoundError(`incident ${incidentId} not found`);
+    return toIncident(res.rows[0]!);
+  }
+
+  async resolveIncident(incidentId: string, action: IncidentAction, actor: string, reason: string, output: Record<string, unknown> = {}) {
+    if (!reason.trim()) throw new ValidationError('a reason is required');
+    if (!['retry', 'skip', 'cancel'].includes(action)) throw new ValidationError(`unknown incident action "${action}"`);
+    await withTransaction(this.db, async (tx) => {
+      const found = await tx.query('SELECT instance_id FROM rt.incidents WHERE id = $1', [incidentId]);
+      if (!found.rowCount) throw new NotFoundError(`incident ${incidentId} not found`);
+      const inst = await this.lock(tx, found.rows[0]!.instance_id);
+      const inc = (await tx.query('SELECT * FROM rt.incidents WHERE id = $1 FOR UPDATE', [incidentId])).rows[0]!;
+      if (inc.status !== 'open') throw new ConflictError(`incident ${incidentId} is already ${inc.status}`);
+      const job = inc.job_id === null ? null : (await tx.query('SELECT * FROM rt.jobs WHERE id = $1', [inc.job_id])).rows[0]!;
+      if (action === 'cancel') {
+        if (inst.status !== 'running' && inst.status !== 'suspended') throw new ConflictError(`instance ${inst.id} is ${inst.status}`);
+        await this.finish(tx, inst.id, 'cancelled', null);
+        await this.closeIncidents(tx, inst.id, actor, reason);
+        await this.event(tx, inst.id, 'instance.cancelled', null, actor, { reason, incidentId });
+      } else if (job) {
+        if (inst.status !== 'running') throw new ConflictError(`instance ${inst.id} is ${inst.status}; resume it first`);
+        if (job.status !== 'dead') throw new ConflictError(`the failed step is ${job.status}`);
+        if (action === 'retry') {
+          await tx.query(
+            `UPDATE rt.jobs SET status = 'pending', attempts = 0, run_at = $2, locked_by = NULL, locked_until = NULL WHERE id = $1`,
+            [job.id, this.clock.now()],
+          );
+          await this.event(tx, inst.id, 'incident.retried', inc.node_id, actor, { incidentId, reason });
+        } else {
+          const n = nodeOf(inst.graph, inc.node_id);
+          await tx.query(`UPDATE rt.jobs SET status = 'cancelled' WHERE id = $1`, [job.id]);
+          await this.event(tx, inst.id, 'incident.skipped', n.id, actor, { incidentId, reason, paths: Object.keys(output) });
+          try {
+            await this.setData(tx, inst, n.id, output, actor);
+          } catch (err) {
+            if (err instanceof MappingError) throw new ValidationError(`manual values do not fit the step's mapping: ${err.message}`);
+            throw err;
+          }
+          await this.leave(tx, inst, await this.token(tx, job.token_id), n, actor);
+        }
+      } else {
+        // Loop guard: the instance was suspended before entering the node. Retry means a person
+        // judged the loop legitimate: the visit count starts again and the node is entered.
+        if (action === 'skip') throw new ConflictError('a loop-guard incident cannot be skipped; retry or cancel');
+        if (inst.status !== 'suspended' || !inc.context) throw new ConflictError(`instance ${inst.id} is ${inst.status}`);
+        const n = nodeOf(inst.graph, inc.node_id);
+        await tx.query(`UPDATE rt.instances SET status = 'running', row_version = row_version + 1 WHERE id = $1`, [inst.id]);
+        inst.status = 'running';
+        await tx.query('UPDATE rt.node_visits SET visits = 1 WHERE instance_id = $1 AND node_id = $2', [inst.id, n.id]);
+        await this.event(tx, inst.id, 'incident.retried', n.id, actor, { incidentId, reason });
+        await this.enter(tx, inst, await this.newToken(tx, inst.id, n.id, inc.context as Lineage), n, actor);
+      }
+      if (action !== 'cancel') {
+        await tx.query(
+          `UPDATE rt.incidents SET status = 'resolved', resolution = $2, resolved_by = $3, reason = $4, resolved_at = $5 WHERE id = $1`,
+          [incidentId, action, actor, reason, this.clock.now()],
+        );
+      }
+    });
+    return this.getIncident(incidentId);
+  }
+
+  /** A cancelled instance leaves no incident open. */
+  private async closeIncidents(tx: Tx, instanceId: string, actor: string, reason: string) {
+    await tx.query(
+      `UPDATE rt.incidents SET status = 'resolved', resolution = 'cancel', resolved_by = $2, reason = $3, resolved_at = $4
+        WHERE instance_id = $1 AND status = 'open'`,
+      [instanceId, actor, reason, this.clock.now()],
+    );
   }
 
   // ---------------------------------------------------------------- execution internals
@@ -402,7 +498,7 @@ export class PgExecutionBackend implements ExecutionBackend {
       }
       await this.event(tx, inst.id, 'edge.taken', from.id, actor, { edge: edge.id, to: edge.to });
       const node = nodeOf(inst.graph, edge.to);
-      if (!(await this.visit(tx, inst, node, actor))) return;
+      if (!(await this.visit(tx, inst, node, actor, next))) return;
       await this.enter(tx, inst, await this.newToken(tx, inst.id, node.id, next), node, actor);
     }
   }
@@ -425,7 +521,7 @@ export class PgExecutionBackend implements ExecutionBackend {
   }
 
   /** Loop guard. Returns false (and suspends the instance with an incident) when a node is entered too often. */
-  private async visit(tx: Tx, inst: LockedInstance, n: WorkflowNode, actor: string): Promise<boolean> {
+  private async visit(tx: Tx, inst: LockedInstance, n: WorkflowNode, actor: string, lineage: Lineage): Promise<boolean> {
     const { rows } = await tx.query(
       `INSERT INTO rt.node_visits (instance_id, node_id, visits) VALUES ($1, $2, 1)
        ON CONFLICT (instance_id, node_id) DO UPDATE SET visits = rt.node_visits.visits + 1 RETURNING visits`,
@@ -434,7 +530,8 @@ export class PgExecutionBackend implements ExecutionBackend {
     const max = (n.type === 'task' ? n.maxVisits : undefined) ?? DEFAULT_MAX_VISITS;
     if (rows[0]!.visits <= max) return true;
     const message = `loop guard: node "${n.id}" entered more than ${max} times`;
-    await tx.query('INSERT INTO rt.incidents (instance_id, node_id, message) VALUES ($1, $2, $3)', [inst.id, n.id, message]);
+    // Where the token would have gone, so that a person can let it through (resolveIncident retry).
+    await tx.query('INSERT INTO rt.incidents (instance_id, node_id, message, context) VALUES ($1, $2, $3, $4)', [inst.id, n.id, message, lineage]);
     await tx.query(`UPDATE rt.instances SET status = 'suspended', row_version = row_version + 1 WHERE id = $1`, [inst.id]);
     inst.status = 'suspended';
     await this.event(tx, inst.id, 'loop.guard_tripped', n.id, actor, { max });
@@ -445,14 +542,18 @@ export class PgExecutionBackend implements ExecutionBackend {
     const now = this.clock.now();
     switch (n.type) {
       case 'task': {
-        const dueAt = await this.slaDue(tx, n, now);
+        const sla = await this.slaTimes(tx, n, now);
+        const dueAt = sla?.due ?? null;
         const res = await tx.query(
           'INSERT INTO rt.tasks (instance_id, token_id, node_id, due_at, assignee_team) VALUES ($1, $2, $3, $4, $5) RETURNING id',
           [inst.id, token.id, n.id, dueAt, n.assignee ?? null],
         );
         const taskId = res.rows[0]!.id;
         await this.event(tx, inst.id, 'task.created', n.id, actor, { taskId, assignee: n.assignee ?? null });
-        if (dueAt) await this.job(tx, inst.id, token.id, taskId, n.id, 'sla', dueAt, 1);
+        if (sla) {
+          if (sla.warn) await this.job(tx, inst.id, token.id, taskId, n.id, 'sla_warn', sla.warn, 1);
+          await this.job(tx, inst.id, token.id, taskId, n.id, 'sla', sla.due, 1);
+        }
         return;
       }
       case 'service':
@@ -648,9 +749,15 @@ export class PgExecutionWorker implements ExecutionWorker {
             await this.backend.event(tx, inst.id, 'timer.fired', job.node_id, 'system', {});
             await this.backend.leave(tx, inst, token, nodeOf(inst.graph, job.node_id), 'system');
           }
+        } else if (job.kind === 'sla_warn') {
+          const res = await tx.query(
+            `UPDATE rt.tasks SET sla_state = 'warning' WHERE id = $1 AND status = 'open' AND sla_state = 'ok' RETURNING due_at`,
+            [job.task_id],
+          );
+          if (res.rowCount) await this.backend.event(tx, inst.id, 'task.sla_warning', job.node_id, 'system', { taskId: job.task_id, dueAt: res.rows[0]!.due_at });
         } else if (job.kind === 'sla') {
           const res = await tx.query(
-            `UPDATE rt.tasks SET sla_state = 'breached' WHERE id = $1 AND status = 'open' AND sla_state = 'ok'`,
+            `UPDATE rt.tasks SET sla_state = 'breached' WHERE id = $1 AND status = 'open' AND sla_state IN ('ok', 'warning')`,
             [job.task_id],
           );
           if (res.rowCount) await this.backend.event(tx, inst.id, 'task.sla_breached', job.node_id, 'system', { taskId: job.task_id });

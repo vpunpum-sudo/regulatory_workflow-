@@ -1,6 +1,7 @@
 import type {
   CommandOptions,
   HistoryEvent,
+  IncidentAction,
   IncidentView,
   InstanceView,
   TaskView,
@@ -86,13 +87,22 @@ export interface ExecutionBackend {
 
   cancel(instanceId: string, actor: string, reason: string): Promise<InstanceView>;
   suspend(instanceId: string, actor: string, reason: string): Promise<InstanceView>;
-  resume(instanceId: string, actor: string): Promise<InstanceView>;
+  resume(instanceId: string, actor: string, reason?: string): Promise<InstanceView>;
 
   getInstance(instanceId: string): Promise<InstanceView>;
   getTask(taskId: string): Promise<TaskView>;
   listTasks(instanceId: string): Promise<TaskView[]>;
   history(instanceId: string): Promise<HistoryEvent[]>;
   listIncidents(instanceId: string): Promise<IncidentView[]>;
+  /**
+   * Resolve an open incident (FR-EXC-02), always with a reason:
+   * - retry: run the failed service step again with a fresh set of attempts (a loop-guard
+   *   incident: resume the suspended instance);
+   * - skip: leave the failed step as if it had answered `output` (manual values);
+   * - cancel: cancel the whole instance.
+   */
+  resolveIncident(incidentId: string, action: IncidentAction, actor: string, reason: string, output?: Record<string, unknown>): Promise<IncidentView>;
+  getIncident(incidentId: string): Promise<IncidentView>;
 }
 
 /** Runs timers and service steps. With Temporal this role is played by a Temporal worker. */

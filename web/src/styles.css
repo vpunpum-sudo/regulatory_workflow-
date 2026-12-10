@@ -88,3 +88,11 @@ label.stack { display: flex; flex-direction: column; gap: 4px; flex: 1; font-siz
 .ai-proposal.proposed { border-color: #8fc9a3; }
 .ai-proposal.invalid, .ai-proposal.unavailable, .ai-proposal.budget_exceeded { border-color: #f0b4bb; }
 .warn.bar { background: #fff4d6; padding: 6px 10px; border-radius: 6px; }
+
+/* Operations */
+.ops-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.ops-grid .card { margin: 0; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 8px; }
+.warn-text { color: #8a5a00; }
+.timeline { max-height: 240px; overflow: auto; }
+tr.sel { background: #eef4ff; }

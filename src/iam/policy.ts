@@ -13,6 +13,7 @@ export type Action =
   | 'instance.start'
   | 'data.read' | 'data.manage'
   | 'integration.read' | 'integration.manage' | 'integration.admin'
+  | 'ops.read' | 'ops.manage'
   | 'iam.manage' | 'audit.read';
 
 export interface Resource {
@@ -31,7 +32,7 @@ export interface Decision {
   reason: string;
 }
 
-const PRIVILEGED = new Set<Action>(['workflow.publish', 'task.reassign', 'iam.manage', 'audit.read', 'integration.manage', 'integration.admin']);
+const PRIVILEGED = new Set<Action>(['workflow.publish', 'task.reassign', 'iam.manage', 'audit.read', 'integration.manage', 'integration.admin', 'ops.manage']);
 
 export function decide(p: Principal, action: Action, r: Resource): Decision {
   const has = (role: Parameters<Principal['roles']['has']>[0]) => p.roles.has(role);
@@ -78,6 +79,12 @@ export function decide(p: Principal, action: Action, r: Resource): Decision {
       if (!has('workflow_designer')) return { allow: false, reason: 'needs workflow_designer' };
       if (r.team && !p.teams.has(r.team)) return { allow: false, reason: `owned by ${r.team}` };
       return { allow: true, reason: r.team ? `workflow_designer in ${r.team}` : 'workflow_designer' };
+    case 'ops.read':
+    case 'ops.manage':
+      // Process Owner: dashboard and exceptions of the workflows their teams own (FR-EXC-04).
+      if (!has('process_owner')) return { allow: false, reason: 'needs process_owner or platform_admin' };
+      if (!r.team) return { allow: false, reason: 'workflow has no owner team' };
+      return p.teams.has(r.team) ? { allow: true, reason: `process_owner of ${r.team}` } : { allow: false, reason: `owned by ${r.team}` };
     case 'instance.start':
       return has('task_worker') ? { allow: true, reason: 'task_worker' } : { allow: false, reason: 'needs task_worker' };
     case 'task.reassign':

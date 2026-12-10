@@ -16,7 +16,7 @@ export interface NotifierOptions {
   leaseMs?: number;
 }
 
-export const NOTIFY_EVENTS = ['task.created', 'task.sla_breached', 'task.escalated'] as const;
+export const NOTIFY_EVENTS = ['task.created', 'task.sla_warning', 'task.sla_breached', 'task.escalated'] as const;
 
 /**
  * Turns task events into e-mails (FR-NOTIF) in two steps, each its own short transaction:
@@ -159,6 +159,11 @@ export class Notifier {
         return {
           subject: `[งานใหม่] ${label} (ทีม ${team ?? '-'})`,
           body: `มีงาน "${label}" เข้าคิวของทีม ${team ?? '-'}\n\nเปิดคิวงาน: ${link}\n\n${ref}\n`,
+        };
+      case 'task.sla_warning':
+        return {
+          subject: `[ใกล้ครบ SLA] ${label} (ทีม ${team ?? '-'})`,
+          body: `งาน "${label}" ของทีม ${team ?? '-'} ใกล้ครบกำหนด SLA (${e.data?.dueAt ? new Date(e.data.dueAt).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' }) : '-'}) กรุณาดำเนินการ\n\nเปิดคิวงาน: ${link}\n\n${ref}\n`,
         };
       case 'task.sla_breached':
         return {

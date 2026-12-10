@@ -61,6 +61,11 @@ export function validateGraph(graph: WorkflowGraph): void {
     }
     if (n.type === 'task') {
       if (n.slaMs !== undefined && !(Number.isInteger(n.slaMs) && n.slaMs > 0)) problems.push(`task "${n.id}": slaMs must be a positive integer`);
+      if (n.slaWarnMs !== undefined) {
+        if (!(Number.isInteger(n.slaWarnMs) && n.slaWarnMs >= 0)) problems.push(`task "${n.id}": slaWarnMs must be a non-negative integer`);
+        else if (n.slaMs === undefined) problems.push(`task "${n.id}": slaWarnMs needs slaMs`);
+        else if (n.slaWarnMs >= n.slaMs) problems.push(`task "${n.id}": slaWarnMs must be shorter than slaMs`);
+      }
       if (n.slaCalendar !== undefined && n.slaCalendar !== 'elapsed' && n.slaCalendar !== 'business') {
         problems.push(`task "${n.id}": slaCalendar must be "elapsed" or "business"`);
       }

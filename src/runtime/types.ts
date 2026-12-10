@@ -22,6 +22,8 @@ export interface TaskNode {
   slaMs?: number;
   /** "elapsed" (default): wall-clock time. "business": working hours only (BusinessCalendar). */
   slaCalendar?: 'elapsed' | 'business';
+  /** Warn this long before the SLA is due (same calendar as slaMs). Default: the last fifth of slaMs. */
+  slaWarnMs?: number;
   /** On SLA breach, move the open task to this team's queue. */
   escalateTo?: string;
   /** Loop guard: maximum times this node may be entered in one instance (default 20). */
@@ -123,7 +125,7 @@ export interface TaskView {
   instanceId: string;
   nodeId: string;
   status: 'open' | 'completed' | 'cancelled';
-  slaState: 'ok' | 'breached';
+  slaState: 'ok' | 'warning' | 'breached';
   output: unknown;
   completedBy: string | null;
   /** Team the task is routed to by its node (`assignee`). Work management may re-route it. */
@@ -142,10 +144,21 @@ export interface HistoryEvent {
 
 export interface IncidentView {
   id: string;
+  instanceId: string;
   nodeId: string;
   message: string;
   status: 'open' | 'resolved';
+  /** The failed service job, if the incident came from one (a loop-guard incident has none). */
+  jobId: string | null;
+  attempts: number | null;
+  createdAt: Date;
+  resolution: 'retry' | 'skip' | 'cancel' | null;
+  resolvedBy: string | null;
+  reason: string | null;
+  resolvedAt: Date | null;
 }
+
+export type IncidentAction = 'retry' | 'skip' | 'cancel';
 
 export interface CommandOptions {
   idempotencyKey?: string;

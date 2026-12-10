@@ -1,0 +1,234 @@
+/**
+ * Operations (Phase 6; UI_UX_SPEC O1 Monitoring Dashboard, O2 Exception Queue; FR-MON, FR-EXC,
+ * FR-ENG-08). A Process Owner sees and handles the work of the workflows their teams own; a
+ * platform admin sees everything.
+ *
+ * - dashboard: work by status, open tasks by SLA state, open incidents, time per step, workload
+ *   per team, integration error rate;
+ * - instances and one instance's timeline ("where is it, who has it, what comes next");
+ * - suspend, resume and cancel an instance, always with a reason;
+ * - the exception queue: incidents with their cause and the masked calls that led to them, and
+ *   retry / skip with manual values / cancel, always with a reason.
+ * Every change is written to the audit log.
+ */
+import type { Db } from '../db/pool.js';
+import { NotFoundError, ValidationError } from '../engine/errors.js';
+import type { Principal } from '../iam/directory.js';
+import { Policy, decide } from '../iam/policy.js';
+import type { ExecutionBackend } from '../runtime/backend.js';
+import type { IncidentAction, WorkflowGraph } from '../runtime/types.js';
+
+type Row = Record<string, any>;
+
+export interface Scope {
+  /** null: every workflow (platform admin). */
+  keys: string[] | null;
+}
+
+export class OpsService {
+  private readonly policy: Policy;
+
+  constructor(private readonly db: Db, private readonly backend: ExecutionBackend) {
+    this.policy = new Policy(db);
+  }
+
+  /** The workflows this person may operate: their teams' workflows, or all for a platform admin. */
+  async scope(p: Principal): Promise<Scope> {
+    if (p.roles.has('platform_admin') && !p.roles.has('ai_service')) return { keys: null };
+    const { rows } = await this.db.query(
+      `SELECT a.key, t.key AS team FROM design.artifacts a JOIN iam.teams t ON t.id = a.owner_team_id WHERE a.kind = 'workflow' ORDER BY a.key`);
+    const keys = rows.filter((r) => decide(p, 'ops.read', { type: 'workflow', id: r.key, team: r.team }).allow).map((r) => r.key as string);
+    if (!keys.length) await this.policy.enforce(p, 'ops.read', { type: 'workflow' }); // audited deny with the reason
+    return { keys };
+  }
+
+  async dashboard(p: Principal) {
+    const s = await this.scope(p);
+    const keys = s.keys;
+    const q = (sql: string, args: unknown[] = []) => this.db.query(sql, [keys, ...args]).then((r) => r.rows);
+    const IN = `($1::text[] IS NULL OR d.key = ANY($1))`;
+    const [instances, tasks, incidents, steps, teams, calls] = await Promise.all([
+      q(`SELECT d.key, i.status, count(*)::int AS n FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
+          WHERE ${IN} GROUP BY 1, 2`),
+      q(`SELECT d.key, t.sla_state, count(*)::int AS n FROM work.open_tasks t JOIN rt.instances i ON i.id = t.instance_id
+           JOIN rt.definitions d ON d.id = i.definition_id WHERE ${IN} AND i.status = 'running' GROUP BY 1, 2`),
+      q(`SELECT d.key, count(*)::int AS n FROM rt.incidents x JOIN rt.instances i ON i.id = x.instance_id
+           JOIN rt.definitions d ON d.id = i.definition_id WHERE ${IN} AND x.status = 'open' GROUP BY 1`),
+      // Time per step, from completed tasks: where the time goes (bottleneck).
+      q(`SELECT d.key, t.node_id, count(*)::int AS n,
+                round(avg(extract(epoch FROM t.completed_at - t.created_at)))::int AS avg_s,
+                round(max(extract(epoch FROM t.completed_at - t.created_at)))::int AS max_s
+           FROM rt.tasks t JOIN rt.instances i ON i.id = t.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+          WHERE ${IN} AND t.status = 'completed' AND t.completed_at IS NOT NULL GROUP BY 1, 2 ORDER BY avg_s DESC NULLS LAST`),
+      q(`SELECT t.team_key AS team, count(*)::int AS open,
+                count(*) FILTER (WHERE t.claimed_by IS NULL)::int AS unclaimed,
+                count(*) FILTER (WHERE t.sla_state = 'breached')::int AS breached
+           FROM work.open_tasks t JOIN rt.instances i ON i.id = t.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+          WHERE ${IN} AND i.status = 'running' GROUP BY 1 ORDER BY 1`),
+      q(`SELECT c.connector_key AS connector, count(*)::int AS total,
+                count(*) FILTER (WHERE c.error IS NOT NULL OR c.status >= 400)::int AS failed
+           FROM integ.call_log c JOIN rt.instances i ON i.id = c.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+          WHERE ${IN} AND c.created_at > now() - interval '24 hours' GROUP BY 1 ORDER BY 1`),
+    ]);
+    const byKey = new Map<string, Row>();
+    const wf = (key: string) => {
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          key, instances: { running: 0, suspended: 0, completed: 0, cancelled: 0, failed: 0 },
+          openTasks: { ok: 0, warning: 0, breached: 0 }, openIncidents: 0, steps: [],
+        });
+      }
+      return byKey.get(key)!;
+    };
+    const all = keys ?? (await this.db.query(`SELECT key FROM design.artifacts WHERE kind = 'workflow'`)).rows.map((r) => r.key as string);
+    for (const k of all) wf(k);
+    for (const r of instances) wf(r.key).instances[r.status] = r.n;
+    for (const r of tasks) wf(r.key).openTasks[r.sla_state] = r.n;
+    for (const r of incidents) wf(r.key).openIncidents = r.n;
+    for (const r of steps) wf(r.key).steps.push({ nodeId: r.node_id, completed: r.n, avgSeconds: r.avg_s, maxSeconds: r.max_s });
+    return {
+      workflows: [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key)),
+      teams: teams.map((r) => ({ team: r.team, open: r.open, unclaimed: r.unclaimed, breached: r.breached })),
+      integrations: calls.map((r) => ({ connector: r.connector, calls24h: r.total, failed24h: r.failed, errorRate: r.total ? r.failed / r.total : 0 })),
+    };
+  }
+
+  async instances(p: Principal, f: { workflow?: string; status?: string; limit?: number } = {}) {
+    const s = await this.scope(p);
+    const { rows } = await this.db.query(
+      `SELECT i.id, i.business_key, i.status, i.created_at, i.ended_at, d.key, d.version,
+              (SELECT array_agg(DISTINCT node_id ORDER BY node_id) FROM rt.tokens k WHERE k.instance_id = i.id AND k.status IN ('active', 'waiting')) AS at,
+              (SELECT count(*)::int FROM rt.incidents x WHERE x.instance_id = i.id AND x.status = 'open') AS incidents,
+              (SELECT CASE WHEN bool_or(t.sla_state = 'breached') THEN 'breached' WHEN bool_or(t.sla_state = 'warning') THEN 'warning' END
+                 FROM rt.tasks t WHERE t.instance_id = i.id AND t.status = 'open') AS sla
+         FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
+        WHERE ($1::text[] IS NULL OR d.key = ANY($1)) AND ($2::text IS NULL OR d.key = $2) AND ($3::text IS NULL OR i.status = $3)
+        ORDER BY i.created_at DESC LIMIT $4`,
+      [s.keys, f.workflow ?? null, f.status ?? null, Math.min(f.limit ?? 50, 200)],
+    );
+    return rows.map((r) => ({
+      id: r.id, businessKey: r.business_key, status: r.status, workflow: r.key, release: r.version,
+      startedAt: r.created_at, endedAt: r.ended_at, at: r.at ?? [], openIncidents: r.incidents, sla: r.sla ?? 'ok',
+    }));
+  }
+
+  /** One instance: where it is, who has it, what happened, and what is wrong. */
+  async instance(p: Principal, id: string) {
+    const { key, graph } = await this.authorize(p, 'ops.read', id);
+    const inst = await this.backend.getInstance(id);
+    const label = (nodeId: string | null) => (nodeId ? ((graph.nodes.find((n) => n.id === nodeId) as { label?: string } | undefined)?.label ?? nodeId) : null);
+    const tasks = (await this.db.query(
+      `SELECT t.id, t.node_id, t.status, t.sla_state, t.due_at, t.created_at, t.completed_at, t.completed_by,
+              coalesce(r.team_key, t.assignee_team) AS team, u.username AS claimed_by
+         FROM rt.tasks t LEFT JOIN work.routing r ON r.task_id = t.id LEFT JOIN work.claims c ON c.task_id = t.id
+         LEFT JOIN iam.users u ON u.id = c.user_id
+        WHERE t.instance_id = $1 ORDER BY t.created_at, t.id`, [id])).rows;
+    const history = await this.backend.history(id);
+    return {
+      id, workflow: key, status: inst.status, businessKey: inst.businessKey,
+      at: inst.activeNodes.map((n) => ({ nodeId: n, label: label(n) })),
+      tasks: tasks.map((t) => ({
+        id: t.id, nodeId: t.node_id, label: label(t.node_id), status: t.status, sla: t.sla_state, dueAt: t.due_at,
+        team: t.team, claimedBy: t.claimed_by, createdAt: t.created_at, completedAt: t.completed_at, completedBy: t.completed_by,
+      })),
+      // Ids, types and who did it; no business data (that stays behind the task screens' field rules).
+      timeline: history.map((e) => ({ type: e.type, nodeId: e.nodeId, label: label(e.nodeId), actor: e.actor, at: e.at, reason: (e.data as Row)?.reason ?? null })),
+      incidents: await this.backend.listIncidents(id),
+    };
+  }
+
+  async suspend(p: Principal, id: string, reason: string) {
+    await this.authorize(p, 'ops.manage', id);
+    reason = need(reason);
+    const v = await this.backend.suspend(id, p.username, reason);
+    await this.audit(p, 'instance.suspend', 'instance', id, { reason });
+    return v;
+  }
+
+  async resume(p: Principal, id: string, reason: string) {
+    await this.authorize(p, 'ops.manage', id);
+    reason = need(reason);
+    const v = await this.backend.resume(id, p.username, reason);
+    await this.audit(p, 'instance.resume', 'instance', id, { reason });
+    return v;
+  }
+
+  async cancel(p: Principal, id: string, reason: string) {
+    await this.authorize(p, 'ops.manage', id);
+    reason = need(reason);
+    const v = await this.backend.cancel(id, p.username, reason);
+    await this.audit(p, 'instance.cancel', 'instance', id, { reason });
+    return v;
+  }
+
+  /** The exception queue (O2), oldest first. */
+  async incidents(p: Principal, f: { status?: 'open' | 'resolved'; workflow?: string } = {}) {
+    const s = await this.scope(p);
+    const { rows } = await this.db.query(
+      `SELECT x.id, x.instance_id, x.node_id, x.message, x.status, x.created_at, x.resolution, x.resolved_by, x.reason, x.resolved_at,
+              j.attempts, j.last_error, d.key, d.graph, i.business_key, i.status AS instance_status
+         FROM rt.incidents x JOIN rt.instances i ON i.id = x.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+         LEFT JOIN rt.jobs j ON j.id = x.job_id
+        WHERE ($1::text[] IS NULL OR d.key = ANY($1)) AND x.status = $2 AND ($3::text IS NULL OR d.key = $3)
+        ORDER BY x.created_at ${f.status === 'resolved' ? 'DESC' : ''} LIMIT 200`,
+      [s.keys, f.status ?? 'open', f.workflow ?? null],
+    );
+    return rows.map((r) => ({
+      id: r.id, instanceId: r.instance_id, workflow: r.key, businessKey: r.business_key, instanceStatus: r.instance_status,
+      nodeId: r.node_id, label: ((r.graph as WorkflowGraph).nodes.find((n) => n.id === r.node_id) as { label?: string } | undefined)?.label ?? r.node_id,
+      message: r.message, attempts: r.attempts, kind: r.attempts === null ? 'loop_guard' : 'service',
+      status: r.status, createdAt: r.created_at, resolution: r.resolution, resolvedBy: r.resolved_by, reason: r.reason, resolvedAt: r.resolved_at,
+    }));
+  }
+
+  /** One incident with the calls that led to it, as the call log keeps them (sensitive fields masked). */
+  async incident(p: Principal, incidentId: string) {
+    const inc = await this.backend.getIncident(incidentId);
+    await this.authorize(p, 'ops.read', inc.instanceId);
+    const calls = (await this.db.query(
+      `SELECT connector_key, operation, attempt, method, url, request, status, response, error, duration_ms, created_at
+         FROM integ.call_log WHERE instance_id = $1 AND node_id = $2 ORDER BY id DESC LIMIT 10`, [inc.instanceId, inc.nodeId])).rows;
+    return {
+      ...inc,
+      calls: calls.map((c) => ({
+        connector: c.connector_key, operation: c.operation, attempt: c.attempt, method: c.method, url: c.url,
+        request: c.request, status: c.status, response: c.response, error: c.error, durationMs: c.duration_ms, at: c.created_at,
+      })),
+    };
+  }
+
+  async resolve(p: Principal, incidentId: string, action: IncidentAction, reason: string, output?: Record<string, unknown>) {
+    const inc = await this.backend.getIncident(incidentId);
+    await this.authorize(p, 'ops.manage', inc.instanceId);
+    if (output !== undefined && action !== 'skip') throw new ValidationError('manual values go only with skip');
+    reason = need(reason);
+    const out = await this.backend.resolveIncident(incidentId, action, p.username, reason, output);
+    await this.audit(p, `incident.${action}`, 'incident', incidentId, {
+      reason, instanceId: inc.instanceId, nodeId: inc.nodeId, ...(output ? { paths: Object.keys(output) } : {}),
+    });
+    return out;
+  }
+
+  private async authorize(p: Principal, action: 'ops.read' | 'ops.manage', instanceId: string) {
+    const { rows } = await this.db.query(
+      `SELECT d.key, d.graph, t.key AS team FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
+         LEFT JOIN design.artifacts a ON a.kind = 'workflow' AND a.key = d.key LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+        WHERE i.id = $1`, [instanceId]);
+    if (!rows[0]) throw new NotFoundError(`instance ${instanceId} not found`);
+    await this.policy.enforce(p, action, { type: 'workflow', id: rows[0].key, team: rows[0].team ?? undefined });
+    return { key: rows[0].key as string, graph: rows[0].graph as WorkflowGraph };
+  }
+
+  private async audit(p: Principal, action: string, type: string, id: string, data: Record<string, unknown>) {
+    await this.db.query(
+      `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, reason, data)
+       VALUES ($1, $2, $3, $4, $5, 'info', $6, $7)`,
+      [p.userId, p.subject, action, type, id, data.reason ?? null, data],
+    );
+  }
+}
+
+function need(reason: string | undefined): string {
+  if (typeof reason !== 'string' || !reason.trim()) throw new ValidationError('a reason is required');
+  return reason.trim();
+}

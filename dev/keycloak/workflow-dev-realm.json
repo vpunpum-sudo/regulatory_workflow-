@@ -26,6 +26,10 @@
       {
         "name": "ai_service",
         "description": "AI Service identity: read designs only (AT-26)"
+      },
+      {
+        "name": "process_owner",
+        "description": "Process Owner: dashboard and exception handling for the workflows their teams own (Dev/Test)"
       }
     ]
   },
@@ -280,6 +284,27 @@
       "realmRoles": [
         "ai_service",
         "change_approver"
+      ],
+      "groups": [
+        "/org/platform"
+      ]
+    },
+    {
+      "username": "olga",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Olga",
+      "lastName": "Owner",
+      "email": "olga@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "process_owner"
       ],
       "groups": [
         "/org/platform"
