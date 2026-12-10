@@ -50,6 +50,8 @@ export interface ApiDeps {
   ops?: OpsService;
   /** Audit log viewer and hash-chain check (auditor, platform admin). */
   audit?: AuditService;
+  /** Requests per minute (ASVS V11/V13): per signed-in user, failed sign-ins per address, open routes per address. */
+  rateLimit?: { perUser?: number; authFailuresPerIp?: number; openPerIp?: number };
   /** How long a verified token's principal is reused before claims are synced again. */
   principalTtlMs?: number;
 }
@@ -64,19 +66,57 @@ class Binary {
 const MAX_BODY = 1_000_000;
 const MAX_HOOK_BYTES = 256_000;
 
-export function createApi(deps: ApiDeps): Server {
+export interface ApiServer extends Server { routeTable: Array<{ method: string; path: string; open: boolean }> }
+
+export function createApi(deps: ApiDeps): ApiServer {
   const directory = new Directory(deps.db);
+  const auditInfo = (p: Principal, action: string, type: string, id: string, data: Record<string, unknown>) => deps.db.query(
+    `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, $3, $4, $5, 'info', $6)`,
+    [p.userId, p.subject, action, type, id, data]);
   const policy = new Policy(deps.db);
   const cache = new Map<string, { p: Principal; until: number }>();
   const ttl = deps.principalTtlMs ?? 60_000;
 
-  const routes: Array<[string, RegExp, Handler, boolean, boolean]> = [];
+  const routes: Array<[string, RegExp, Handler, boolean, boolean, string]> = [];
   /** raw: the body is passed as bytes. open: no user sign-in (the handler must authenticate the caller itself). */
   const route = (method: string, path: string, h: Handler, raw = false, open = false) =>
-    routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h, raw, open]);
+    routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h, raw, open, path]);
+  const limits = {
+    perUser: new RateLimiter(deps.rateLimit?.perUser ?? 600),
+    authFailures: new RateLimiter(deps.rateLimit?.authFailuresPerIp ?? 30),
+    open: new RateLimiter(deps.rateLimit?.openPerIp ?? 300),
+  };
 
-  route('GET', '/api/teams', async () => (await deps.db.query('SELECT key, name FROM iam.teams ORDER BY key')).rows);
-  route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort() }));
+  route('GET', '/api/teams', async () => (await deps.db.query(
+    'SELECT t.key, t.name, o.key AS "orgUnit" FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id ORDER BY t.key')).rows);
+  route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort(), orgUnits: [...p.orgUnits].sort() }));
+  // Org structure is data (AT-31): the platform admin adds an org unit and its teams; people join a
+  // team through the IdP group "/org/<team>".
+  route('GET', '/api/org-units', async () => (await deps.db.query(
+    `SELECT o.key, o.name, p.key AS parent FROM iam.org_units o LEFT JOIN iam.org_units p ON p.id = o.parent_id ORDER BY o.key`)).rows);
+  route('POST', '/api/admin/org-units', async ({ p, body }) => {
+    const key = str(body, 'key');
+    await policy.enforce(p, 'iam.manage', { type: 'org_unit', id: key });
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(key)) throw new ValidationError('key must be lower-case letters, digits or _');
+    const parent = opt(body, 'parent');
+    if (parent && !(await deps.db.query('SELECT 1 FROM iam.org_units WHERE key = $1', [parent])).rowCount) throw new ValidationError(`unknown org unit "${parent}"`);
+    await directory.ensureOrgUnit(key, str(body, 'name'), parent ?? undefined);
+    await auditInfo(p, 'iam.org_unit.save', 'org_unit', key, { name: str(body, 'name'), parent });
+    return { key };
+  });
+  route('POST', '/api/admin/teams', async ({ p, body }) => {
+    const key = str(body, 'key');
+    await policy.enforce(p, 'iam.manage', { type: 'team', id: key });
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(key)) throw new ValidationError('key must be lower-case letters, digits or _');
+    const org = str(body, 'orgUnit');
+    if (!(await deps.db.query('SELECT 1 FROM iam.org_units WHERE key = $1', [org])).rowCount) throw new ValidationError(`unknown org unit "${org}"`);
+    const moved = await deps.db.query(
+      'SELECT 1 FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = $1 AND o.key <> $2', [key, org]);
+    if (moved.rowCount) throw new ConflictError(`team "${key}" belongs to another org unit; teams do not move between units`);
+    await directory.ensureTeam(key, str(body, 'name'), org);
+    await auditInfo(p, 'iam.team.save', 'team', key, { name: str(body, 'name'), orgUnit: org });
+    return { key };
+  });
   route('GET', '/api/tasks', async ({ p, query }) => (query.get('view') === 'team' ? deps.inbox.team(p) : deps.inbox.mine(p)));
   route('GET', '/api/tasks/:id/screen', async ({ p, params }) => deps.inbox.open(p, params.id!));
   route('POST', '/api/tasks/:id/claim', async ({ p, params }) => (await deps.inbox.claim(p, params.id!), { ok: true }));
@@ -168,7 +208,10 @@ export function createApi(deps: ApiDeps): Server {
       `SELECT DISTINCT ON (a.key) a.key, a.name, r.release_no, d.graph
          FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
          JOIN rt.definitions d ON d.id = r.runtime_definition_id
-        WHERE a.kind = 'workflow' ORDER BY a.key, r.release_no DESC`,
+         JOIN iam.org_units o ON o.id = a.org_unit_id
+        WHERE a.kind = 'workflow' AND ($1 OR o.key = ANY($2)) ORDER BY a.key, r.release_no DESC`,
+      // Only the workflows of the user's own org units (AT-31); the platform admin sees all.
+      [p.roles.has('platform_admin'), [...p.orgUnits]],
     );
     return rows.map((r) => {
       // Teams of the first human tasks, looking through gateways (a parallel start has several).
@@ -188,7 +231,9 @@ export function createApi(deps: ApiDeps): Server {
     });
   });
   route('POST', '/api/workflows/:key/instances', async ({ p, params, body }) => {
-    await policy.enforce(p, 'instance.start', { type: 'workflow', id: params.key });
+    const org = await deps.db.query<{ org: string }>(
+      `SELECT o.key AS org FROM design.artifacts a JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = 'workflow' AND a.key = $1`, [params.key]);
+    await policy.enforce(p, 'instance.start', { type: 'workflow', id: params.key, orgUnit: org.rows[0]?.org ?? null });
     const rel = await deps.db.query<{ runtime_definition_id: string }>(
       `SELECT r.runtime_definition_id FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
         WHERE a.kind = 'workflow' AND a.key = $1 ORDER BY r.release_no DESC LIMIT 1`, [params.key],
@@ -231,6 +276,16 @@ export function createApi(deps: ApiDeps): Server {
       return rows.flatMap((r) => ownFieldsOf(r.key, r.body));
     });
     route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), str(body, 'key'), str(body, 'name'), str(body, 'ownerTeam'), obj(body, 'body') as never));
+    route('GET', '/api/artifacts/workflow/:key/template', async ({ p, params }) => a.templateTeams(p, params.key!));
+    route('POST', '/api/artifacts/copy', async ({ p, body }) => {
+      const map = obj(body, 'teamMap');
+      const teamMap: Record<string, string> = {};
+      for (const [k, v] of Object.entries(map)) {
+        if (typeof v !== 'string') throw new ValidationError(`teamMap.${k} must be a team key`);
+        teamMap[k] = v;
+      }
+      return a.copyWorkflow(p, { from: str(body, 'from'), key: str(body, 'key'), name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), teamMap, screenPrefix: opt(body, 'screenPrefix') ?? undefined });
+    });
     route('POST', '/api/artifacts/import', async ({ p, body }) => a.import(p, obj(body, 'file') as unknown as ExportedVersion, str(body, 'ownerTeam')));
     route('POST', '/api/artifacts/:kind/:key/drafts', async ({ p, params }) => a.newDraft(p, kind(params.kind), params.key!));
     route('POST', '/api/artifacts/:kind/:key/rollback', async ({ p, params, body }) => a.rollback(p, kind(params.kind), params.key!, Number(body?.toVersion)));
@@ -380,8 +435,10 @@ export function createApi(deps: ApiDeps): Server {
     return p;
   }
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
+    const ip = req.socket.remoteAddress ?? '?';
     try {
+      if (limits.authFailures.blocked(ip)) return send(res, 429, { error: 'rate_limited', message: 'too many failed sign-ins' }, { 'retry-after': '60' });
       const url = new URL(req.url ?? '/', 'http://localhost');
       let handler: Handler | undefined;
       let raw = false;
@@ -401,7 +458,9 @@ export function createApi(deps: ApiDeps): Server {
         }
       }
       if (!handler) return send(res, pathKnown ? 405 : 404, { error: pathKnown ? 'method not allowed' : 'not found' });
+      if (open && !limits.open.take(ip)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
       const p = open ? (undefined as unknown as Principal) : await principal(req);
+      if (!open && !limits.perUser.take(p.userId)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
       const body = open && raw ? await readBytes(req, MAX_HOOK_BYTES) : raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' ? await readJson(req) : undefined;
       const out = await handler({ p, params, body, query: url.searchParams, headers: req.headers });
       if (out instanceof Binary) return sendBinary(res, out);
@@ -417,6 +476,8 @@ export function createApi(deps: ApiDeps): Server {
                   : err instanceof ValidationError ? [422, 'invalid']
                     : [500, 'internal'];
       if (status === 500) console.error(err);
+      // A presented credential that fails counts against the address (guessing); a missing one does not.
+      if (status === 401 && req.headers.authorization) limits.authFailures.take(ip);
       send(res, status, {
         error: code,
         message: status === 500 ? 'internal error' : (err as Error).message,
@@ -424,7 +485,44 @@ export function createApi(deps: ApiDeps): Server {
       }, status === 401 ? { 'www-authenticate': 'Bearer' } : {});
     }
   });
+  /** The route table, for the deny-by-default test that walks every route. */
+  return Object.assign(server, { routeTable: routes.map(([method, , , , open, path]) => ({ method, path, open })) });
 }
+
+/** Fixed one-minute window per key; small and in memory (one API process per node in Dev/Test). */
+class RateLimiter {
+  private readonly windows = new Map<string, { start: number; n: number }>();
+  constructor(private readonly perMinute: number) {}
+  private window(key: string) {
+    const now = Date.now();
+    let w = this.windows.get(key);
+    if (!w || now - w.start >= 60_000) {
+      if (this.windows.size > 50_000) this.windows.clear();
+      w = { start: now, n: 0 };
+      this.windows.set(key, w);
+    }
+    return w;
+  }
+  /** Count one request; false when the key is over its limit. */
+  take(key: string): boolean {
+    const w = this.window(key);
+    w.n += 1;
+    return w.n <= this.perMinute;
+  }
+  blocked(key: string): boolean {
+    return this.window(key).n >= this.perMinute;
+  }
+}
+
+/** Response headers on every answer (ASVS V14.4). The API serves JSON and files only, never pages. */
+const SECURITY_HEADERS: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'cross-origin-resource-policy': 'same-origin',
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+};
 
 function obj(body: any, key: string): Record<string, unknown> {
   const v = body?.[key];
@@ -455,6 +553,7 @@ async function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
 
 function sendBinary(res: ServerResponse, b: Binary) {
   res.writeHead(200, {
+    ...SECURITY_HEADERS,
     'content-type': b.contentType,
     'content-length': String(b.bytes.length),
     'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(b.filename)}`,
@@ -483,6 +582,9 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers });
+  res.writeHead(status, {
+    ...SECURITY_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
+    'content-security-policy': "default-src 'none'; frame-ancestors 'none'", ...headers,
+  });
   res.end(JSON.stringify(body));
 }

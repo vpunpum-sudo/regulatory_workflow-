@@ -337,3 +337,17 @@
   - `test/files/files-api.test.ts` 4/4 ผ่าน
   - `scripts/annotate-mobile-e2e.ts` 5 ขั้น ผ่าน (รอบแรกพบหน้าคิวงานบีบกันบนมือถือ แก้แล้ว)
 - การตัดสินใจที่รอ: วิธีที่หน่วยงานที่สองใช้ Template (AT-31)
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 31)
+- Phase / งาน: Phase 6 งาน 2: Security ตาม OWASP ASVS L2 (ส่วนที่ตรวจอัตโนมัติ)
+- สิ่งที่ทำ:
+  - Deny-by-default ทุก Route, Security Headers, Rate limit ใน API (`src/api/server.ts`, `src/api/compose.ts`)
+  - Test SQL ใช้ Parameter เสมอ และขั้น "Security check" ใน CI (npm audit, License, Secret scan)
+  - รายงาน ASVS พร้อมช่องว่างก่อน Production (`docs/phase6/05-security-asvs.md`)
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `test/api/security.test.ts` 3/3 ผ่าน, `test/security/sql-static.test.ts` 2/2 ผ่าน
+  - `scripts/security-check.ts` ผ่าน (0 ช่องโหว่, 89 Package, 258 ไฟล์)
+- การตัดสินใจ: AT-31 ผู้ใช้เลือก "คัดลอก Template พร้อมจับคู่ทีม" (ทำในงาน 1d ถัดไป)
+- การตัดสินใจที่รอ: KMS/Vault, สแกน Virus, Pen-test ภายนอก
+- เพิ่มเติม งาน 1d (AT-31): คัดลอก Template พร้อมจับคู่ทีม และบังคับ Data Scope ตาม Org Unit (`docs/phase6/06-org-unit-template.md`)
+  - `test/api/org-units-api.test.ts` ผ่าน, `scripts/org-unit-e2e.ts` 5 ขั้น ผ่าน

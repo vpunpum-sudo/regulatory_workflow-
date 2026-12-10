@@ -83,7 +83,7 @@ test('Scenario C through the API: queue, claim, delegate, screen permissions, co
   assert.equal((await fetch(`${base}/api/me`, { headers: { authorization: 'Bearer not.a.token' } })).status, 401);
   assert.equal((await call('alice', 'GET', '/api/nothing')).status, 404);
   const meBob = (await call('bob', 'GET', '/api/me')).body;
-  assert.deepEqual({ ...meBob, userId: undefined }, { userId: undefined, username: 'bob', roles: ['task_worker'], teams: ['team_b'] });
+  assert.deepEqual({ ...meBob, userId: undefined }, { userId: undefined, username: 'bob', roles: ['task_worker'], teams: ['team_b'], orgUnits: ['engineering'] });
 
   const started = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {}, idempotencyKey: 'req-001' });
   assert.equal(started.status, 200);

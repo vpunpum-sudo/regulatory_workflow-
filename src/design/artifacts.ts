@@ -58,6 +58,11 @@ export interface ExportedVersion {
 
 const LOCK_MS = 15 * 60_000;
 
+export interface CopyResult {
+  workflow: { key: string; versionId: string };
+  screens: Array<{ from: string; key: string; versionId: string }>;
+}
+
 export function checksum(body: unknown): string {
   const canon = (v: unknown): unknown =>
     Array.isArray(v) ? v.map(canon)
@@ -83,7 +88,7 @@ export class ArtifactService {
 
   /** Creates an artifact with version 1 as a draft, locked by its creator. */
   async create(p: Principal, kind: ArtifactKind, key: string, name: string, ownerTeam: string, body: WorkflowBody | ScreenBody): Promise<VersionView> {
-    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, team: ownerTeam });
+    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, team: ownerTeam, orgUnit: await this.teamOrg(ownerTeam) });
     return withTransaction(this.db, async (tx) => {
       const team = await tx.query<{ id: string; org_unit_id: string }>('SELECT id, org_unit_id FROM iam.teams WHERE key = $1', [ownerTeam]);
       if (!team.rowCount) throw new ValidationError(`unknown team "${ownerTeam}"`);
@@ -130,7 +135,7 @@ export class ArtifactService {
 
   /** Starts a new draft from the latest published version, or from an earlier published one (rollback). */
   async newDraft(p: Principal, kind: ArtifactKind, key: string, fromVersion?: number): Promise<VersionView> {
-    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key });
+    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, orgUnit: await this.orgOf(kind, key) });
     return withTransaction(this.db, async (tx) => {
       const latest = await tx.query<{ artifact_id: string; id: string; version: number; body: WorkflowBody | ScreenBody }>(
         `SELECT v.artifact_id, v.id, v.version, v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
@@ -158,7 +163,7 @@ export class ArtifactService {
   /** Takes or renews the edit lock of an artifact (FR-WF-16). */
   async acquireLock(p: Principal, versionId: string): Promise<void> {
     const v = await this.get(versionId);
-    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
+    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key, orgUnit: await this.orgOf(v.kind, v.key) });
     await withTransaction(this.db, (tx) => this.lock(tx, v.artifactId, p.userId));
   }
 
@@ -170,7 +175,7 @@ export class ArtifactService {
   /** Saves a draft. Needs the lock and the row version last read (optimistic concurrency). */
   async saveDraft(p: Principal, versionId: string, body: WorkflowBody | ScreenBody, expectedRowVersion: number): Promise<VersionView> {
     const current = await this.get(versionId);
-    await this.policy.enforce(p, 'workflow.edit', { type: current.kind, id: current.key });
+    await this.policy.enforce(p, 'workflow.edit', { type: current.kind, id: current.key, orgUnit: await this.orgOf(current.kind, current.key) });
     return withTransaction(this.db, async (tx) => {
       const lock = await tx.query<{ locked_by: string }>(
         'SELECT locked_by FROM design.draft_locks WHERE artifact_id = $1 AND expires_at > now()', [current.artifactId],
@@ -241,7 +246,7 @@ export class ArtifactService {
     // A draft that took an AI proposal is reviewed as AI-assisted, whatever the caller says.
     const assisted = await this.db.query(`SELECT 1 FROM design.ai_proposals WHERE version_id = $1 AND status = 'applied' LIMIT 1`, [versionId]);
     source = assisted.rowCount ? 'ai' : (source ?? 'human');
-    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
+    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key, orgUnit: await this.orgOf(v.kind, v.key) });
     const problems = await this.validate(versionId);
     if (problems.length) throw new ValidationError(`cannot submit an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
     return withTransaction(this.db, async (tx) => {
@@ -267,7 +272,7 @@ export class ArtifactService {
     );
     if (!cr.rowCount) throw new NotFoundError(`change request ${changeRequestId} not found`);
     const v = await this.get(cr.rows[0]!.artifact_version_id);
-    await this.policy.enforce(p, 'workflow.publish', { type: 'change_request', id: changeRequestId, authorUserId: cr.rows[0]!.requested_by });
+    await this.policy.enforce(p, 'workflow.publish', { type: 'change_request', id: changeRequestId, authorUserId: cr.rows[0]!.requested_by, orgUnit: await this.orgOf(v.kind, v.key) });
     if (decision === 'approve') {
       const problems = await this.validate(v.id);
       if (problems.length) throw new ValidationError(`cannot publish an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
@@ -489,6 +494,114 @@ export class ArtifactService {
     return this.saveDraft(p, draft.id, file.body as WorkflowBody, draft.rowVersion);
   }
 
+  /**
+   * Copies a workflow, and the screens it uses, into another org unit as new drafts (AT-31). Teams
+   * are replaced through `teamMap`; every team the workflow routes to must be mapped to a team of
+   * the target unit. The copies go through review like any change; the source is not touched.
+   */
+  async copyWorkflow(p: Principal, input: { from: string; key: string; name: string; ownerTeam: string; teamMap: Record<string, string>; screenPrefix?: string }): Promise<CopyResult> {
+    const { from, key, name, ownerTeam, teamMap } = input;
+    const prefix = input.screenPrefix ?? key;
+    if (!/^[a-z][a-z0-9_]{0,40}$/.test(prefix)) throw new ValidationError('screenPrefix must be lower-case letters, digits or _ (at most 41)');
+    await this.policy.enforce(p, 'workflow.read', { type: 'workflow', id: from });
+    const target = await this.teamOrg(ownerTeam);
+    if (!target) throw new ValidationError(`unknown team "${ownerTeam}"`);
+    await this.policy.enforce(p, 'workflow.edit', { type: 'workflow', id: key, team: ownerTeam, orgUnit: target });
+    const { body, version: fromVersion, sources, used } = await this.loadTemplate(from);
+    const problems: string[] = [];
+    for (const t of [...used].sort()) if (!teamMap[t]) problems.push(`team "${t}" is not mapped`);
+    const targets = [...new Set(Object.values(teamMap))];
+    const orgs = await this.db.query<{ key: string; org: string }>(
+      'SELECT t.key, o.key AS org FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = ANY($1)', [targets]);
+    const orgOfTeam = new Map(orgs.rows.map((r) => [r.key, r.org]));
+    for (const t of targets.sort()) {
+      if (!orgOfTeam.has(t)) problems.push(`unknown team "${t}"`);
+      else if (orgOfTeam.get(t) !== target) problems.push(`team "${t}" is not in org unit ${target}`);
+    }
+    if (problems.length) throw new ValidationError(`cannot copy "${from}":\n- ${problems.join('\n- ')}`);
+
+    // Fail before creating anything if a target key is taken.
+    const newKeys = Object.values(body.screens ?? {}).map((k) => `${prefix}_${k}`.slice(0, 63));
+    const taken = await this.db.query<{ kind: string; key: string }>(
+      `SELECT kind, key FROM design.artifacts WHERE (kind = 'workflow' AND key = $1) OR (kind = 'screen' AND key = ANY($2)) ORDER BY key`, [key, newKeys]);
+    if (taken.rowCount) throw new ConflictError(`already exists: ${taken.rows.map((r) => `${r.kind} "${r.key}"`).join(', ')}`);
+
+    const graph = {
+      ...body.graph,
+      nodes: body.graph.nodes.map((n) => n.type !== 'task' ? n : {
+        ...n,
+        ...(n.assignee ? { assignee: teamMap[n.assignee]! } : {}),
+        ...(n.escalateTo ? { escalateTo: teamMap[n.escalateTo]! } : {}),
+      }),
+    } as WorkflowBody['graph'];
+    const screens: Record<string, string> = {};
+    const copied: CopyResult['screens'] = [];
+    for (const sc of sources) {
+      const newKey = `${prefix}_${sc.key}`.slice(0, 63);
+      const mapped: ScreenBody = {
+        ...sc.body,
+        fields: sc.body.fields.map((f) => ({ ...f, access: Object.fromEntries(Object.entries(f.access).map(([t, m]) => [teamMap[t]!, m])) })),
+        actions: (sc.body.actions ?? []).map((act) => ({ ...act, roles: act.roles.map((t) => teamMap[t]!) })),
+      };
+      const v = await this.create(p, 'screen', newKey, sc.name, ownerTeam, mapped);
+      copied.push({ from: sc.key, key: newKey, versionId: v.id });
+      screens[sc.nodeId] = newKey;
+    }
+    const wf = await this.create(p, 'workflow', key, name, ownerTeam, { ...body, graph, ...(body.screens ? { screens } : {}) });
+    await audit(this.db, p, 'artifact.copy', 'workflow', wf.id, { from, fromVersion, key, orgUnit: target, teamMap, screens: copied.map((c) => c.key) });
+    return { workflow: { key, versionId: wf.id }, screens: copied };
+  }
+
+  /** Teams a workflow and its screens name: what a copy must map (AT-31). */
+  async templateTeams(p: Principal, from: string): Promise<{ key: string; version: number; teams: string[]; screens: string[] }> {
+    await this.policy.enforce(p, 'workflow.read', { type: 'workflow', id: from });
+    const t = await this.loadTemplate(from);
+    return { key: from, version: t.version, teams: [...t.used].sort(), screens: t.sources.map((s) => s.key) };
+  }
+
+  private async loadTemplate(from: string) {
+    const src = await this.db.query<{ body: WorkflowBody; version: number }>(
+      `SELECT v.body, v.version FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+        WHERE a.kind = 'workflow' AND a.key = $1 AND v.status = 'published' ORDER BY v.version DESC LIMIT 1`, [from]);
+    if (!src.rowCount) throw new NotFoundError(`workflow "${from}" has no published version`);
+    const body = src.rows[0]!.body;
+    // Screens of the source, published versions.
+    const sources: Array<{ nodeId: string; key: string; name: string; body: ScreenBody }> = [];
+    for (const [nodeId, screenKey] of Object.entries(body.screens ?? {})) {
+      const pub = await this.db.query<{ body: ScreenBody; name: string }>(
+        `SELECT v.body, a.name FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+          WHERE a.kind = 'screen' AND a.key = $1 AND v.status = 'published' ORDER BY v.version DESC LIMIT 1`, [screenKey]);
+      if (!pub.rowCount) throw new ValidationError(`screen "${screenKey}" has no published version`);
+      sources.push({ nodeId, key: screenKey, name: pub.rows[0]!.name, body: pub.rows[0]!.body });
+    }
+
+    // Every team the workflow and its screens name (routing, escalation, field access, actions)
+    // must map to a team of the target org unit.
+    const used = new Set<string>();
+    for (const n of body.graph.nodes) {
+      if (n.type !== 'task') continue;
+      if (n.assignee) used.add(n.assignee);
+      if (n.escalateTo) used.add(n.escalateTo);
+    }
+    for (const sc of sources) {
+      for (const f of sc.body.fields) for (const t of Object.keys(f.access)) used.add(t);
+      for (const act of sc.body.actions ?? []) for (const t of act.roles) used.add(t);
+    }
+    return { body, version: src.rows[0]!.version, sources, used };
+  }
+
+  /** Org unit (key) of an artifact; null when it does not exist yet. */
+  private async orgOf(kind: ArtifactKind, key: string): Promise<string | null> {
+    const r = await this.db.query<{ org: string }>(
+      'SELECT o.key AS org FROM design.artifacts a JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = $1 AND a.key = $2', [kind, key]);
+    return r.rows[0]?.org ?? null;
+  }
+
+  private async teamOrg(team: string): Promise<string | null> {
+    const r = await this.db.query<{ org: string }>('SELECT o.key AS org FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = $1', [team]);
+    return r.rows[0]?.org ?? null;
+  }
+
   async get(versionId: string, q: Db | Tx = this.db): Promise<VersionView> {
     const { rows } = await q.query(
       `SELECT v.id, v.artifact_id, a.kind, a.key, v.version, v.status, v.body, v.checksum, v.row_version, v.created_by
@@ -520,7 +633,7 @@ export class ArtifactService {
   }
 }
 
-async function audit(tx: Tx, p: Principal, action: string, type: string, id: string, data: Record<string, unknown>) {
+async function audit(tx: Db | Tx, p: Principal, action: string, type: string, id: string, data: Record<string, unknown>) {
   await tx.query(
     `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, $3, $4, $5, 'info', $6)`,
     [p.userId, p.subject, action, type, id, data],

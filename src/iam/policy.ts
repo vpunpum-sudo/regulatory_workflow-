@@ -25,7 +25,12 @@ export interface Resource {
   assigneeUserId?: string | null;
   /** User who authored the change being approved (separation of duties). */
   authorUserId?: string | null;
+  /** Org unit (key) the resource belongs to: a workflow, screen or instance (ADR-008, AT-31). */
+  orgUnit?: string | null;
 }
+
+/** Actions that stay inside the resource's org unit: one unit cannot change or run another's work. */
+const ORG_SCOPED = new Set<Action>(['data.read', 'workflow.edit', 'workflow.publish', 'instance.start', 'ops.read', 'ops.manage']);
 
 export interface Decision {
   allow: boolean;
@@ -39,6 +44,9 @@ export function decide(p: Principal, action: Action, r: Resource): Decision {
   // The AI Service identity proposes; it never changes or publishes anything, whatever else it holds.
   if (has('ai_service') && action !== 'workflow.read') return { allow: false, reason: 'ai_service identity may only read' };
   if (has('platform_admin') && action !== 'workflow.publish') return { allow: true, reason: 'platform_admin' };
+  if (r.orgUnit && ORG_SCOPED.has(action) && !p.orgUnits.has(r.orgUnit) && !has('platform_admin')) {
+    return { allow: false, reason: `outside org unit ${r.orgUnit}` };
+  }
   switch (action) {
     case 'workflow.read':
       return has('workflow_designer') || has('change_approver')
@@ -107,7 +115,7 @@ export class Policy {
       await this.db.query(
         `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, reason, data)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [p.userId, p.subject, action, r.type, r.id ?? null, d.allow ? 'allow' : 'deny', d.reason, { team: r.team ?? null }],
+        [p.userId, p.subject, action, r.type, r.id ?? null, d.allow ? 'allow' : 'deny', d.reason, { team: r.team ?? null, ...(r.orgUnit ? { orgUnit: r.orgUnit } : {}) }],
       );
     }
     return d;

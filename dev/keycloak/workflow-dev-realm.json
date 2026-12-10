@@ -55,6 +55,18 @@
         },
         {
           "name": "platform"
+        },
+        {
+          "name": "north_a"
+        },
+        {
+          "name": "north_b"
+        },
+        {
+          "name": "north_c"
+        },
+        {
+          "name": "north_platform"
         }
       ]
     }
@@ -333,6 +345,111 @@
       ],
       "groups": [
         "/org/platform"
+      ]
+    },
+    {
+      "username": "nina",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Nina",
+      "lastName": "North A",
+      "email": "nina@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "task_worker"
+      ],
+      "groups": [
+        "/org/north_a"
+      ]
+    },
+    {
+      "username": "noah",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Noah",
+      "lastName": "North B",
+      "email": "noah@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "task_worker"
+      ],
+      "groups": [
+        "/org/north_b"
+      ]
+    },
+    {
+      "username": "nora",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Nora",
+      "lastName": "North C",
+      "email": "nora@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "task_worker"
+      ],
+      "groups": [
+        "/org/north_c"
+      ]
+    },
+    {
+      "username": "ned",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ned",
+      "lastName": "North Designer",
+      "email": "ned@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "workflow_designer"
+      ],
+      "groups": [
+        "/org/north_platform"
+      ]
+    },
+    {
+      "username": "nell",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Nell",
+      "lastName": "North Approver",
+      "email": "nell@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "change_approver"
+      ],
+      "groups": [
+        "/org/north_platform"
       ]
     }
   ]
