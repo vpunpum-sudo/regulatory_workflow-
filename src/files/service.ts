@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import { ForbiddenError } from '../iam/policy.js';
-import { NotFoundError, ValidationError } from '../engine/errors.js';
+import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
+import { validateLayer, type Layer } from './annotations.js';
 import type { Principal } from '../iam/directory.js';
 import type { ScreenProjection } from '../ui/types.js';
 import type { TaskInbox } from '../work/inbox.js';
@@ -116,6 +117,44 @@ export class FileService {
 
   async markAttached(ids: string[]): Promise<void> {
     if (ids.length) await this.db.query('UPDATE files.objects SET attached_at = now() WHERE id = ANY($1) AND attached_at IS NULL', [ids]);
+  }
+
+  /**
+   * Annotation layers of a file (AT-35): every layer's latest version, for anyone who may read the
+   * file here. `editable` marks the layer of this task when the user holds the task.
+   */
+  async annotations(p: Principal, taskId: string, fileId: string) {
+    if (!UUID.test(fileId) || !(await this.visibleIds(p, taskId)).has(fileId)) throw new NotFoundError('file not found');
+    const { claimedBy } = await this.inbox.openWithInstance(p, taskId);
+    const { rows } = await this.db.query(
+      `SELECT DISTINCT ON (a.task_id) a.task_id, a.version, a.layer, a.created_at, u.username, t.node_id
+         FROM files.annotations a JOIN iam.users u ON u.id = a.author JOIN rt.tasks t ON t.id = a.task_id
+        WHERE a.file_id = $1 ORDER BY a.task_id, a.version DESC`, [fileId]);
+    const layers = rows.map((r) => ({
+      taskId: r.task_id as string, nodeId: r.node_id as string, version: r.version as number, author: r.username as string,
+      createdAt: r.created_at as Date, layer: r.layer as Layer, editable: r.task_id === taskId && claimedBy === p.userId,
+    }));
+    return { layers, canAnnotate: claimedBy === p.userId };
+  }
+
+  /** Save this task's layer as a new version. The file's bytes are not touched. */
+  async saveAnnotations(p: Principal, taskId: string, fileId: string, raw: unknown, baseVersion: number) {
+    if (!UUID.test(fileId)) throw new NotFoundError('file not found');
+    const { claimedBy } = await this.inbox.openWithInstance(p, taskId);
+    if (claimedBy !== p.userId) throw new ForbiddenError('claim the task to annotate its files');
+    if (!(await this.visibleIds(p, taskId)).has(fileId)) throw new NotFoundError('file not found');
+    const layer = validateLayer(raw);
+    const latest = (await this.db.query('SELECT max(version)::int AS v FROM files.annotations WHERE file_id = $1 AND task_id = $2', [fileId, taskId])).rows[0].v ?? 0;
+    if (baseVersion !== latest) throw new ConflictError(`annotations were saved elsewhere (version ${latest})`);
+    try {
+      await this.db.query('INSERT INTO files.annotations (file_id, task_id, version, layer, author) VALUES ($1, $2, $3, $4, $5)',
+        [fileId, taskId, latest + 1, layer, p.userId]);
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') throw new ConflictError('annotations were saved elsewhere');
+      throw err;
+    }
+    await this.audit(p, 'file.annotate', fileId, { taskId, version: latest + 1, shapes: layer.pages.reduce((n, pg) => n + pg.shapes.length, 0) });
+    return { version: latest + 1 };
   }
 
   private async visibleIds(p: Principal, taskId: string): Promise<Set<string>> {

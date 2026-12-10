@@ -98,6 +98,9 @@ export function createApi(deps: ApiDeps): Server {
     route('POST', '/api/tasks/:id/files', async ({ p, params, body, query }) =>
       files.upload(p, params.id!, query.get('field') ?? '', query.get('name') ?? 'file', body as Buffer), true);
     route('GET', '/api/tasks/:id/files', async ({ p, params }) => files.list(p, params.id!));
+    route('GET', '/api/tasks/:id/files/:fileId/annotations', async ({ p, params }) => files.annotations(p, params.id!, params.fileId!));
+    route('PUT', '/api/tasks/:id/files/:fileId/annotations', async ({ p, params, body }) =>
+      files.saveAnnotations(p, params.id!, params.fileId!, body?.layer, typeof body?.baseVersion === 'number' ? body.baseVersion : 0));
     route('GET', '/api/tasks/:id/files/:fileId', async ({ p, params }) => {
       const f = await files.read(p, params.id!, params.fileId!);
       return new Binary(f.bytes, f.meta.contentType, f.meta.name);

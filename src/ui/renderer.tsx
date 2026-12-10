@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactElement } from 'react';
+import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import type { ComponentRegistry } from './registry.js';
 import { computedValue, getPath } from './screen.js';
 import { MapDrawControl, MapPointControl } from './map.js';
@@ -67,6 +67,8 @@ export interface FileApi {
   upload(fieldPath: string, file: File): Promise<FileMeta>;
   /** Object URL of the file's bytes, for the viewer. */
   open(id: string): Promise<string>;
+  /** A richer viewer (e.g. with annotations, AT-35); without it the plain viewer is used. */
+  renderViewer?(file: FileMeta, url: string, onClose: () => void): ReactNode;
 }
 const Files = createContext<FileApi | null>(null);
 
@@ -134,7 +136,9 @@ function FileControl({ f }: { f: Field }) {
       {f.mode === 'edit' && <input type="file" multiple accept={accept} aria-label={`แนบไฟล์ ${f.label.th}`} disabled={busy} onChange={(e) => { void add(e.target.files); e.target.value = ''; }} />}
       {busy && <span className="na">กำลังอัปโหลด…</span>}
       {error && <span className="wf-error">{error}</span>}
-      {viewing && <Viewer file={viewing.file} url={viewing.url} onClose={() => setViewing(null)} />}
+      {viewing && (files.renderViewer
+        ? files.renderViewer(viewing.file, viewing.url, () => setViewing(null))
+        : <Viewer file={viewing.file} url={viewing.url} onClose={() => setViewing(null)} />)}
     </div>
   );
 }
