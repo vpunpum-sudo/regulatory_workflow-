@@ -2,6 +2,7 @@ import type { Db, Tx } from '../db/pool.js';
 import { withTransaction } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError, pgCode } from '../engine/errors.js';
 import { onceForKey } from '../engine/idempotency.js';
+import { MappingError, applyMapping, buildInput, getPath } from '../data/mapping.js';
 import type { ExecutionBackend, ExecutionWorker, HandlerRegistry } from './backend.js';
 import { BusinessCalendar, THAI_OFFICE_HOURS } from './calendar.js';
 import { systemClock, type Clock } from './clock.js';
@@ -42,6 +43,7 @@ const DEFAULT_MAX_VISITS = 20;
 /** Instance row locked for the rest of the transaction, with its graph. */
 interface LockedInstance {
   id: string;
+  definitionId: string;
   status: string;
   data: Record<string, unknown>;
   graph: WorkflowGraph;
@@ -113,6 +115,7 @@ export class PgExecutionBackend implements ExecutionBackend {
         const instanceId: string = ins.rows[0]!.id;
         const inst = await this.lock(tx, instanceId);
         await this.event(tx, instanceId, 'instance.started', null, actor, { definitionId });
+        await this.project(tx, inst);
         const start = inst.graph.nodes.find((n) => n.type === 'start')!;
         const token = await this.newToken(tx, instanceId, start.id);
         await this.leave(tx, inst, token, start, actor);
@@ -141,7 +144,7 @@ export class PgExecutionBackend implements ExecutionBackend {
         const task = res.rows[0]!;
         await tx.query(`UPDATE rt.jobs SET status = 'cancelled' WHERE task_id = $1 AND status = 'pending'`, [taskId]);
         await this.event(tx, inst.id, 'task.completed', task.node_id, actor, { taskId });
-        await this.setData(tx, inst, task.node_id, output);
+        await this.setData(tx, inst, task.node_id, output, actor);
         await this.leave(tx, inst, await this.token(tx, task.token_id), nodeOf(inst.graph, task.node_id), actor);
         return toTask(task);
       }),
@@ -203,14 +206,14 @@ export class PgExecutionBackend implements ExecutionBackend {
   /** Lock the instance row; every command takes this lock before touching tokens or tasks. */
   async lock(tx: Tx, instanceId: string): Promise<LockedInstance> {
     const res = await tx.query(
-      `SELECT i.id, i.status, i.data, d.graph FROM rt.instances i
+      `SELECT i.id, i.definition_id, i.status, i.data, d.graph FROM rt.instances i
          JOIN rt.definitions d ON d.id = i.definition_id
         WHERE i.id = $1 FOR UPDATE OF i`,
       [instanceId],
     );
     if (!res.rowCount) throw new NotFoundError(`instance ${instanceId} not found`);
     const r = res.rows[0]!;
-    return { id: r.id, status: r.status, data: r.data, graph: r.graph };
+    return { id: r.id, definitionId: r.definition_id, status: r.status, data: r.data, graph: r.graph };
   }
 
   async token(tx: Tx, tokenId: string): Promise<Token> {
@@ -220,13 +223,55 @@ export class PgExecutionBackend implements ExecutionBackend {
     return { id: r.id, nodeId: r.node_id, status: r.status, forkPath: r.fork_path, branchPath: r.branch_path };
   }
 
-  /** Store a step's output under its node id and keep the in-memory copy in step. */
-  async setData(tx: Tx, inst: LockedInstance, nodeId: string, output: Record<string, unknown>) {
+  /**
+   * Store a step's output under its node id, then apply the step's mapping (Phase 4): mapped
+   * values are written with history and lineage, and projected paths are refreshed. A mapping
+   * that fails throws MappingError and the whole command rolls back.
+   */
+  async setData(tx: Tx, inst: LockedInstance, nodeId: string, output: Record<string, unknown>, actor = 'system') {
     inst.data = { ...inst.data, [nodeId]: output };
+    const n = inst.graph.nodes.find((x) => x.id === nodeId);
+    const rules = n && (n.type === 'task' || n.type === 'service') ? n.mapping : undefined;
+    if (rules?.length) {
+      const { data, writes } = applyMapping(rules, inst.data);
+      inst.data = data;
+      for (const w of writes) {
+        await tx.query(
+          `INSERT INTO rt.instance_data_history (instance_id, path, old_value, new_value, node_id, actor) VALUES ($1, $2, $3, $4, $5, $6)`,
+          [inst.id, w.path, JSON.stringify(w.old), JSON.stringify(w.value), nodeId, actor],
+        );
+        await tx.query(
+          `INSERT INTO rt.data_lineage (instance_id, path, node_id, definition_id, sources, expression) VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (instance_id, path) DO UPDATE SET node_id = $3, definition_id = $4, sources = $5, expression = $6, updated_at = now()`,
+          [inst.id, w.path, nodeId, inst.definitionId, w.sources, JSON.stringify(w.expr)],
+        );
+      }
+      if (writes.length) await this.event(tx, inst.id, 'data.mapped', nodeId, actor, { paths: writes.map((w) => w.path) });
+    }
     await tx.query('UPDATE rt.instances SET data = $2, row_version = row_version + 1 WHERE id = $1', [
       inst.id,
       JSON.stringify(inst.data),
     ]);
+    await this.project(tx, inst);
+  }
+
+  /** Refresh the typed search columns of the graph's projected paths. */
+  async project(tx: Tx, inst: LockedInstance) {
+    for (const path of inst.graph.projection ?? []) {
+      const v = getPath(inst.data, path);
+      if (v === undefined || v === null) {
+        await tx.query('DELETE FROM rt.instance_fields WHERE instance_id = $1 AND path = $2', [inst.id, path]);
+        continue;
+      }
+      const text = typeof v === 'object' ? JSON.stringify(v) : String(v);
+      const num = typeof v === 'number' && Number.isFinite(v) ? v : null;
+      const date = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+      await tx.query(
+        `INSERT INTO rt.instance_fields (instance_id, path, value_text, value_num, value_date) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (instance_id, path) DO UPDATE SET value_text = $3, value_num = $4, value_date = $5`,
+        [inst.id, path, text, num, date],
+      );
+    }
   }
 
   /** Consume `token` at `from` and move execution along the outgoing edges. */
@@ -521,7 +566,20 @@ export class PgExecutionWorker implements ExecutionWorker {
 
     let output: Record<string, unknown> | undefined;
     let error: string | undefined;
-    if (!handler) {
+    // A mapping error is in the design, not the moment: retrying cannot fix it.
+    let final = false;
+    let input: Record<string, unknown> = def.rows[0]!.data;
+    if (n.input) {
+      try {
+        input = buildInput(n.input, input);
+      } catch (err) {
+        error = (err as Error).message;
+        final = true;
+      }
+    }
+    if (error !== undefined) {
+      // fall through to the failure handling below
+    } else if (!handler) {
       error = `no handler registered for "${n.handler}"`;
     } else {
       const ac = new AbortController();
@@ -530,7 +588,7 @@ export class PgExecutionWorker implements ExecutionWorker {
       try {
         output =
           (await Promise.race([
-            handler(def.rows[0]!.data, {
+            handler(input, {
               idempotencyKey: `rt-job-${job.id}`,
               attempt: job.attempts,
               instanceId: job.instance_id,
@@ -563,11 +621,22 @@ export class PgExecutionWorker implements ExecutionWorker {
         return;
       }
       if (error === undefined) {
+        try {
+          await tx.query('SAVEPOINT mapping');
+          await this.backend.setData(tx, inst, n.id, output ?? {});
+          await tx.query('RELEASE SAVEPOINT mapping');
+        } catch (err) {
+          if (!(err instanceof MappingError)) throw err;
+          await tx.query('ROLLBACK TO SAVEPOINT mapping');
+          error = err.message;
+          final = true;
+        }
+      }
+      if (error === undefined) {
         await tx.query(`UPDATE rt.jobs SET status = 'succeeded', locked_until = NULL WHERE id = $1`, [job.id]);
         await this.backend.event(tx, inst.id, 'service.succeeded', n.id, 'system', { attempt: job.attempts });
-        await this.backend.setData(tx, inst, n.id, output ?? {});
         await this.backend.leave(tx, inst, await this.backend.token(tx, job.token_id), n, 'system');
-      } else if (job.attempts >= job.max_attempts) {
+      } else if (final || job.attempts >= job.max_attempts) {
         await tx.query(`UPDATE rt.jobs SET status = 'dead', last_error = $2, locked_until = NULL WHERE id = $1`, [job.id, error]);
         await tx.query('INSERT INTO rt.incidents (instance_id, job_id, node_id, message) VALUES ($1, $2, $3, $4)', [
           inst.id,

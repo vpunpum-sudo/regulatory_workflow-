@@ -96,6 +96,11 @@ export function createApi(deps: ApiDeps): Server {
     }));
     route('GET', '/api/data/datasets/:key/records', async ({ p, params, query }) =>
       data.records(p, params.key!, { on: query.get('on') ?? undefined, all: query.get('all') === 'true' }));
+    route('GET', '/api/instances/:id/data', async ({ p, params }) => data.instanceData(p, params.id!));
+    route('GET', '/api/data/search', async ({ p, query }) => data.search(p, {
+      workflow: query.get('workflow') ?? '', path: query.get('path') ?? '',
+      eq: query.get('eq') ?? undefined, from: query.get('from') ?? undefined, to: query.get('to') ?? undefined,
+    }));
     route('PUT', '/api/data/datasets/:key/records/:code', async ({ p, params, body }) =>
       data.putRecord(p, params.key!, decodeURIComponent(params.code!), body?.data === null ? null : obj(body, 'data'), opt(body, 'validFrom') ?? undefined));
   }
@@ -183,6 +188,7 @@ export function createApi(deps: ApiDeps): Server {
       if (!Number.isInteger(body?.rowVersion)) throw new ValidationError('body.rowVersion is required');
       return a.saveDraft(p, params.id!, obj(body, 'body') as never, body.rowVersion);
     });
+    route('GET', '/api/versions/:id/data-sources', async ({ p, params }) => a.dataSources(p, params.id!));
     route('POST', '/api/versions/:id/lock', async ({ p, params }) => (await a.acquireLock(p, params.id!), { ok: true }));
     route('DELETE', '/api/versions/:id/lock', async ({ p, params }) => (await a.releaseLock(p, params.id!), { ok: true }));
     route('POST', '/api/versions/:id/validate', async ({ p, params }) => {

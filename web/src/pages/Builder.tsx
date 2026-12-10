@@ -3,6 +3,7 @@ import { Background, Controls, MiniMap, Position, ReactFlow, addEdge, type Conne
 import { api, ApiError } from '../api';
 import { NODE_TYPES, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
 import type { WorkflowNode } from '../../../src/runtime/types';
+import { MappingRules, ProjectionPicker, type DictEntry, type Source } from './MappingEditor';
 import { ScreenDesigner } from './ScreenDesigner';
 
 interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; published_version: number | null; latest: { id: string; version: number; status: string } }
@@ -99,6 +100,15 @@ function Editor({ versionId }: { versionId: string }) {
   const [me, setMe] = useState<string>('');
   const [screens, setScreens] = useState<Record<string, string>>({});
   const [screenKeys, setScreenKeys] = useState<string[]>([]);
+  const [projection, setProjection] = useState<string[]>([]);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [dictionary, setDictionary] = useState<DictEntry[]>([]);
+  const loadSources = useCallback(() => {
+    api<Source[]>('GET', `/api/versions/${versionId}/data-sources`).then(setSources).catch(() => setSources([]));
+  }, [versionId]);
+  useEffect(() => {
+    api<DictEntry[]>('GET', '/api/data/fields').then(setDictionary).catch(() => setDictionary([]));
+  }, []);
   useEffect(() => {
     api<{ key: string; published_version: number | null }[]>('GET', '/api/artifacts?kind=screen')
       .then((list) => setScreenKeys(list.filter((x) => x.published_version).map((x) => x.key)))
@@ -118,13 +128,15 @@ function Editor({ versionId }: { versionId: string }) {
       setNodes(f.nodes);
       setEdges(f.edges);
       setScreens({ ...((ver.body as WorkflowBody).screens ?? {}) });
+      setProjection([...((ver.body as WorkflowBody).graph.projection ?? [])]);
+      loadSources();
     }
     setDirty(false);
-  }, [versionId]);
+  }, [versionId, loadSources]);
   useEffect(() => { load().catch((e) => setMsg({ text: e.message, error: true })); }, [load]);
 
   const editable = v?.status === 'draft' && v.lock?.username === me;
-  const body = useMemo(() => fromFlow(nodes, edges, screens), [nodes, edges, screens]);
+  const body = useMemo(() => fromFlow(nodes, edges, screens, projection), [nodes, edges, screens, projection]);
 
   const run = async (label: string, fn: () => Promise<unknown>) => {
     try {
@@ -139,6 +151,7 @@ function Editor({ versionId }: { versionId: string }) {
     const saved = await api<Version>('PUT', `/api/versions/${versionId}`, { body, rowVersion: v!.rowVersion });
     setV({ ...v!, rowVersion: saved.rowVersion, body });
     setDirty(false);
+    loadSources();
   });
   const validate = () => run('ตรวจแล้ว', async () => {
     if (dirty) await save();
@@ -266,10 +279,11 @@ function Editor({ versionId }: { versionId: string }) {
         <aside className="inspector">
           {selNode && (
             <NodeInspector key={selNode.id} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
-              screen={screens[selNode.id] ?? ''} screenKeys={screenKeys} onBindScreen={bindScreen} />
+              screen={screens[selNode.id] ?? ''} screenKeys={screenKeys} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
           )}
           {selEdge && <EdgeInspector edge={selEdge.data?.edge} disabled={!editable} onChange={patchEdge} />}
           {!selected && <p className="muted">เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ</p>}
+          {!selected && <ProjectionPicker projection={projection} sources={sources} disabled={!editable} onChange={(p) => { setProjection(p); setDirty(true); }} />}
           {problems && (
             <div className={problems.length ? 'problems' : 'ok'}>
               <h4>{problems.length ? `พบ ${problems.length} ปัญหา` : 'ไม่พบปัญหา'}</h4>
@@ -294,9 +308,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys, onBindScreen }: {
+function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys, onBindScreen, sources, dictionary }: {
   node: WorkflowNode; disabled: boolean; onChange: (p: Record<string, unknown>) => void; onRename: (id: string) => void;
-  screen: string; screenKeys: string[]; onBindScreen: (key: string) => void;
+  screen: string; screenKeys: string[]; onBindScreen: (key: string) => void; sources: Source[]; dictionary: DictEntry[];
 }) {
   const n = node as Record<string, any>;
   const [idDraft, setIdDraft] = useState(node.id);
@@ -339,6 +353,14 @@ function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys,
         </>
       )}
       {node.type === 'service' && <>{text('handler', 'Handler')}{num('maxAttempts', 'จำนวนครั้งที่ลองสูงสุด')}{num('timeoutMs', 'Timeout (วินาที)', 1000)}</>}
+      {node.type === 'service' && (
+        <MappingRules title="ข้อมูลที่ส่งให้ Handler (Input)" input rules={n.input ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
+          onChange={(r) => onChange({ input: r })} />
+      )}
+      {(node.type === 'task' || node.type === 'service') && (
+        <MappingRules title="Data Mapping หลังจบขั้นตอน" rules={n.mapping ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
+          onChange={(r) => onChange({ mapping: r })} />
+      )}
       {node.type === 'timer' && num('durationMs', 'รอ (ชั่วโมง)', 3_600_000)}
       {node.type === 'join' && (
         <>

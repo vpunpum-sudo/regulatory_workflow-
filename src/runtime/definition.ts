@@ -1,4 +1,6 @@
 import jsonLogic from 'json-logic-js';
+import { run } from '../data/expression.js';
+import { PATH, mappingProblems } from '../data/mapping.js';
 import { ValidationError } from '../engine/errors.js';
 import type { Condition, WorkflowEdge, WorkflowGraph, WorkflowNode } from './types.js';
 
@@ -73,6 +75,12 @@ export function validateGraph(graph: WorkflowGraph): void {
     }
     if (n.type === 'timer' && !(n.durationMs >= 0)) problems.push(`timer "${n.id}" needs durationMs >= 0`);
     if (n.type === 'service' && !n.handler) problems.push(`service "${n.id}" needs a handler`);
+    if ((n.type === 'task' || n.type === 'service') && n.mapping !== undefined) {
+      problems.push(...mappingProblems(`node "${n.id}" mapping`, n.mapping, { sources: null, reserved: ids }));
+    }
+    if (n.type === 'service' && n.input !== undefined) {
+      problems.push(...mappingProblems(`node "${n.id}" input`, n.input, { sources: null, input: true }));
+    }
   }
 
   // Every node must be reachable from the start node.
@@ -91,6 +99,10 @@ export function validateGraph(graph: WorkflowGraph): void {
   }
 
   problems.push(...exclusiveIntoJoinProblems(graph));
+  if (graph.projection !== undefined) {
+    if (!Array.isArray(graph.projection)) problems.push('projection must be a list of data paths');
+    else for (const p of graph.projection) if (typeof p !== 'string' || !PATH.test(p)) problems.push(`projection "${String(p)}" is not a data path`);
+  }
 
   if (problems.length) throw new ValidationError(`invalid workflow graph:\n- ${problems.join('\n- ')}`);
 }
@@ -157,12 +169,7 @@ export function node(graph: WorkflowGraph, id: string): WorkflowNode {
 /** Conditions are pure: JSON Logic over instance data, no I/O, no clock. */
 /** Value of a JSON Logic expression (computed fields); null when it cannot be evaluated. */
 export function compute(expression: unknown, data: Record<string, unknown>): unknown {
-  try {
-    const v = jsonLogic.apply(expression as never, data);
-    return typeof v === 'number' && !Number.isFinite(v) ? null : (v ?? null);
-  } catch {
-    return null;
-  }
+  return run(expression, data);
 }
 
 export function evaluate(condition: Condition, data: Record<string, unknown>): boolean {
