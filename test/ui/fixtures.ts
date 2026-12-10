@@ -97,21 +97,4 @@ export const sampleRequest = {
 };
 
 /** Scenario E: an extension component built by the internal team, with a full manifest. */
-export const boqManifest: ComponentManifest = {
-  key: 'ext.boq_calculator',
-  version: '1.0.0',
-  name: { th: 'คำนวณ BOQ', en: 'BOQ calculator' },
-  kind: 'ui',
-  category: 'extension',
-  binds: ['number'],
-  configSchema: { type: 'object', properties: { pricePerMetre: { type: 'number', minimum: 0 } }, additionalProperties: false },
-  outputSchema: { type: 'number', minimum: 0 },
-  validation: { rules: ['number', 'min'] },
-  permissions: { requires: ['field.read', 'field.write'], dataClassMax: 'internal' },
-  compatibility: { platform: '>=1.0 <2.0', renderer: '>=1.0', devices: ['desktop'] },
-  lifecycle: { status: 'published', deprecatedAt: null, replacement: null },
-  errors: [],
-  security: { network: [], secrets: [], sandbox: 'first-party' },
-  events: ['change', 'validate'],
-  examples: { config: { pricePerMetre: 120 }, valid: [0, 1250.5], invalid: [-1, '1250'] },
-};
+export { boqCalculator as boqManifest } from '../../src/ui/extensions.js';

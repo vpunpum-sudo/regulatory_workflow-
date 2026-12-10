@@ -273,3 +273,25 @@
   - `scripts/ai-e2e.ts` ผ่าน
 - การตัดสินใจที่รอ: การรัน Golden Set กับโมเดลจริง ซึ่งต้องใช้ API Key และส่งข้อมูลสังเคราะห์ออกนอกเครื่อง
 - จุดเริ่มงานถัดไป: งานที่ 7: Gate (Scenario D, E)
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 26)
+- Phase / งาน: Phase 5 งานที่ 7: Gate (Scenario D, E)
+- สิ่งที่ทำ:
+  - การลงทะเบียน Component ผ่านการอนุมัติ:
+    - `src/design/components.ts` และ Migration `017_components.sql`
+    - Contract Test ใน Sandbox
+    - เมื่ออนุมัติ ระบบรัน Regression ของทุก Workflow
+  - เพิ่ม `ext.boq_calculator` ใน Build (`src/ui/extensions.ts`) และตัวแสดงผล
+  - เพิ่ม Role `ai_service` ซึ่งอ่านได้อย่างเดียว (AT-26) และผู้ใช้ Dev `ai.assistant`
+  - เพิ่มข้อ D01 ใน Golden Set
+  - เพิ่ม `scripts/phase5-gate-e2e.ts` และ `docs/PHASE-5-GATE.md`
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 237/237 ผ่าน
+  - `scripts/ai-eval.ts` 33/33 ผ่าน
+  - `scripts/phase5-gate-e2e.ts` ผ่าน 9 ขั้น
+- หมายเหตุ: Realm ของ Keycloak มี Role และผู้ใช้เพิ่ม เครื่องที่มีฐาน Keycloak เดิมต้องลบฐาน `keycloak` แล้วเริ่ม Container ใหม่จึงจะ Import Realm อีกครั้ง
+- การตัดสินใจที่รอ:
+  - ผู้ใช้อนุมัติปิด Phase 5
+  - การรัน Golden Set กับโมเดลจริง
+- จุดเริ่มงานถัดไป: Phase 6 เมื่อได้รับอนุมัติ

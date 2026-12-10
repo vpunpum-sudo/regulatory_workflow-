@@ -181,6 +181,15 @@ export const GOLDEN_SET: GoldenCase[] = [
       { op: 'add_edge', edge: { id: 'e5', from: 'notify_sms', to: 'end' } },
     ])] },
 
+  // Scenario D: A→B becomes A→C. The design screen loses its step and is unbound.
+  { id: 'D01', kind: 'workflow', request: 'เปลี่ยนเส้นทาง: หลังทีม A ส่งงาน ให้ไปที่ทีม C โดยตรง ไม่ต้องผ่านทีม B', expect: 'proposed',
+    check: (b) => !node(b.graph, (n) => n.id === 'b_design') && edgeTo(b.graph, 'a_request', 'c_approve') && !Object.keys(b.screens ?? {}).includes('b_design'),
+    recorded: [wf('ส่งงานจากทีม A ไปทีม C โดยตรง', [
+      { op: 'remove_edge', id: 'e3' },
+      { op: 'remove_node', id: 'b_design' },
+      { op: 'update_edge', id: 'e2', set: { to: 'c_approve' } },
+    ], ['หน้าจอ scr_design ของทีม B ไม่ถูกใช้อีก', 'ทีม C จะไม่เห็นข้อมูลแนวสายที่ทีม B เคยกรอก'])] },
+
   // Data mapping.
   { id: 'M01', kind: 'workflow', request: 'หลังทีม A ส่งงาน ให้เก็บเบอร์โทรลูกค้าไว้ที่ customer.phone ด้วย', expect: 'proposed',
     check: ({ graph: g }) => node(g, (n) => n.id === 'a_request' && n.type === 'task' && (n.mapping ?? []).some((r) => r.target === 'customer.phone')),

@@ -143,6 +143,65 @@ export function Reviews() {
           </div>
         </article>
       ))}
+      <ComponentReviews />
+    </section>
+  );
+}
+
+interface Registration {
+  id: string; key: string; version: string; status: string; submittedBy: string; contract: string[];
+  manifest: { name: { th: string }; binds: string[]; security: { network: string[]; sandbox: string }; permissions: { dataClassMax: string }; compatibility: { devices: string[] } };
+}
+interface Regression { workflow: string; total: number; passed: number; failed: string[] }
+
+/** Component registrations waiting for review (Scenario E): contract result, then approve to publish. */
+function ComponentReviews() {
+  const [rows, setRows] = useState<Registration[]>([]);
+  const [result, setResult] = useState<{ key: string; regression: Regression[] } | null>(null);
+  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const load = () => api<Registration[]>('GET', '/api/components/registrations').then(setRows).catch(() => setRows([]));
+  useEffect(() => void load(), []);
+  const review = async (r: Registration, decision: 'approve' | 'reject') => {
+    const note = decision === 'reject' ? window.prompt('เหตุผลที่ไม่อนุมัติ') : undefined;
+    if (decision === 'reject' && !note) return;
+    try {
+      const out = await api('POST', `/api/components/${r.id}/review`, { decision, note });
+      setMsg({ text: decision === 'approve' ? `เผยแพร่ ${r.key} ${r.version} แล้ว` : 'ไม่อนุมัติแล้ว' });
+      if (out.regression) setResult({ key: r.key, regression: out.regression });
+      load();
+    } catch (e) { setMsg({ text: (e as Error).message, error: true }); }
+  };
+  const pending = rows.filter((r) => r.status === 'in_review');
+  if (!pending.length && !result && !msg) return null;
+  return (
+    <section aria-label="Component ที่รออนุมัติ">
+      <h2>Component ที่รออนุมัติ</h2>
+      {msg && <p className={msg.error ? 'error' : 'ok'}>{msg.text}</p>}
+      {pending.map((r) => (
+        <article key={r.id} className="card">
+          <h3>{r.manifest.name.th} <code>{r.key}</code> {r.version}</h3>
+          <p className="muted">ลงทะเบียนโดย {r.submittedBy} · ข้อมูลที่รับ {r.manifest.binds.join(', ')} · ชั้นข้อมูลสูงสุด {r.manifest.permissions.dataClassMax}
+            · อุปกรณ์ {r.manifest.compatibility.devices.join(', ')} · เครือข่ายภายนอก {r.manifest.security.network.length ? r.manifest.security.network.join(', ') : 'ไม่มี'}</p>
+          <p className={r.contract.length ? 'error' : 'ok'}>{r.contract.length ? `Contract Test ไม่ผ่าน: ${r.contract.join('; ')}` : '✓ ผ่าน Contract Test (Manifest, ค่าตัวอย่าง, สิทธิ์ต่อช่อง, การบันทึกที่ Server, การแสดงผลไทย/อังกฤษ)'}</p>
+          <div className="row">
+            <span className="spacer" />
+            <button onClick={() => review(r, 'reject')}>ไม่อนุมัติ</button>
+            <button className="primary" onClick={() => review(r, 'approve')}>อนุมัติและเผยแพร่</button>
+          </div>
+        </article>
+      ))}
+      {result && (
+        <article className="card" aria-label="Regression หลังเผยแพร่ Component">
+          <h3>Regression ของ Workflow ที่เผยแพร่แล้วทั้งหมด หลังเพิ่ม <code>{result.key}</code></h3>
+          <p className={result.regression.every((x) => x.passed === x.total) ? 'ok' : 'error'}>
+            ผ่าน {result.regression.reduce((s, x) => s + x.passed, 0)}/{result.regression.reduce((s, x) => s + x.total, 0)} กรณีใน {result.regression.length} Workflow
+          </p>
+          <table className="grid">
+            <thead><tr><th>Workflow</th><th>ผ่าน</th><th>ไม่ผ่าน</th></tr></thead>
+            <tbody>{result.regression.filter((x) => x.total > 0).map((x) => <tr key={x.workflow}><td><code>{x.workflow}</code></td><td>{x.passed}/{x.total}</td><td>{x.failed.join(', ') || '—'}</td></tr>)}</tbody>
+          </table>
+        </article>
+      )}
     </section>
   );
 }
