@@ -1,6 +1,6 @@
 # สรุป Gate ปิด Phase 5 (AI Assistant & Simulation)
 
-วันที่: 10 ธ.ค. 2569 · ผู้จัดทำ: Claude (AI) · สถานะ: **รอผู้ใช้อนุมัติ**
+วันที่: 10 ธ.ค. 2569 · ผู้จัดทำ: Claude (AI) · สถานะ: **อนุมัติแล้ว** (ผู้ใช้เลือก "ปิด Phase 5 แล้วเริ่ม Phase 6" เมื่อ 10 ธ.ค. 2569)
 อ้างอิงเกณฑ์: `docs/spec/DEVELOPMENT_PLAN.md`: "Scenario D, E ผ่าน, AI Proposal Validator ผ่าน Golden Set"
 
 ทั้งหมดอยู่ใน Dev/Test:
@@ -85,7 +85,7 @@
 | 3 | Release, Rollback, Instance Migration (AT-21, 22, 23) | #28 | `02-release-migration.md` |
 | 4 | Simulation Namespace และ Regression Suite | #29 | `03-simulation.md` |
 | 5–6 | AI Assistant, Validator Loop, Usage/Budget, Golden Set (AT-24, 26, 27) | #30 | `04-ai-assistant.md` |
-| 7 | การลงทะเบียน Component (Scenario E), ตัวตน AI Service, Gate | PR ของงานนี้ | เอกสารนี้ |
+| 7 | การลงทะเบียน Component (Scenario E), ตัวตน AI Service, Gate | #31 | เอกสารนี้ |
 
 ## 4. ยังไม่ได้ทำ / ข้อจำกัด
 | เรื่อง | ผลกระทบ | เสนอทำเมื่อ |
