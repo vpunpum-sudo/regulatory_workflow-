@@ -36,3 +36,6 @@
 - แจ้งเตือนทางอีเมลยังไม่เปิดใน Container (ยังไม่ได้เลือกบริการอีเมล)
 - Golden Set / AI จริง: `AI_PROVIDER` ค่าเริ่มต้น off ไม่เปิดจนกว่าจะอนุมัติ
 - ยังไม่ได้ทดสอบ build image ใน Cloudflare จริง (sandbox นี้ pull image จาก Docker Hub ไม่ได้ชั่วคราว) การ deploy ครั้งแรกคือการทดสอบนั้น
+
+## ตั้งค่า Workers Builds (ครั้งเดียว)
+Settings → Builds: Git repository = `vpunpum-sudo/regulatory_workflow-`, **Production branch = `main`**, Root directory = `/`, Build command ว่าง (ไฟล์ `wrangler.jsonc` รัน `npm run build:cloudflare` เอง), Deploy command = `npx wrangler deploy` ถ้า build ติดตั้งแค่ ~22 แพ็กเกจและฟ้องว่าหาไฟล์ static ไม่เจอ แปลว่ากำลัง build branch ผิด (ไม่ใช่ main)
