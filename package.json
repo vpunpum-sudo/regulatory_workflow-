@@ -11,8 +11,7 @@
     "web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "seed": "tsx scripts/dev-seed.ts",
-    "build:cloudflare": "VITE_AUTH_MODE=access npm run build:web",
-    "cf:dry-run": "wrangler deploy --dry-run --outdir /tmp/cf-out"
+    "build:cloudflare": "VITE_AUTH_MODE=access npm run build:web"
   },
   "repository": {
     "type": "git",
@@ -52,8 +51,7 @@
     "playwright": "^1.63.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2",
-    "wrangler": "^4.173.0"
+    "vite": "^8.4.2"
   },
   "type": "module",
   "private": true,
