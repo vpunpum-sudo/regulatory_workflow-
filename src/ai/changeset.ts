@@ -3,6 +3,8 @@ import { Ajv } from 'ajv';
 import { ValidationError } from '../engine/errors.js';
 import { validateGraph } from '../runtime/definition.js';
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from '../runtime/types.js';
+import type { DataType } from '../data/checks.js';
+import type { MappingRule } from '../data/mapping.js';
 
 /**
  * POC-3: the AI never edits a workflow directly. It returns a Change Set: a list of operations
@@ -45,7 +47,18 @@ export type ChangeOp =
   | { op: 'update_node'; id: string; set: Omit<NodeSpec, 'id'> | Partial<Omit<NodeSpec, 'id'>> }
   | { op: 'add_edge'; edge: EdgeSpec }
   | { op: 'remove_edge'; id: string }
-  | { op: 'update_edge'; id: string; set: Partial<Omit<EdgeSpec, 'id'>> };
+  | { op: 'update_edge'; id: string; set: Partial<Omit<EdgeSpec, 'id'>> }
+  | { op: 'add_mapping'; node: string; rule: MappingSpec }
+  | { op: 'remove_mapping'; node: string; target: string };
+
+/** Data mapping rule as the AI writes it: the JSON Logic expression is JSON text. */
+export interface MappingSpec {
+  target: string;
+  expr: string;
+  type?: DataType;
+  required?: boolean;
+  onConflict?: 'overwrite' | 'keep' | 'fail';
+}
 
 export interface ChangeSet {
   /** One-line summary for the reviewer, in the requester's language. */
@@ -73,6 +86,13 @@ const nodeProps = {
   outcome: { type: 'string' },
 };
 const edgeProps = { from: id, to: id, condition: { type: 'string' }, default: { type: 'boolean' } };
+const mappingProps = {
+  target: { type: 'string' },
+  expr: { type: 'string' },
+  type: { type: 'string', enum: ['string', 'number', 'integer', 'boolean', 'date', 'geojson-point', 'geojson-features', 'array', 'object'] },
+  required: { type: 'boolean' },
+  onConflict: { type: 'string', enum: ['overwrite', 'keep', 'fail'] },
+};
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 
 /**
@@ -92,6 +112,8 @@ export const changeSetSchema = obj(
           obj({ op: { type: 'string', const: 'add_edge' }, edge: obj({ id, ...edgeProps }, ['id', 'from', 'to']) }, ['op', 'edge']),
           obj({ op: { type: 'string', const: 'remove_edge' }, id }, ['op', 'id']),
           obj({ op: { type: 'string', const: 'update_edge' }, id, set: obj(edgeProps, []) }, ['op', 'id', 'set']),
+          obj({ op: { type: 'string', const: 'add_mapping' }, node: id, rule: obj(mappingProps, ['target', 'expr']) }, ['op', 'node', 'rule']),
+          obj({ op: { type: 'string', const: 'remove_mapping' }, node: id, target: { type: 'string' } }, ['op', 'node', 'target']),
         ],
       },
     },
@@ -108,7 +130,7 @@ export const changeSetSchema = obj(
 export function modelSchema(schema: unknown = changeSetSchema): unknown {
   if (Array.isArray(schema)) return schema.map((s) => modelSchema(s));
   if (schema && typeof schema === 'object') {
-    return Object.fromEntries(Object.entries(schema).filter(([k]) => k !== 'minimum').map(([k, v]) => [k, modelSchema(v)]));
+    return Object.fromEntries(Object.entries(schema).filter(([k]) => k !== 'minimum' && k !== 'maximum').map(([k, v]) => [k, modelSchema(v)]));
   }
   return schema;
 }
@@ -189,6 +211,28 @@ export function applyChangeSet(base: WorkflowGraph, cs: ChangeSet): WorkflowGrap
           if (condition !== undefined) edge.condition = toEdge({ id: op.id, from: edge.from, to: edge.to, condition }, problems, at).condition;
           g.edges[k] = edge;
         }
+        break;
+      }
+      case 'add_mapping':
+      case 'remove_mapping': {
+        const k = nIdx(op.node);
+        const n = g.nodes[k];
+        if (!n) { problems.push(`${at}: node "${op.node}" does not exist`); break; }
+        if (n.type !== 'task' && n.type !== 'service' && n.type !== 'wait') { problems.push(`${at}: node "${op.node}" is a ${n.type}; only task, service and wait steps carry mapping`); break; }
+        const rules = [...(n.mapping ?? [])];
+        if (op.op === 'remove_mapping') {
+          const i = rules.findIndex((r) => r.target === op.target);
+          if (i < 0) { problems.push(`${at}: node "${op.node}" has no mapping to "${op.target}"`); break; }
+          rules.splice(i, 1);
+        } else {
+          if (rules.some((r) => r.target === op.rule.target)) { problems.push(`${at}: node "${op.node}" already maps "${op.rule.target}"`); break; }
+          let expr: unknown;
+          try { expr = JSON.parse(op.rule.expr); } catch { problems.push(`${at}: expr is not valid JSON`); break; }
+          const { expr: _text, ...rest } = op.rule;
+          rules.push({ ...rest, expr } as MappingRule);
+        }
+        g.nodes[k] = { ...n, mapping: rules.length ? rules : undefined } as WorkflowNode;
+        if (!rules.length) delete (g.nodes[k] as { mapping?: unknown }).mapping;
         break;
       }
     }

@@ -3,12 +3,12 @@ import { api } from '../api';
 
 interface ImpactItem { severity: 'broken' | 'suggestion'; where: string; nodeId: string; screen?: string; path: string; message: string; candidates?: string[] }
 interface Report { changes: string[]; items: ImpactItem[]; screens: Array<{ nodeId: string; screen: string; status: string }>; upstream: Record<string, { before: string[]; after: string[] }> }
-interface Impact { kind: string; key: string; workflows: Array<{ key: string; report: Report }> }
+export interface Impact { kind: string; key: string; workflows: Array<{ key: string; report: Report }> }
 
 const STATUS_TH: Record<string, string> = { unchanged: 'ไม่กระทบ', affected: 'ได้รับผลกระทบ', added: 'เพิ่มใหม่', removed: 'ถูกนำออก' };
 
 /** Impact analysis of one change request: what breaks, what to add, which screens stay as they are, before/after. */
-function ImpactView({ impact }: { impact: Impact }) {
+export function ImpactView({ impact }: { impact: Impact }) {
   if (!impact.workflows.length) return <p className="muted">ยังไม่มี Workflow ที่เผยแพร่แล้วใช้หน้าจอนี้</p>;
   return (
     <section className="impact" aria-label="ผลกระทบ">

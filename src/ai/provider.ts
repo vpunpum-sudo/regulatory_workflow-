@@ -3,6 +3,8 @@
 export interface ProviderRequest {
   system: string;
   prompt: string;
+  /** Earlier turns of the same conversation (a repair after a rejected answer), oldest first. */
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   /** JSON Schema the answer must follow. */
   schema: Record<string, unknown>;
   maxTokens: number;

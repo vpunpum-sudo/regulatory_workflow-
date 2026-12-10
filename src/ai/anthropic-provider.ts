@@ -28,7 +28,7 @@ export class AnthropicProvider implements AiProvider {
         fallbacks: 'default',
         thinking: { type: 'adaptive' },
         system: req.system,
-        messages: [{ role: 'user', content: req.prompt }],
+        messages: [...(req.history ?? []), { role: 'user', content: req.prompt }],
         output_config: { format: { type: 'json_schema', schema: req.schema } },
       });
     } catch (err) {

@@ -254,3 +254,22 @@
   - `npm test` 223/223 ผ่าน
   - `scripts/sim-e2e.ts` ผ่าน
 - จุดเริ่มงานถัดไป: งานที่ 5–6 AI Assistant + Golden Set (Provider จำลอง)
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 25)
+- Phase / งาน: Phase 5 งานที่ 5–6: AI Assistant และ Golden Set (Provider จำลอง)
+- สิ่งที่ทำ:
+  - `src/ai/assistant.ts`: ข้อเสนอ, Validator Loop, Impact, Regression, นำไปใช้หรือไม่ใช้
+  - Change Set ของหน้าจอและ Mapping
+  - Prompt Template ที่มีเวอร์ชัน
+  - Provider จำลองและตัวเลือก `AI_PROVIDER`
+  - Golden Set 32 ข้อพร้อม Eval Harness
+  - Migration `016_ai.sql`
+  - แผง "ผู้ช่วย AI" ใน Builder และ Screen Designer
+  - แก้ Builder ให้ไม่ขึ้นสถานะยังไม่บันทึกตอนเปิดหน้า และให้ Canvas พอดีหลังโหลดใหม่
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 231/231 ผ่าน
+  - `scripts/ai-eval.ts` 32/32 ผ่าน
+  - `scripts/ai-e2e.ts` ผ่าน
+- การตัดสินใจที่รอ: การรัน Golden Set กับโมเดลจริง ซึ่งต้องใช้ API Key และส่งข้อมูลสังเคราะห์ออกนอกเครื่อง
+- จุดเริ่มงานถัดไป: งานที่ 7: Gate (Scenario D, E)

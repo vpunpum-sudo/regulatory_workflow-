@@ -7,7 +7,7 @@ import type { Db } from '../db/pool.js';
 import { NotFoundError, ValidationError } from '../engine/errors.js';
 import type { Principal } from '../iam/directory.js';
 import { Policy } from '../iam/policy.js';
-import type { ArtifactService, ScreenBody } from '../design/artifacts.js';
+import type { ArtifactService, ScreenBody, WorkflowBody } from '../design/artifacts.js';
 import { simCaseProblems, type SimCase, type SimReport, type Simulator } from './simulator.js';
 
 export interface CaseView { name: string; body: SimCase; updatedAt: string }
@@ -68,24 +68,39 @@ export class SimulationService {
    * of every published workflow that uses the screen, with this screen version in place.
    */
   async regression(p: Principal, versionId: string): Promise<SuiteResult[]> {
+    return this.suite(p, versionId, undefined, true);
+  }
+
+  /**
+   * The same suite against a candidate body that is not saved yet (an AI proposal). Results are
+   * returned but not stored: the draft has not changed.
+   */
+  async check(p: Principal, versionId: string, body: WorkflowBody | ScreenBody): Promise<SuiteResult[]> {
+    return this.suite(p, versionId, body, false);
+  }
+
+  private async suite(p: Principal, versionId: string, candidate: WorkflowBody | ScreenBody | undefined, store: boolean): Promise<SuiteResult[]> {
     const v = await this.artifacts.get(versionId);
     await this.policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
     const targets = v.kind === 'workflow'
       ? [{ id: v.id, key: v.key }]
       : await this.artifacts.publishedWorkflowVersions(v.key);
-    const override = v.kind === 'screen' ? { key: v.key, body: v.body as ScreenBody, version: v.version } : undefined;
+    const override = v.kind === 'screen' ? { key: v.key, body: (candidate ?? v.body) as ScreenBody, version: v.version } : undefined;
+    const workflowBody = v.kind === 'workflow' ? (candidate as WorkflowBody | undefined) : undefined;
     const out: SuiteResult[] = [];
     for (const t of targets) {
       const cases = await this.db.query<{ id: string; body: SimCase }>(
         `SELECT c.id, c.body FROM design.sim_cases c JOIN design.artifacts a ON a.id = c.workflow_artifact_id
           WHERE a.kind = 'workflow' AND a.key = $1 ORDER BY c.name`, [t.key]);
-      const input = await this.artifacts.simulationInput(t.id, override);
+      const input = await this.artifacts.simulationInput(t.id, override, workflowBody);
       const results: SuiteResult['results'] = [];
       for (const c of cases.rows) {
         const report = await this.sim.run(input.key, input.graph, input.screens, c.body);
         results.push({ case: c.body.name, passed: report.passed, report });
-        await this.db.query('INSERT INTO design.sim_runs (case_id, version_id, passed, report, ran_by) VALUES ($1, $2, $3, $4, $5)',
-          [c.id, versionId, report.passed, JSON.stringify(report), p.userId]);
+        if (store) {
+          await this.db.query('INSERT INTO design.sim_runs (case_id, version_id, passed, report, ran_by) VALUES ($1, $2, $3, $4, $5)',
+            [c.id, versionId, report.passed, JSON.stringify(report), p.userId]);
+        }
       }
       out.push({ workflow: t.key, versionId: t.id, total: results.length, passed: results.filter((r) => r.passed).length, results });
     }

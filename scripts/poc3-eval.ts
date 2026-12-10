@@ -18,7 +18,10 @@ const edgeTo = (g: WorkflowGraph, from: string, to: string) => g.edges.some((e) 
 const reaches = (g: WorkflowGraph, from: string, to: string) => {
   const seen = new Set([from]);
   const stack = [from];
-  while (stack.length) for (const e of g.edges.filter((x) => x.from === stack.pop())) if (!seen.has(e.to)) { seen.add(e.to); stack.push(e.to); }
+  while (stack.length) {
+    const at = stack.pop();
+    for (const e of g.edges) if (e.from === at && !seen.has(e.to)) { seen.add(e.to); stack.push(e.to); }
+  }
   return seen.has(to);
 };
 const types = (g: WorkflowGraph, t: string) => g.nodes.filter((n) => n.type === t).length;

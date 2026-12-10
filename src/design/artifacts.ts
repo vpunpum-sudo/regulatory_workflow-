@@ -189,7 +189,15 @@ export class ArtifactService {
 
   /** Design-time validation with the same rules the runtime and the AI path use. */
   async validate(versionId: string): Promise<string[]> {
-    const v = await this.get(versionId);
+    return this.validateView(await this.get(versionId));
+  }
+
+  /** Validation of a version with a candidate body in place (used for AI proposals before they touch the draft). */
+  async validateBody(versionId: string, body: WorkflowBody | ScreenBody): Promise<string[]> {
+    return this.validateView({ ...(await this.get(versionId)), body });
+  }
+
+  private async validateView(v: VersionView): Promise<string[]> {
     try {
       if (v.kind === 'workflow') {
         const body = v.body as WorkflowBody;
@@ -228,8 +236,11 @@ export class ArtifactService {
   }
 
   /** Submits a valid draft for review; content is frozen while in review. */
-  async submit(p: Principal, versionId: string, title: string, source: 'human' | 'ai' = 'human'): Promise<string> {
+  async submit(p: Principal, versionId: string, title: string, source?: 'human' | 'ai'): Promise<string> {
     const v = await this.get(versionId);
+    // A draft that took an AI proposal is reviewed as AI-assisted, whatever the caller says.
+    const assisted = await this.db.query(`SELECT 1 FROM design.ai_proposals WHERE version_id = $1 AND status = 'applied' LIMIT 1`, [versionId]);
+    source = assisted.rowCount ? 'ai' : (source ?? 'human');
     await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
     const problems = await this.validate(versionId);
     if (problems.length) throw new ValidationError(`cannot submit an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
@@ -347,9 +358,10 @@ export class ArtifactService {
    * latest published version; a screen is compared, inside every published workflow that uses it,
    * with the screen version those workflows use now.
    */
-  async impact(p: Principal, versionId: string): Promise<{ kind: ArtifactKind; key: string; workflows: Array<{ key: string; report: ImpactReport }> }> {
-    const v = await this.get(versionId);
-    await this.policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
+  async impact(p: Principal, versionId: string, bodyOverride?: WorkflowBody | ScreenBody): Promise<{ kind: ArtifactKind; key: string; workflows: Array<{ key: string; report: ImpactReport }> }> {
+    const stored = await this.get(versionId);
+    await this.policy.enforce(p, 'workflow.read', { type: stored.kind, id: stored.key });
+    const v = bodyOverride ? { ...stored, body: bodyOverride } : stored;
     if (v.kind === 'workflow') {
       const prev = await this.db.query<{ body: WorkflowBody }>(
         `SELECT body FROM design.artifact_versions WHERE artifact_id = $1 AND status IN ('published', 'archived') AND version < $2
@@ -408,10 +420,10 @@ export class ArtifactService {
    * What a simulation of a workflow version runs: its graph (with dictionary types) and its screens
    * (the published ones, or `screenOverride` for a screen key whose draft is being tested).
    */
-  async simulationInput(workflowVersionId: string, screenOverride?: { key: string; body: ScreenBody; version: number }) {
+  async simulationInput(workflowVersionId: string, screenOverride?: { key: string; body: ScreenBody; version: number }, bodyOverride?: WorkflowBody) {
     const v = await this.get(workflowVersionId);
     if (v.kind !== 'workflow') throw new ValidationError('only a workflow can be simulated');
-    const body = v.body as WorkflowBody;
+    const body = bodyOverride ?? (v.body as WorkflowBody);
     const screens = new Map<string, ScreenDefinition>();
     for (const [nodeId, key] of Object.entries(body.screens ?? {})) {
       if (screenOverride?.key === key) { screens.set(nodeId, { ...screenOverride.body, key, version: screenOverride.version }); continue; }
