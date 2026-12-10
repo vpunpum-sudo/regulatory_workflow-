@@ -196,3 +196,17 @@
   - `npm test` 205/205 ผ่าน
   - `scripts/e2e.sh` ทั้งชุด (รวม `integration-e2e.ts`) ผ่าน
 - จุดเริ่มงานถัดไป: Webhook ขาเข้า (HMAC), Event Wait, Inbound API
+
+## 2026-12-10 — Claude (AI), project thread "Build Phase 2 workflow platform" (ต่อ 20)
+- Phase / งาน: Phase 4 งานที่ 4–6: Webhook ขาเข้า, Node รอเหตุการณ์, Inbound API, Scheduled Integration และ Gate
+- สิ่งที่ทำ:
+  - Migration `013_events.sql`
+  - `src/integration/inbound.ts` (HMAC, กันซ้ำ) และ `scheduler.ts`
+  - Node ชนิด `wait` ใน Runtime และ Builder
+  - ส่วนกำหนดการในหน้า "การเชื่อมต่อ"
+  - Gate `scripts/phase4-gate-e2e.ts` และ `docs/PHASE-4-GATE.md`
+- คำสั่งทดสอบที่รัน + ผลจริง:
+  - `npm run typecheck` และ `npm run build:web` ผ่าน
+  - `npm test` 209/209 ผ่าน
+  - `scripts/phase4-gate-e2e.ts` ผ่าน
+- จุดเริ่มงานถัดไป: รอผู้ใช้อนุมัติปิด Phase 4

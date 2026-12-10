@@ -59,7 +59,7 @@ export interface ChangeSet {
 
 const id = { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' };
 const nodeProps = {
-  type: { type: 'string', enum: ['start', 'end', 'task', 'service', 'timer', 'exclusive', 'parallel', 'join'] },
+  type: { type: 'string', enum: ['start', 'end', 'task', 'service', 'timer', 'wait', 'exclusive', 'parallel', 'join'] },
   label: { type: 'string' },
   assignee: { type: 'string' },
   slaMs: { type: 'integer', minimum: 1 },

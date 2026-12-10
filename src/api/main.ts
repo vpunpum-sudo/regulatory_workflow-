@@ -19,6 +19,7 @@ import { S3Store } from '../files/s3.js';
 import { IntegrationGateway } from '../integration/gateway.js';
 import { Keyring } from '../integration/secrets.js';
 import { IntegrationService } from '../integration/service.js';
+import { InboundWebhooks } from '../integration/inbound.js';
 
 const db = createPool();
 const backend = new PgExecutionBackend(db);
@@ -26,7 +27,8 @@ const registry = new ComponentRegistry();
 const data = new DataService(db);
 // Secrets: INTEGRATION_KEK (Dev/Test key, base64 32 bytes). Without it, secrets cannot be set or used.
 const keyring = Keyring.fromEnv();
-const integration = new IntegrationService(db, keyring, new IntegrationGateway(db, keyring));
+const gateway = new IntegrationGateway(db, keyring);
+const integration = new IntegrationService(db, keyring, gateway);
 const artifacts = new ArtifactService(db, backend, registry, data, integration);
 const screens = new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id), (ds) => data.options(ds));
 const inbox = new TaskInbox(db, backend, screens);
@@ -41,6 +43,7 @@ const server = createApi({
   artifacts,
   data,
   integration,
+  webhooks: new InboundWebhooks(db, backend, gateway),
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
 });
 const port = Number(process.env.PORT ?? 3001);

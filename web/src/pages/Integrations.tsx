@@ -9,6 +9,7 @@ import { api } from '../api';
 
 interface Connector { key: string; name: string; ownerTeam: string; config: any; rowVersion: number }
 interface Secret { key: string; ownerTeam: string; value: string; expiresAt: string | null }
+interface Schedule { key: string; name: string; ownerTeam: string; spec: any; enabled: boolean; nextRunAt: string; lastRunAt: string | null; lastResult: unknown; lastError: string | null }
 interface Host { host: string; note: string | null }
 interface Call { id: number; connector: string; operation: string; mode: string; method: string; url: string; request: unknown; status: number | null; response: unknown; error: string | null; durationMs: number; at: string; attempt: number | null; nodeId: string | null }
 
@@ -26,6 +27,8 @@ export function Integrations() {
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [calls, setCalls] = useState<Call[]>([]);
+  const [schedules, setSchedules] = useState<Schedule[]>([]);
+  const [sched, setSched] = useState({ key: '', name: '', ownerTeam: '', spec: JSON.stringify({ action: 'start', workflow: '', dailyAt: '08:00' }, null, 2) });
   const [roles, setRoles] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [form, setForm] = useState({ key: '', name: '', ownerTeam: '', config: JSON.stringify(example, null, 2), rowVersion: undefined as number | undefined });
@@ -35,11 +38,12 @@ export function Integrations() {
   const [result, setResult] = useState<{ ok: boolean; result?: unknown; error?: string } | null>(null);
 
   const load = useCallback(async () => {
-    const [c, s, h, l] = await Promise.all([
+    const [c, s, h, l, sc] = await Promise.all([
       api<Connector[]>('GET', '/api/integration/connectors'), api<Secret[]>('GET', '/api/integration/secrets'),
       api<Host[]>('GET', '/api/integration/egress'), api<Call[]>('GET', '/api/integration/calls'),
+      api<Schedule[]>('GET', '/api/integration/schedules'),
     ]);
-    setConnectors(c); setSecrets(s); setHosts(h); setCalls(l);
+    setConnectors(c); setSecrets(s); setHosts(h); setCalls(l); setSchedules(sc);
   }, []);
   useEffect(() => { load().catch((e) => setMsg({ text: e.message, error: true })); }, [load]);
   useEffect(() => {
@@ -48,6 +52,7 @@ export function Integrations() {
       const t = me.teams[0] ?? '';
       setForm((f) => ({ ...f, ownerTeam: f.ownerTeam || t }));
       setSecret((f) => ({ ...f, ownerTeam: f.ownerTeam || t }));
+      setSched((f) => ({ ...f, ownerTeam: f.ownerTeam || t }));
     }).catch(() => undefined);
   }, []);
 
@@ -64,6 +69,11 @@ export function Integrations() {
   const saveSecret = () => run(`บันทึก Secret ${secret.key} แล้ว (เก็บแบบเข้ารหัส)`, async () => {
     await api('PUT', `/api/integration/secrets/${encodeURIComponent(secret.key)}`, { value: secret.value, ownerTeam: secret.ownerTeam, expiresAt: secret.expiresAt || null });
     setSecret((s) => ({ ...s, key: '', value: '', expiresAt: '' }));
+  });
+  const saveSchedule = () => run(`บันทึกกำหนดการ ${sched.key} แล้ว`, async () => {
+    let spec: unknown;
+    try { spec = JSON.parse(sched.spec); } catch { throw new Error('กำหนดการไม่ใช่ JSON ที่ถูกต้อง'); }
+    await api('PUT', `/api/integration/schedules/${encodeURIComponent(sched.key)}`, { name: sched.name, ownerTeam: sched.ownerTeam, spec });
   });
   const addHost = () => run(`อนุญาต ${host.host} แล้ว`, async () => {
     await api('POST', '/api/integration/egress', { host: host.host, note: host.note || null });
@@ -145,6 +155,33 @@ export function Integrations() {
         <input aria-label="ทีมเจ้าของ Secret" placeholder="ทีมเจ้าของ" value={secret.ownerTeam} onChange={(e) => setSecret({ ...secret, ownerTeam: e.target.value })} />
         <input aria-label="วันหมดอายุของ Secret" type="date" value={secret.expiresAt} onChange={(e) => setSecret({ ...secret, expiresAt: e.target.value })} />
         <button className="primary" onClick={saveSecret}>บันทึก Secret</button>
+      </div>
+
+      <h3>กำหนดการ (Scheduled Integration)</h3>
+      <p className="muted small">เริ่ม Workflow หรือเรียก Connector ทุก N นาที (everyMinutes) หรือทุกวันตามเวลา (dailyAt, เวลาประเทศไทย)</p>
+      <table aria-label="รายการกำหนดการ">
+        <thead><tr><th>Key</th><th>ชื่อ</th><th>ทำอะไร</th><th>เมื่อไร</th><th>รอบถัดไป</th><th>ผลล่าสุด</th></tr></thead>
+        <tbody>
+          {schedules.map((x) => (
+            <tr key={x.key}>
+              <td><code>{x.key}</code></td><td>{x.name}</td>
+              <td>{x.spec.action === 'start' ? `เริ่ม ${x.spec.workflow}` : `เรียก ${x.spec.connector}.${x.spec.operation}`}</td>
+              <td>{x.spec.everyMinutes ? `ทุก ${x.spec.everyMinutes} นาที` : `ทุกวัน ${x.spec.dailyAt} น.`}{x.enabled ? '' : ' (ปิดอยู่)'}</td>
+              <td>{new Date(x.nextRunAt).toLocaleString('th-TH')}</td>
+              <td>{x.lastRunAt ? (x.lastError ? <span className="error">{x.lastError}</span> : <code>{JSON.stringify(x.lastResult)}</code>) : '—'}</td>
+            </tr>
+          ))}
+          {!schedules.length && <tr><td colSpan={6} className="muted">ยังไม่มีกำหนดการ</td></tr>}
+        </tbody>
+      </table>
+      <div className="card" aria-label="แก้ไขกำหนดการ">
+        <div className="row wrap">
+          <input aria-label="key ของกำหนดการ" placeholder="key เช่น nightly_sync" value={sched.key} onChange={(e) => setSched({ ...sched, key: e.target.value })} />
+          <input aria-label="ชื่อกำหนดการ" placeholder="ชื่อ" value={sched.name} onChange={(e) => setSched({ ...sched, name: e.target.value })} />
+          <input aria-label="ทีมเจ้าของกำหนดการ" placeholder="ทีมเจ้าของ" value={sched.ownerTeam} onChange={(e) => setSched({ ...sched, ownerTeam: e.target.value })} />
+        </div>
+        <textarea aria-label="กำหนดการ (JSON)" rows={5} className="mono" value={sched.spec} onChange={(e) => setSched({ ...sched, spec: e.target.value })} />
+        <button className="primary" onClick={saveSchedule}>บันทึกกำหนดการ</button>
       </div>
 
       <h3>Host ที่อนุญาตให้เรียก (Egress Allow-list)</h3>

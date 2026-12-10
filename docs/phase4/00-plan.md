@@ -12,7 +12,7 @@
 | 1 | Data Dictionary, Reference Data (มีช่วงวันที่มีผล), ผูกช่องหน้าจอกับพจนานุกรม | API Test + E2E `data-e2e.ts` |
 | 2 | Mapping Editor, Expression (JSON Logic + ฟังก์ชันแปลงชนิด), ตรวจชนิดตอนออกแบบ, Lineage, ประวัติค่า, Projection | Unit + API Test + E2E |
 | 3 | Integration Gateway: REST Connector, Auth (API Key/Basic/OAuth2 CC), Retry/Timeout, Egress Allow-list, Secret (Envelope Encryption, คีย์ Dev), Mock Fixture, Call Log ปกปิดข้อมูลลับ | Test กับ Mock Server ในเครื่อง |
-| 4 | Webhook ขาเข้า (HMAC), Event Wait, Inbound API เริ่ม Instance | API Test + E2E |
+| 4 | Webhook ขาเข้า (HMAC), Event Wait, Inbound API เริ่ม Instance | API Test + E2E | **เสร็จ**
 | 5 | Scheduled Integration | Test ด้วย Virtual Clock |
 | 6 | Gate: Scenario C (ลดรูป) รันกับ Mock API และ Test API | E2E ใน CI |
 

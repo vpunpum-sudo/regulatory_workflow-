@@ -12,6 +12,7 @@ import { Policy } from '../iam/policy.js';
 import { connectorProblems, type ConnectorConfig } from './config.js';
 import type { IntegrationGateway } from './gateway.js';
 import type { Keyring } from './secrets.js';
+import { nextRun, scheduleProblems, type ScheduleSpec } from './scheduler.js';
 
 const KEY = /^[a-z][a-z0-9_]{0,62}$/;
 const HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:\d{1,5})?$/;
@@ -53,10 +54,11 @@ export class IntegrationService {
         `SELECT c.id, c.row_version, t.key AS owner_team FROM integ.connectors c JOIN iam.teams t ON t.id = c.owner_team_id WHERE c.key = $1 FOR UPDATE OF c`, [key])).rows[0];
       if (cur) await this.policy.enforce(p, 'integration.manage', { type: 'connector', id: key, team: cur.owner_team });
       await this.policy.enforce(p, 'integration.manage', { type: 'connector', id: key, team: c.ownerTeam });
-      if (auth.secret) {
-        const s = (await tx.query(`SELECT t.key AS owner_team FROM integ.secrets s JOIN iam.teams t ON t.id = s.owner_team_id WHERE s.key = $1`, [auth.secret])).rows[0];
-        if (!s) throw new ValidationError(`secret "${auth.secret}" does not exist`);
-        if (s.owner_team !== c.ownerTeam) throw new ValidationError(`secret "${auth.secret}" belongs to ${s.owner_team}, not ${c.ownerTeam}`);
+      for (const name of [auth.secret, config.inbound?.secret]) {
+        if (!name) continue;
+        const s = (await tx.query(`SELECT t.key AS owner_team FROM integ.secrets s JOIN iam.teams t ON t.id = s.owner_team_id WHERE s.key = $1`, [name])).rows[0];
+        if (!s) throw new ValidationError(`secret "${name}" does not exist`);
+        if (s.owner_team !== c.ownerTeam) throw new ValidationError(`secret "${name}" belongs to ${s.owner_team}, not ${c.ownerTeam}`);
       }
       const team = await teamId(tx, c.ownerTeam);
       if (!cur) {
@@ -129,6 +131,48 @@ export class IntegrationService {
       await audit(tx, p, cur ? 'secret.rotate' : 'secret.create', 'secret', key, { expiresAt: expires });
     });
     return { key, value: '••••', expiresAt: expires };
+  }
+
+  // ------------------------------------------------------------ schedules
+
+  async schedules(p: Principal) {
+    await this.policy.enforce(p, 'integration.read', { type: 'schedule' });
+    const { rows } = await this.db.query(
+      `SELECT s.key, s.name, t.key AS owner_team, s.spec, s.enabled, s.next_run_at, s.last_run_at, s.last_result, s.last_error
+         FROM integ.schedules s JOIN iam.teams t ON t.id = s.owner_team_id ORDER BY s.key`);
+    return rows.map((r) => ({
+      key: r.key, name: r.name, ownerTeam: r.owner_team, spec: r.spec, enabled: r.enabled,
+      nextRunAt: r.next_run_at, lastRunAt: r.last_run_at, lastResult: r.last_result, lastError: r.last_error,
+    }));
+  }
+
+  async putSchedule(p: Principal, key: string, s: { name: string; ownerTeam: string; spec: unknown; enabled?: boolean }) {
+    if (!KEY.test(key)) throw new ValidationError('schedule key must be lower-case letters, digits and _');
+    if (typeof s.name !== 'string' || !s.name.trim()) throw new ValidationError('name is required');
+    const problems = scheduleProblems(s.spec);
+    if (problems.length) throw new ValidationError(`invalid schedule:\n- ${problems.join('\n- ')}`);
+    const spec = s.spec as ScheduleSpec;
+    return withTransaction(this.db, async (tx) => {
+      const cur = (await tx.query(`SELECT t.key AS owner_team FROM integ.schedules s JOIN iam.teams t ON t.id = s.owner_team_id WHERE s.key = $1 FOR UPDATE OF s`, [key])).rows[0];
+      if (cur) await this.policy.enforce(p, 'integration.manage', { type: 'schedule', id: key, team: cur.owner_team });
+      await this.policy.enforce(p, 'integration.manage', { type: 'schedule', id: key, team: s.ownerTeam });
+      if (spec.action === 'call') {
+        const c = (await tx.query(`SELECT c.config, t.key AS owner_team FROM integ.connectors c JOIN iam.teams t ON t.id = c.owner_team_id WHERE c.key = $1`, [spec.connector])).rows[0];
+        if (!c?.config.operations[spec.operation!]) throw new ValidationError(`connector operation "${spec.connector}.${spec.operation}" does not exist`);
+        if (c.owner_team !== s.ownerTeam) throw new ValidationError(`connector "${spec.connector}" belongs to ${c.owner_team}, not ${s.ownerTeam}`);
+      } else {
+        const w = await tx.query(`SELECT 1 FROM design.artifacts WHERE kind = 'workflow' AND key = $1`, [spec.workflow]);
+        if (!w.rowCount) throw new ValidationError(`workflow "${spec.workflow}" does not exist`);
+      }
+      const team = await teamId(tx, s.ownerTeam);
+      const next = nextRun(spec, new Date());
+      await tx.query(
+        `INSERT INTO integ.schedules (key, name, spec, owner_team_id, enabled, next_run_at, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (key) DO UPDATE SET name = $2, spec = $3, owner_team_id = $4, enabled = $5, next_run_at = $6, updated_by = $7, updated_at = now()`,
+        [key, s.name.trim(), JSON.stringify(spec), team, s.enabled !== false, next, p.userId]);
+      await audit(tx, p, cur ? 'schedule.update' : 'schedule.create', 'schedule', key, { spec, enabled: s.enabled !== false });
+      return { key, nextRunAt: next };
+    });
   }
 
   // ------------------------------------------------------------ egress allow-list

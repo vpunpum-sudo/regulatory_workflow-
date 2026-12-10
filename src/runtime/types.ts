@@ -45,6 +45,21 @@ export interface ServiceNode {
   mapping?: MappingRule[];
 }
 
+/**
+ * Waits for an external event (Phase 4): continues when an event named `event` arrives whose
+ * correlation key equals `correlate` evaluated on the instance data. The event's payload is
+ * stored under the node id. Events that arrive while nothing waits are not kept.
+ */
+export interface WaitNode {
+  id: string;
+  type: 'wait';
+  label?: string;
+  event: string;
+  correlate: Condition | string;
+  /** Values written into instance data once the event's payload is stored. */
+  mapping?: MappingRule[];
+}
+
 /** Durable wait. */
 export interface TimerNode { id: string; type: 'timer'; durationMs: number }
 
@@ -62,7 +77,7 @@ export interface ParallelNode { id: string; type: 'parallel' }
 export interface JoinNode { id: string; type: 'join'; policy: 'all' | 'n_of_m'; n?: number }
 
 export type WorkflowNode =
-  | StartNode | EndNode | TaskNode | ServiceNode | TimerNode | ExclusiveNode | ParallelNode | JoinNode;
+  | StartNode | EndNode | TaskNode | ServiceNode | TimerNode | WaitNode | ExclusiveNode | ParallelNode | JoinNode;
 
 export interface WorkflowEdge {
   id: string;

@@ -3,6 +3,7 @@ import { withTransaction } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError, pgCode } from '../engine/errors.js';
 import { onceForKey } from '../engine/idempotency.js';
 import { MappingError, applyMapping, buildInput, getPath } from '../data/mapping.js';
+import { run } from '../data/expression.js';
 import type { ExecutionBackend, ExecutionWorker, HandlerRegistry, ServiceHandler } from './backend.js';
 import { BusinessCalendar, THAI_OFFICE_HOURS } from './calendar.js';
 import { systemClock, type Clock } from './clock.js';
@@ -151,6 +152,30 @@ export class PgExecutionBackend implements ExecutionBackend {
     );
   }
 
+  async deliverEvent(event: string, key: string, payload: Record<string, unknown>, actor: string, opts: CommandOptions = {}): Promise<string[]> {
+    return withTransaction(this.db, (tx) =>
+      onceForKey(tx, opts.idempotencyKey, 'rt.deliverEvent', { event, key, payload }, async () => {
+        const waits = await tx.query<{ token_id: string; instance_id: string; node_id: string }>(
+          `SELECT w.token_id, w.instance_id, w.node_id FROM rt.event_waits w JOIN rt.tokens t ON t.id = w.token_id
+            WHERE w.event = $1 AND w.correlation_key = $2 AND t.status = 'waiting' ORDER BY w.instance_id, w.created_at`,
+          [event, key],
+        );
+        const delivered: string[] = [];
+        for (const w of waits.rows) {
+          const inst = await this.lock(tx, w.instance_id);
+          if (inst.status !== 'running') continue; // suspended instances keep waiting
+          const gone = await tx.query('DELETE FROM rt.event_waits WHERE token_id = $1 RETURNING 1', [w.token_id]);
+          if (!gone.rowCount) continue;
+          await this.event(tx, inst.id, 'event.received', w.node_id, actor, { event, key });
+          await this.setData(tx, inst, w.node_id, payload, actor);
+          await this.leave(tx, inst, await this.token(tx, w.token_id), nodeOf(inst.graph, w.node_id), actor);
+          delivered.push(inst.id);
+        }
+        return delivered;
+      }),
+    );
+  }
+
   async cancel(instanceId: string, actor: string, reason: string) {
     return withTransaction(this.db, async (tx) => {
       const inst = await this.lock(tx, instanceId);
@@ -231,7 +256,7 @@ export class PgExecutionBackend implements ExecutionBackend {
   async setData(tx: Tx, inst: LockedInstance, nodeId: string, output: Record<string, unknown>, actor = 'system') {
     inst.data = { ...inst.data, [nodeId]: output };
     const n = inst.graph.nodes.find((x) => x.id === nodeId);
-    const rules = n && (n.type === 'task' || n.type === 'service') ? n.mapping : undefined;
+    const rules = n && (n.type === 'task' || n.type === 'service' || n.type === 'wait') ? n.mapping : undefined;
     if (rules?.length) {
       const { data, writes } = applyMapping(rules, inst.data);
       inst.data = data;
@@ -369,6 +394,15 @@ export class PgExecutionBackend implements ExecutionBackend {
         await tx.query(`UPDATE rt.tokens SET status = 'waiting' WHERE id = $1`, [token.id]);
         await this.job(tx, inst.id, token.id, null, n.id, 'timer', at, 1);
         await this.event(tx, inst.id, 'timer.scheduled', n.id, actor, { dueAt: at.toISOString() });
+        return;
+      }
+      case 'wait': {
+        const key = run(n.correlate, inst.data);
+        if (key === null || typeof key === 'object') throw new ValidationError(`wait "${n.id}": correlation key is missing`);
+        await tx.query(`UPDATE rt.tokens SET status = 'waiting' WHERE id = $1`, [token.id]);
+        await tx.query('INSERT INTO rt.event_waits (token_id, instance_id, node_id, event, correlation_key) VALUES ($1, $2, $3, $4, $5)',
+          [token.id, inst.id, n.id, n.event, String(key)]);
+        await this.event(tx, inst.id, 'event.waiting', n.id, actor, { event: n.event, key: String(key) });
         return;
       }
       case 'exclusive':
