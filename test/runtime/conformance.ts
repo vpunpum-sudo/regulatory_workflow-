@@ -220,15 +220,17 @@ export function conformance(name: string, h: () => Harness) {
       assert.equal((await backend.listTasks(inst.id)).filter((t) => t.nodeId === 'next').length, 1);
     });
 
-    test('duplicate concurrent completions of one task: exactly one succeeds', async () => {
+    test('AT-15: two users complete one task 50 times at once: exactly one succeeds, no duplicate events', async () => {
       const { backend } = h();
       const { definitionId } = await backend.publish(key('dup'), sequentialGraph);
       const inst = await backend.start(definitionId, {}, 'alice');
       const t = await openTask(backend, inst.id, 'a_submit');
-      const results = await Promise.allSettled(Array.from({ length: 20 }, () => backend.completeTask(t.id, 'alice', {})));
+      const results = await Promise.allSettled(Array.from({ length: 50 }, (_, i) => backend.completeTask(t.id, i % 2 ? 'alice' : 'amy', { attempt: i })));
       assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
-      for (const r of results) if (r.status === 'rejected') assert.ok(r.reason instanceof ConflictError);
+      for (const r of results) if (r.status === 'rejected') assert.ok(r.reason instanceof ConflictError, String(r.reason));
       assert.equal((await backend.listTasks(inst.id)).filter((x) => x.nodeId === 'b_process').length, 1);
+      const events = await backend.history(inst.id);
+      assert.equal(events.filter((e) => e.type === 'task.completed' && e.data.taskId === t.id).length, 1);
     });
 
     test('idempotency key: a retried start returns the same instance', async () => {

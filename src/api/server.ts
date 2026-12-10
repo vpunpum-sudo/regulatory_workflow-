@@ -369,6 +369,7 @@ export function createApi(deps: ApiDeps): Server {
       const [status, code] =
         err instanceof AuthenticationError || err instanceof SignatureError ? [401, 'unauthenticated']
           : err instanceof ForbiddenError ? [403, 'forbidden']
+            : err instanceof SubmissionRejected && err.errors.some((e) => e.code === 'forbidden') ? [403, 'forbidden']
             : err instanceof NotFoundError ? [404, 'not_found']
               : err instanceof ConflictError ? [409, 'conflict']
                 : err instanceof SubmissionRejected ? [422, 'submission_rejected']
