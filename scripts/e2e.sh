@@ -9,6 +9,8 @@ mkdir -p "$out" "$logs"
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; }
 trap cleanup EXIT
+# Key-encryption key for connector secrets: a fresh random Dev/Test key per run, never a real one.
+export INTEGRATION_KEK="${INTEGRATION_KEK:-$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))")}"
 
 npm run -s api > "$logs/api.log" 2>&1 & pids+=($!)
 METRICS_PORT=${METRICS_PORT:-9464} npm run -s worker > "$logs/worker.log" 2>&1 & pids+=($!)
@@ -25,3 +27,4 @@ npx tsx scripts/scenarios-e2e.ts "$out"
 npx tsx scripts/designer-e2e.ts "$out"
 npx tsx scripts/data-e2e.ts "$out"
 npx tsx scripts/mapping-e2e.ts "$out"
+npx tsx scripts/integration-e2e.ts "$out"

@@ -2,6 +2,7 @@
  * API process (Dev/Test): `npm run api`. Uses the Keycloak realm from docker compose by default.
  *   OIDC_ISSUER   default http://localhost:8080/realms/workflow-dev
  *   PORT          default 3001 (listens on 127.0.0.1 only)
+ *   INTEGRATION_KEK   key-encryption key for connector secrets (Dev/Test only, base64 32 bytes)
  *   S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY   object storage (defaults: Dev/Test SeaweedFS)
  */
 import { createPool } from '../db/pool.js';
@@ -15,12 +16,18 @@ import { TaskInbox } from '../work/inbox.js';
 import { createApi } from './server.js';
 import { FileService } from '../files/service.js';
 import { S3Store } from '../files/s3.js';
+import { IntegrationGateway } from '../integration/gateway.js';
+import { Keyring } from '../integration/secrets.js';
+import { IntegrationService } from '../integration/service.js';
 
 const db = createPool();
 const backend = new PgExecutionBackend(db);
 const registry = new ComponentRegistry();
 const data = new DataService(db);
-const artifacts = new ArtifactService(db, backend, registry, data);
+// Secrets: INTEGRATION_KEK (Dev/Test key, base64 32 bytes). Without it, secrets cannot be set or used.
+const keyring = Keyring.fromEnv();
+const integration = new IntegrationService(db, keyring, new IntegrationGateway(db, keyring));
+const artifacts = new ArtifactService(db, backend, registry, data, integration);
 const screens = new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id), (ds) => data.options(ds));
 const inbox = new TaskInbox(db, backend, screens);
 // Attachments: S3-compatible storage (SeaweedFS in Dev/Test; S3_* variables, see .env.example).
@@ -33,6 +40,7 @@ const server = createApi({
   files: new FileService(db, store, inbox),
   artifacts,
   data,
+  integration,
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
 });
 const port = Number(process.env.PORT ?? 3001);
