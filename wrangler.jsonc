@@ -1,0 +1,31 @@
+{
+  // Cloudflare Worker "regulatory-workflow": web app (static assets), /api to a container, cron to keep background work running.
+  // Per-installation settings are set in the dashboard (Variables and Secrets), never in this file.
+  "$schema": "https://workers.cloudflare.com/wrangler-config-schema.json",
+  "name": "regulatory-workflow",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-08-04",
+  "build": { "command": "npm run build:cloudflare" },
+  "assets": {
+    "directory": "./dist/web",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "containers": [
+    {
+      "class_name": "Api",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile" } }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "API", "class_name": "Api" }] },
+  "exports": { "Api": { "type": "durable-object", "storage": "sqlite" } },
+  "triggers": { "crons": ["* * * * *"] },
+  "observability": { "enabled": true },
+  // Not set here (no real values in the repository):
+  //   secrets:   DATABASE_URL, S3_ACCESS_KEY, S3_SECRET_KEY (R2 API token), INTEGRATION_KEK (optional)
+  //   variables: ACCESS_TEAM_DOMAIN (https://<team>.cloudflareaccess.com), ACCESS_AUD, BOOTSTRAP_ADMINS,
+  //              S3_ENDPOINT (https://<account>.r2.cloudflarestorage.com), S3_BUCKET, S3_REGION=auto
+  // Without them every /api call answers 503.
+  "vars": {}
+}

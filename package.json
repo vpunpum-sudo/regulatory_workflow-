@@ -10,7 +10,8 @@
     "api": "tsx src/api/main.ts",
     "web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
-    "seed": "tsx scripts/dev-seed.ts"
+    "seed": "tsx scripts/dev-seed.ts",
+    "build:cloudflare": "VITE_AUTH_MODE=access npm run build:web"
   },
   "repository": {
     "type": "git",
