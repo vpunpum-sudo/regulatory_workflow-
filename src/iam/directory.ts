@@ -6,7 +6,8 @@ import { AuthenticationError, type IdentityClaims } from './oidc.js';
  * the IdP decides groups and roles, the platform keeps a local copy for joins and audit.
  */
 
-export const ROLES = ['platform_admin', 'workflow_designer', 'change_approver', 'task_worker'] as const;
+/** ai_service: the AI Service's own identity. It may read designs, never edit or publish them (AT-26). */
+export const ROLES = ['platform_admin', 'workflow_designer', 'change_approver', 'task_worker', 'ai_service'] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface Principal {

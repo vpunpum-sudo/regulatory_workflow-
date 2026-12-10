@@ -35,6 +35,8 @@ const PRIVILEGED = new Set<Action>(['workflow.publish', 'task.reassign', 'iam.ma
 
 export function decide(p: Principal, action: Action, r: Resource): Decision {
   const has = (role: Parameters<Principal['roles']['has']>[0]) => p.roles.has(role);
+  // The AI Service identity proposes; it never changes or publishes anything, whatever else it holds.
+  if (has('ai_service') && action !== 'workflow.read') return { allow: false, reason: 'ai_service identity may only read' };
   if (has('platform_admin') && action !== 'workflow.publish') return { allow: true, reason: 'platform_admin' };
   switch (action) {
     case 'workflow.read':

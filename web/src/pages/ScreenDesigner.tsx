@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiPanel } from './AiPanel';
 import { api, ApiError } from '../api';
 import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
-import { ComponentRegistry } from '../../../src/ui/registry';
+import { ComponentRegistry, type ComponentManifest } from '../../../src/ui/registry';
 import { project } from '../../../src/ui/screen';
 import { moveField, newField, rebuildSchema, renameField, type ScreenBody } from '../../../src/ui/designer';
 import type { Device, FieldAccess, FieldDef } from '../../../src/ui/types';
@@ -16,6 +16,7 @@ interface Version { id: string; kind: string; key: string; version: number; stat
 interface DictEntry { key: string; labelTh: string; labelEn: string | null; dataType: string; classification: string }
 interface ExternalField { screen: string; path: string; component: string; label: { th: string; en?: string }; config?: Record<string, unknown>; dictionaryKey?: string; schema: Record<string, unknown> }
 
+// Core components ship with the app; published extension components (Scenario E) are added from the API.
 const registry = new ComponentRegistry();
 const DEVICE_WIDTH: Record<Device, number> = { desktop: 1240, tablet: 820, mobile: 380 };
 const DEVICE_TH: Record<Device, string> = { desktop: 'คอมพิวเตอร์', tablet: 'แท็บเล็ต', mobile: 'มือถือ' };
@@ -37,6 +38,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [, setPaletteSize] = useState(0);
   const [me, setMe] = useState('');
   // The frame keeps the device's real width (container queries pick the layout) and is zoomed to fit.
   const previewRef = useRef<HTMLElement>(null);
@@ -66,6 +68,10 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     api<ExternalField[]>('GET', '/api/screen-fields').then(setAvailable).catch(() => setAvailable([]));
     api<DictEntry[]>('GET', '/api/data/fields').then(setDictionary).catch(() => setDictionary([]));
     api<{ key: string; name: string }[]>('GET', '/api/data/datasets').then(setDatasets).catch(() => setDatasets([]));
+    api<ComponentManifest[]>('GET', '/api/components').then((list) => {
+      for (const m of list) if (!registry.get(m.key)) registry.register(m);
+      setPaletteSize(registry.palette().length);
+    }).catch(() => undefined);
   }, []);
 
   const editable = v?.status === 'draft' && v.lock?.username === me;

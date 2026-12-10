@@ -17,6 +17,7 @@ import { SignatureError, type InboundWebhooks } from '../integration/inbound.js'
 import type { MigrationService } from '../design/migration.js';
 import type { SimulationService } from '../sim/service.js';
 import type { AiAssistant } from '../ai/assistant.js';
+import type { ComponentService } from '../design/components.js';
 import type { DataService } from '../data/service.js';
 
 /**
@@ -39,6 +40,8 @@ export interface ApiDeps {
   webhooks?: InboundWebhooks;
   migrations?: MigrationService;
   simulation?: SimulationService;
+  /** Component registration (Scenario E). */
+  components?: ComponentService;
   /** AI Assistant; without it the /api/ai routes answer 404 and manual editing is unaffected. */
   assistant?: AiAssistant;
   /** How long a verified token's principal is reused before claims are synced again. */
@@ -300,6 +303,19 @@ export function createApi(deps: ApiDeps): Server {
     route('POST', '/api/versions/:id/simulate', async ({ p, params, body }) => sims.run(p, params.id!, obj(body, 'case') as never));
     route('POST', '/api/versions/:id/regression', async ({ p, params }) => sims.regression(p, params.id!));
     route('GET', '/api/versions/:id/regression', async ({ p, params }) => sims.latest(p, params.id!));
+  }
+
+  const comps = deps.components;
+  if (comps) {
+    // Manifests are not secret: every signed-in user's renderer needs them (devices, lifecycle).
+    route('GET', '/api/components', async () => comps.palette());
+    route('GET', '/api/components/registrations', async ({ p }) => comps.list(p));
+    route('POST', '/api/components', async ({ p, body }) => comps.register(p, obj(body, 'manifest') as never));
+    route('POST', '/api/components/:id/review', async ({ p, params, body }) => {
+      const d = body?.decision;
+      if (d !== 'approve' && d !== 'reject') throw new ValidationError('decision must be approve or reject');
+      return comps.review(p, params.id!, d, typeof body?.note === 'string' ? body.note : undefined);
+    });
   }
 
   const ai = deps.assistant;

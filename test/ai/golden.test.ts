@@ -12,7 +12,7 @@ test('Golden Set: the recorded answers pass the validator and every code check (
   assert.deepEqual(failed, []);
   assert.ok(report.rate >= GOLDEN_THRESHOLD);
   assert.equal(report.total, GOLDEN_SET.length);
-  assert.ok(report.total >= 30, 'workflow, mapping, screen, clarification and repair cases');
+  assert.ok(report.total >= 33, 'workflow, mapping, screen, clarification and repair cases');
   assert.deepEqual(report.results.filter((r) => r.attempts > 1).map((r) => r.id), ['L01', 'L02', 'S08']);
   const kinds = new Set(GOLDEN_SET.map((c) => c.kind));
   assert.deepEqual([...kinds].sort(), ['screen', 'workflow']);

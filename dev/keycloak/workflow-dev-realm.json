@@ -22,6 +22,10 @@
       {
         "name": "task_worker",
         "description": "Works on tasks of their teams"
+      },
+      {
+        "name": "ai_service",
+        "description": "AI Service identity: read designs only (AT-26)"
       }
     ]
   },
@@ -254,6 +258,28 @@
       ],
       "realmRoles": [
         "platform_admin"
+      ],
+      "groups": [
+        "/org/platform"
+      ]
+    },
+    {
+      "username": "ai.assistant",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "AI",
+      "lastName": "Assistant",
+      "email": "ai.assistant@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dev-only-password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "ai_service",
+        "change_approver"
       ],
       "groups": [
         "/org/platform"

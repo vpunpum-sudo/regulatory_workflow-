@@ -113,6 +113,8 @@ describe('Permission matrix (deny by default)', () => {
   const approver = principal(['change_approver'], [], 'erin');
   const admin = principal(['platform_admin'], [], 'root');
   const nobody = principal([], ['team_b'], 'eve');
+  // AT-26: the AI Service identity reads, and is refused everything else even with other roles.
+  const ai = principal(['ai_service', 'change_approver', 'workflow_designer', 'platform_admin'], ['platform'], 'ai');
   const cases: Array<[Principal, Action, Resource, boolean]> = [
     [worker, 'task.complete', { type: 'task', team: 'team_b' }, true],
     [worker, 'task.complete', { type: 'task', team: 'team_a' }, false],
@@ -130,6 +132,10 @@ describe('Permission matrix (deny by default)', () => {
     [admin, 'task.reassign', { type: 'task', team: 'team_a' }, true],
     [worker, 'task.reassign', { type: 'task', team: 'team_b' }, false],
     [approver, 'audit.read', { type: 'audit' }, false],
+    [ai, 'workflow.read', { type: 'workflow' }, true],
+    [ai, 'workflow.publish', { type: 'change_request', authorUserId: 'dana' }, false],
+    [ai, 'workflow.edit', { type: 'workflow' }, false],
+    [ai, 'instance.start', { type: 'workflow' }, false],
   ];
   for (const [p, action, r, allow] of cases) {
     test(`${p.username} ${action} ${JSON.stringify(r)} → ${allow ? 'allow' : 'deny'}`, () => {

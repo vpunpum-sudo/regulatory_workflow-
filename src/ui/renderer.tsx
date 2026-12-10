@@ -211,6 +211,26 @@ function ComputedControl({ f }: { f: Field }) {
   return <output className="ro wf-computed" id={`f-${f.path}`} data-path={f.path}>{text}{v === null || v === undefined || v === '' ? '' : unit}</output>;
 }
 
+/** ext.boq_calculator (Scenario E): route length in metres with the estimated cost beside it. */
+function BoqControl({ f }: { f: Field }) {
+  const { locale } = useContext(Ctx);
+  const [v, setV] = useState(typeof f.value === 'number' ? String(f.value) : '');
+  const price = typeof f.config.pricePerMetre === 'number' ? f.config.pricePerMetre : 0;
+  const n = v === '' ? null : Number(v);
+  const cost = n === null || Number.isNaN(n) ? null : n * price;
+  const money = (x: number) => x.toLocaleString('th-TH', { maximumFractionDigits: 2 });
+  const costText = cost === null ? '—' : locale === 'th' ? `ประมาณ ${money(cost)} บาท (${money(price)} บาท/ม.)` : `about ${money(cost)} THB (${money(price)} THB/m)`;
+  if (f.mode === 'read') {
+    return <div className="ro wf-boq" id={`f-${f.path}`} data-path={f.path}>{n === null ? '—' : `${money(n)} ${locale === 'th' ? 'ม.' : 'm'} · ${costText}`}</div>;
+  }
+  return (
+    <div className="wf-boq" data-path={f.path}>
+      <input id={`f-${f.path}`} name={f.path} type="number" min={0} step="any" value={v} onChange={(e) => setV(e.target.value)} required={f.required} />
+      <output className="na" data-testid="boq-cost">{costText}</output>
+    </div>
+  );
+}
+
 function Control({ f }: { f: Field }): ReactElement {
   const { locale } = useContext(Ctx);
   const id = `f-${f.path}`;
@@ -219,6 +239,7 @@ function Control({ f }: { f: Field }): ReactElement {
   if (f.component === 'eng.map_draw') return <MapDrawControl f={f} />;
   if (f.component === 'core.table') return <TableControl f={f} />;
   if (f.component === 'core.computed') return <ComputedControl f={f} />;
+  if (f.component === 'ext.boq_calculator') return <BoqControl f={f} />;
   const options = (f.config.options as Option[] | undefined) ?? [];
   if (f.mode === 'read') {
     const text = f.component === 'core.date' ? formatDate(f.value, f.config.calendar, locale)

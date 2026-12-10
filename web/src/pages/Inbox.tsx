@@ -2,13 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, ApiError, download, upload } from '../api';
 import { ScreenRenderer, checkForm, collectForm, screenCss, type FileApi } from '../../../src/ui/renderer';
 import { useLocale } from '../locale';
-import { ComponentRegistry } from '../../../src/ui/registry';
+import { ComponentRegistry, type ComponentManifest } from '../../../src/ui/registry';
 import type { ScreenProjection } from '../../../src/ui/types';
 
 interface Item { taskId: string; instanceId: string; nodeId: string; workflowKey: string; label: string | null; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string }
 interface Comment { id: string; author: string; body: string; at: string }
 
 const registry = new ComponentRegistry();
+// Published extension components (Scenario E) come from the API.
+let extensions: Promise<void> | null = null;
+const loadExtensions = () => (extensions ??= api<ComponentManifest[]>('GET', '/api/components')
+  .then((list) => { for (const m of list) if (!registry.get(m.key)) registry.register(m); })
+  .catch(() => { extensions = null; }));
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
 export function Inbox() {
@@ -22,7 +27,7 @@ export function Inbox() {
     setItems(list);
     setMe(who.userId ?? who.username);
   };
-  useEffect(() => { load().catch((e) => setMsg(e.message)); }, [view]);
+  useEffect(() => { loadExtensions().then(load).catch((e) => setMsg(e.message)); }, [view]);
 
   const act = async (fn: () => Promise<unknown>) => {
     try { setMsg(null); await fn(); await load(); } catch (e) { setMsg((e as Error).message); }

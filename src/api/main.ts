@@ -28,6 +28,7 @@ import { IntegrationService } from '../integration/service.js';
 import { InboundWebhooks } from '../integration/inbound.js';
 import { AiAssistant } from '../ai/assistant.js';
 import { providerFromEnv } from '../ai/providers.js';
+import { ComponentService } from '../design/components.js';
 
 const db = createPool();
 const backend = new PgExecutionBackend(db);
@@ -48,6 +49,9 @@ const assistant = new AiAssistant(db, artifacts, simulation, {
   provider: await providerFromEnv(process.env.AI_PROVIDER),
   monthlyTokenBudget: Number(process.env.AI_MONTHLY_TOKEN_BUDGET ?? 2_000_000),
 });
+const components = new ComponentService(db, registry, artifacts, simulation);
+const loaded = await components.load();
+if (loaded.length) console.log(JSON.stringify({ level: 'info', msg: `registered components: ${loaded.join(', ')}` }));
 const server = createApi({
   db,
   backend,
@@ -60,6 +64,7 @@ const server = createApi({
   migrations: new MigrationService(db, backend),
   simulation,
   assistant,
+  components,
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
 });
 const port = Number(process.env.PORT ?? 3001);
