@@ -166,7 +166,12 @@ try {
   const admin = createPool(ADMIN_URL.toString());
   await admin.query(`CREATE DATABASE ${RESTORE_DB}`);
   await admin.end();
-  execFileSync('pg_restore', ['--no-owner', '--exit-on-error', '-d', RESTORE_DB, ...pgArgs('postgres').slice(0, 6), dumpFile], { env: PGENV });
+  // pg_restore straight into the server fails when the client tools are newer than the server (a
+  // newer dump says `SET transaction_timeout`, which an older server does not know). Going through
+  // SQL text lets that one line be dropped; any other error still stops the restore.
+  const sql = execFileSync('pg_restore', ['--no-owner', '-f', '-', dumpFile], { env: PGENV, maxBuffer: 1 << 30 }).toString('utf8')
+    .split('\n').filter((l) => !/^SET transaction_timeout\b/.test(l)).join('\n');
+  execFileSync('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', RESTORE_DB, ...pgArgs('postgres').slice(0, 6)], { env: PGENV, input: sql, stdio: ['pipe', 'ignore', 'inherit'], maxBuffer: 1 << 30 });
   const dstStore = S3Store.fromEnv({ ...process.env, S3_BUCKET: RESTORE_BUCKET });
   await dstStore.ensureBucket();
   for (const m of JSON.parse(readFileSync(join(dir, 'objects.json'), 'utf8')) as typeof manifest) await dstStore.put(m.key, readFileSync(join(dir, 'objects', m.file)), 'application/pdf');

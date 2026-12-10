@@ -14,7 +14,7 @@
 
 ## ลำดับการกู้คืน (Runbook ย่อ)
 1. สร้างฐานข้อมูลเปล่าและ Bucket ใหม่ในสภาพแวดล้อมใหม่
-2. `pg_restore --no-owner --exit-on-error -d <ฐานข้อมูลใหม่> app.dump`
+2. `pg_restore --no-owner -f - app.dump | psql -v ON_ERROR_STOP=1 -d <ฐานข้อมูลใหม่>` (ผ่าน SQL เพื่อให้ใช้เครื่องมือเวอร์ชันใหม่กว่าเซิร์ฟเวอร์ได้ ต้องตัดบรรทัด `SET transaction_timeout` ถ้าเซิร์ฟเวอร์เป็น PostgreSQL 16 หรือเก่ากว่า; หรือใช้ `pg_restore -d` ตรง ๆ ถ้าเวอร์ชันตรงกัน)
 3. คัดลอก Object กลับตาม `objects.json` (key และ sha256) ไปยัง Bucket ใหม่
 4. ตั้ง `DATABASE_URL`, `S3_*`, `INTEGRATION_KEK`, `OIDC_ISSUER` ให้ชี้สภาพแวดล้อมใหม่ แล้วเริ่ม API และ Worker
 5. ตรวจ: `GET /api/audit/verify` (ผู้ใช้ auditor) ต้อง `ok: true` และ Head Hash ตรงกับที่เก็บไว้
