@@ -9,6 +9,7 @@ import { createPool } from '../db/pool.js';
 import { SmtpMailer } from '../notify/mailer.js';
 import { Notifier } from '../notify/notifier.js';
 import { Escalator } from '../work/escalation.js';
+import { AuditSealer } from '../audit/service.js';
 import type { HandlerRegistry } from './backend.js';
 import { PgExecutionBackend, PgExecutionWorker } from './pg-backend.js';
 import { IntegrationGateway } from '../integration/gateway.js';
@@ -39,6 +40,12 @@ const scheduler = new WorkerRunner(new Scheduler(db, backend, gateway), {
 const escalator = new WorkerRunner(new Escalator(db), {
   idleMs: 2_000,
   onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, part: 'escalator', msg: (err as Error).message })),
+});
+
+// Audit hash chain: seal committed audit rows (AT-30).
+const sealer = new WorkerRunner(new AuditSealer(db), {
+  idleMs: 2_000,
+  onError: (err) => console.error(JSON.stringify({ level: 'error', worker: id, part: 'audit-sealer', msg: (err as Error).message })),
 });
 
 // Notifications (Dev/Test: Mailpit). Set NOTIFY=off to run without e-mail.
@@ -73,7 +80,7 @@ async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   console.log(JSON.stringify({ level: 'info', worker: id, msg: `${signal}: stopping` }));
-  await Promise.all([runner.stop(), escalator.stop(), scheduler.stop(), notifier?.stop()]);
+  await Promise.all([runner.stop(), escalator.stop(), scheduler.stop(), sealer.stop(), notifier?.stop()]);
   metrics.close();
   await db.end();
   console.log(JSON.stringify({ level: 'info', worker: id, msg: 'stopped', ...runner.metrics }));
@@ -84,5 +91,6 @@ process.on('SIGINT', () => void shutdown('SIGINT'));
 runner.start();
 escalator.start();
 scheduler.start();
+sealer.start();
 notifier?.start();
 console.log(JSON.stringify({ level: 'info', worker: id, msg: 'started' }));

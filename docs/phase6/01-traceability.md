@@ -39,7 +39,7 @@
 | AT-27 | AI เสนอ Config ผิด Schema | ผ่าน | `test/api/ai-api.test.ts` (AT-27), `test/ai/changeset.test.ts` | |
 | AT-28 | Separation of Duties | ผ่าน | `test/design/artifacts.test.ts` "the author cannot approve…", migration และ component review | |
 | AT-29 | เข้าถึงไฟล์โดยตรง | ผ่าน | `test/files/files-api.test.ts` "…who may read": ไม่มี URL หรือ Key ของ Object Store ใน Response, ไม่มี Token → 401, ไม่มีสิทธิ์ → 403/404 | ระบบไม่ออก URL ที่หมดอายุได้เลย ทางเดียวคือผ่าน API ที่ตรวจ Token ทุกครั้ง; Object Store ต้องไม่เปิดออกนอก Network ภายใน (ตรวจตอน Deploy) |
-| AT-30 | Audit Tamper | ผ่านบางส่วน | `test/iam/iam.test.ts` "audit log is append-only" (Trigger) | ยังไม่มี Hash Chain |
+| AT-30 | Audit Tamper | ผ่าน | `test/iam/audit-chain.test.ts` (Trigger ปฏิเสธ; แก้/ลบแถวโดยปิด Trigger แล้ว Hash Chain ตรวจพบที่แถวนั้น), `scripts/ops-e2e.ts` | Head Hash ต้องเก็บนอกฐานข้อมูลตอน Deploy |
 | AT-31 | หน่วยงานที่สอง | ยังไม่มี | เก็บ `org_unit_id` บน Artifact แล้ว | ยังไม่บังคับ Data Scope ตาม Org Unit (ADR-008) |
 | AT-32 | Secret ไม่รั่ว | ผ่าน | `test/integration/gateway.test.ts` "AT-32: no secret value in any API response or stored row" (กวาดทุกตาราง), masked call log; AI redaction ใน `test/api/ai-api.test.ts` | Log ของ Process ตรวจในงาน 5 (Observability) |
 | AT-33 | Webhook Replay | ผ่าน | `test/integration/webhook.test.ts` "…replay protection", "repeats change nothing" | |
@@ -51,6 +51,7 @@
 - เริ่มต้น: ผ่าน 24 ข้อ, ผ่านบางส่วน 8 ข้อ, ยังไม่มี 4 ข้อ (รวม 36)
 - หลังรอบ 1a (AT-04, 15, 29, 32): ผ่าน 28, ผ่านบางส่วน 4, ยังไม่มี 4
 - หลังรอบ 1b (AT-11, 14, 17): ผ่าน 31, ผ่านบางส่วน 1 (AT-30), ยังไม่มี 4 (AT-31, 34, 35, 36)
+- หลังรอบ 1c (AT-30): ผ่าน 32, ยังไม่มี 4
 - ข้อที่ต้องสร้างฟีเจอร์เพิ่ม (อยู่ใน Spec อยู่แล้ว ไม่ใช่ขยาย Scope):
   1. Operations API + หน้าจอ: รายการ Instance, Suspend / Resume / Cancel, Incident Retry / Skip / Cancel พร้อมเหตุผล, SLA เตือนก่อนครบ + Dashboard (AT-11, 14, 17)
   2. Audit Hash Chain + ตัวตรวจ (AT-30)

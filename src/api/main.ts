@@ -30,6 +30,7 @@ import { AiAssistant } from '../ai/assistant.js';
 import { providerFromEnv } from '../ai/providers.js';
 import { ComponentService } from '../design/components.js';
 import { OpsService } from '../ops/service.js';
+import { AuditService } from '../audit/service.js';
 
 const db = createPool();
 const backend = new PgExecutionBackend(db);
@@ -67,6 +68,7 @@ const server = createApi({
   assistant,
   components,
   ops: new OpsService(db, backend),
+  audit: new AuditService(db),
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
 });
 const port = Number(process.env.PORT ?? 3001);
