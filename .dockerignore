@@ -1,0 +1,13 @@
+node_modules
+dist
+web
+test
+scripts
+docs
+dev
+ops
+scenarios
+.git
+.wrangler
+e2e-shots
+e2e-logs
