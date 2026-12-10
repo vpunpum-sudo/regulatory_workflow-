@@ -27,7 +27,8 @@ export function teamKeysFromGroups(groups: string[]): string[] {
 }
 
 export class Directory {
-  constructor(private readonly db: Db) {}
+  /** bootstrapAdmins: e-mail addresses that always hold platform_admin (first administrator of a new installation). */
+  constructor(private readonly db: Db, private readonly bootstrapAdmins: readonly string[] = []) {}
 
   async ensureOrgUnit(key: string, name: string, parentKey?: string): Promise<string> {
     const { rows } = await this.db.query<{ id: string }>(
@@ -65,20 +66,27 @@ export class Directory {
       );
       const user = rows[0]!;
       const wantedTeams = teamKeysFromGroups(claims.groups);
-      const known = await tx.query<{ id: string; key: string }>('SELECT id, key FROM iam.teams WHERE key = ANY($1)', [wantedTeams]);
-      await tx.query('DELETE FROM iam.team_members WHERE user_id = $1 AND NOT (team_id = ANY($2))', [user.id, known.rows.map((t) => t.id)]);
-      for (const t of known.rows) {
-        await tx.query('INSERT INTO iam.team_members (team_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [t.id, user.id]);
+      let known: { rows: { id: string; key: string }[] } = { rows: [] };
+      let roles: Role[] = [];
+      if (!claims.managedLocally) {
+        known = await tx.query<{ id: string; key: string }>('SELECT id, key FROM iam.teams WHERE key = ANY($1)', [wantedTeams]);
+        await tx.query('DELETE FROM iam.team_members WHERE user_id = $1 AND NOT (team_id = ANY($2))', [user.id, known.rows.map((t) => t.id)]);
+        for (const t of known.rows) {
+          await tx.query('INSERT INTO iam.team_members (team_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [t.id, user.id]);
+        }
+        roles = claims.roles.filter((r): r is Role => (ROLES as readonly string[]).includes(r));
+        await tx.query('DELETE FROM iam.user_roles WHERE user_id = $1 AND NOT (role = ANY($2))', [user.id, roles]);
+        for (const r of roles) await tx.query('INSERT INTO iam.user_roles (user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING', [user.id, r]);
       }
-      const roles = claims.roles.filter((r): r is Role => (ROLES as readonly string[]).includes(r));
-      await tx.query('DELETE FROM iam.user_roles WHERE user_id = $1 AND NOT (role = ANY($2))', [user.id, roles]);
-      for (const r of roles) await tx.query('INSERT INTO iam.user_roles (user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING', [user.id, r]);
-      const unknownTeams = wantedTeams.filter((k) => !known.rows.some((t) => t.key === k));
+      if (claims.email && this.bootstrapAdmins.includes(claims.email.toLowerCase())) {
+        await tx.query(`INSERT INTO iam.user_roles (user_id, role) VALUES ($1, 'platform_admin') ON CONFLICT DO NOTHING`, [user.id]);
+      }
+      const unknownTeams = claims.managedLocally ? [] : wantedTeams.filter((k) => !known.rows.some((t) => t.key === k));
       await tx.query(
         `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, reason, data)
          VALUES ($1, $2, 'iam.sign_in', 'user', $3, $4, $5, $6)`,
         [user.id, claims.subject, user.id, user.active ? 'allow' : 'deny', user.active ? null : 'user deactivated',
-          { teams: known.rows.map((t) => t.key).sort(), roles, unknownTeams }],
+          { teams: known.rows.map((t) => t.key).sort(), roles, unknownTeams, managedLocally: claims.managedLocally === true }],
       );
       // The denied attempt is committed to the audit log before the error is raised.
       if (!user.active) return null;
