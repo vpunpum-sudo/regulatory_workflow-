@@ -157,12 +157,13 @@ function ArtifactList() {
   const load = () => api<ArtifactRow[]>('GET', '/api/artifacts').then(setRows).catch((e) => setMsg(e.message));
   useEffect(() => void load(), []);
   // Default owner team: the user's own team if they have one, else the first team.
+  const defaultOwner = async (): Promise<string> => {
+    const [list, me] = await Promise.all([teams ?? api<Team[]>('GET', '/api/teams'), api<{ teams: string[] }>('GET', '/api/me')]);
+    return (list.find((t) => me.teams.includes(t.key)) ?? list[0])?.key ?? '';
+  };
   useEffect(() => {
     if (!teams?.length || form.ownerTeam) return;
-    api<{ teams: string[] }>('GET', '/api/me').then((me) => {
-      const mine = teams.find((t) => me.teams.includes(t.key)) ?? teams[0]!;
-      setForm((f) => (f.ownerTeam ? f : { ...f, ownerTeam: mine.key }));
-    }).catch(() => undefined);
+    defaultOwner().then((k) => setForm((f) => (f.ownerTeam ? f : { ...f, ownerTeam: k }))).catch(() => undefined);
   }, [teams]);
   const workflowNodes = useMemo(() => [...new Set(rows.filter((r) => r.kind === 'workflow').flatMap((r) => r.taskNodes ?? []))].sort(), [rows]);
 
@@ -192,7 +193,10 @@ function ArtifactList() {
   };
   const importFile = async (f: File) => {
     try {
-      const v = await api('POST', '/api/artifacts/import', { file: JSON.parse(await f.text()), ownerTeam: form.ownerTeam });
+      // The file may be chosen before the default owner team has loaded.
+      const ownerTeam = form.ownerTeam || await defaultOwner();
+      if (!ownerTeam) throw new Error('ยังไม่มีทีม ให้ผู้ดูแลระบบสร้างทีมก่อน (no teams yet)');
+      const v = await api('POST', '/api/artifacts/import', { file: JSON.parse(await f.text()), ownerTeam });
       window.location.hash = `#/builder/${v.id}`;
     } catch (e) { setMsg((e as Error).message); }
   };
