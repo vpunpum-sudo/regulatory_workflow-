@@ -56,7 +56,11 @@ function expect(cond: unknown, what: string) { if (!cond) throw new Error(what);
 // ---------------------------------------------------------------- org structure through the API
 expect((await call('dana', 'POST', '/api/admin/org-units', { key: 'north', name: 'x' })).status === 403, 'only the platform admin adds units');
 await api('admin.dev', 'POST', '/api/admin/org-units', { key: 'north', name: 'สาขาภาคเหนือ (สังเคราะห์)', parent: 'org' });
-for (const t of Object.values(MAP)) await api('admin.dev', 'POST', '/api/admin/teams', { key: t, name: `ทีม ${t}`, orgUnit: 'north' });
+// POST creates only; on a re-run against the same database the teams already exist (409).
+for (const t of Object.values(MAP)) {
+  const r = await call('admin.dev', 'POST', '/api/admin/teams', { key: t, name: `ทีม ${t}`, orgUnit: 'north' });
+  expect(r.status === 200 || r.status === 409, `POST /api/admin/teams ${t}: ${r.status} ${JSON.stringify(r.body)}`);
+}
 step('admin.dev added the unit "north" and four teams through the API');
 
 // ---------------------------------------------------------------- browser

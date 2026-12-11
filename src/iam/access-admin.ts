@@ -92,9 +92,14 @@ export class AccessAdmin {
     const wanted = [...new Set(teams)].sort();
     await withTransaction(this.db, async (tx) => {
       if (!(await tx.query('SELECT 1 FROM iam.users WHERE id = $1', [userId])).rowCount) throw new ValidationError('unknown user');
-      const known = await tx.query<{ id: string; key: string }>('SELECT id, key FROM iam.teams WHERE key = ANY($1)', [wanted]);
+      const known = await tx.query<{ id: string; key: string; active: boolean; member: boolean }>(
+        `SELECT t.id, t.key, t.active, EXISTS (SELECT 1 FROM iam.team_members m WHERE m.team_id = t.id AND m.user_id = $2) AS member
+           FROM iam.teams t WHERE t.key = ANY($1)`, [wanted, userId]);
       const missing = wanted.filter((k) => !known.rows.some((t) => t.key === k));
       if (missing.length) throw new ValidationError(`unknown team: ${missing.join(', ')}`);
+      // Someone already in a deactivated team keeps it; nobody new joins one.
+      const closed = known.rows.filter((t) => !t.active && !t.member).map((t) => t.key).sort();
+      if (closed.length) throw new ValidationError(`team deactivated: ${closed.join(', ')}`);
       await tx.query('DELETE FROM iam.team_members WHERE user_id = $1 AND NOT (team_id = ANY($2))', [userId, known.rows.map((t) => t.id)]);
       for (const t of known.rows) await tx.query('INSERT INTO iam.team_members (team_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [t.id, userId]);
     });

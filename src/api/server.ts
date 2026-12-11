@@ -5,6 +5,7 @@ import type { ApiMetrics } from '../obs/metrics.js';
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import { Directory, type Principal } from '../iam/directory.js';
 import { AccessAdmin } from '../iam/access-admin.js';
+import { TeamAdmin } from '../iam/team-admin.js';
 import { AuthenticationError, bearerToken, type TokenVerifier } from '../iam/oidc.js';
 import { ForbiddenError, Policy } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
@@ -90,6 +91,7 @@ export function createApi(deps: ApiDeps): ApiServer {
     [p.userId, p.subject, action, type, id, data]);
   const policy = new Policy(deps.db);
   const access = new AccessAdmin(deps.db, deps.bootstrapAdmins);
+  const teams = new TeamAdmin(deps.db);
   const deniedLogged = new Map<string, number>();
   const cache = new Map<string, { p: Principal; until: number }>();
   const ttl = deps.principalTtlMs ?? 60_000;
@@ -104,8 +106,9 @@ export function createApi(deps: ApiDeps): ApiServer {
     open: new RateLimiter(deps.rateLimit?.openPerIp ?? 300),
   };
 
+  // Teams that can be chosen for new work; deactivated teams are listed only on /api/admin/teams.
   route('GET', '/api/teams', async () => (await deps.db.query(
-    'SELECT t.key, t.name, o.key AS "orgUnit" FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id ORDER BY t.key')).rows);
+    'SELECT t.key, t.name, o.key AS "orgUnit" FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.active ORDER BY t.key')).rows);
   route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort(), orgUnits: [...p.orgUnits].sort() }));
   // Org structure is data (AT-31): the platform admin adds an org unit and its teams; people join a
   // team through the IdP group "/org/<team>".
@@ -121,18 +124,31 @@ export function createApi(deps: ApiDeps): ApiServer {
     await auditInfo(p, 'iam.org_unit.save', 'org_unit', key, { name: str(body, 'name'), parent });
     return { key };
   });
+  // Teams (platform admin): create, rename, deactivate/reactivate; delete only when nothing uses the team.
+  route('GET', '/api/admin/teams', async ({ p }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'team' });
+    return teams.list();
+  });
   route('POST', '/api/admin/teams', async ({ p, body }) => {
-    const key = str(body, 'key');
-    await policy.enforce(p, 'iam.manage', { type: 'team', id: key });
-    if (!/^[a-z][a-z0-9_]{0,62}$/.test(key)) throw new ValidationError('key must be lower-case letters, digits or _');
-    const org = str(body, 'orgUnit');
-    if (!(await deps.db.query('SELECT 1 FROM iam.org_units WHERE key = $1', [org])).rowCount) throw new ValidationError(`unknown org unit "${org}"`);
-    const moved = await deps.db.query(
-      'SELECT 1 FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = $1 AND o.key <> $2', [key, org]);
-    if (moved.rowCount) throw new ConflictError(`team "${key}" belongs to another org unit; teams do not move between units`);
-    await directory.ensureTeam(key, str(body, 'name'), org);
-    await auditInfo(p, 'iam.team.save', 'team', key, { name: str(body, 'name'), orgUnit: org });
-    return { key };
+    await policy.enforce(p, 'iam.manage', { type: 'team', id: typeof body?.key === 'string' ? body.key : undefined });
+    const t = await teams.create(body?.key, body?.name, body?.orgUnit);
+    await auditInfo(p, 'iam.team.create', 'team', t.key, { name: t.name, orgUnit: t.orgUnit });
+    return { key: t.key };
+  });
+  route('PATCH', '/api/admin/teams/:key', async ({ p, params, body }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'team', id: params.key });
+    const r = await teams.update(params.key!, { name: body?.name, active: body?.active });
+    cache.clear();
+    if (r.before.name !== r.after.name) await auditInfo(p, 'iam.team.rename', 'team', r.key, { from: r.before.name, to: r.after.name });
+    if (r.before.active !== r.after.active) await auditInfo(p, r.after.active ? 'iam.team.reactivate' : 'iam.team.deactivate', 'team', r.key, { name: r.after.name });
+    return { key: r.key, ...r.after };
+  });
+  route('DELETE', '/api/admin/teams/:key', async ({ p, params }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'team', id: params.key });
+    const r = await teams.remove(params.key!);
+    cache.clear();
+    await auditInfo(p, 'iam.team.delete', 'team', r.key, { name: r.name });
+    return { key: r.key };
   });
   // Access control (platform admin): who may sign in, and their roles and teams. Changes apply at once.
   route('GET', '/api/admin/access', async ({ p }) => {
@@ -539,7 +555,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       const p = open ? (undefined as unknown as Principal) : await principal(req);
       if (!open) seen.user = p.userId;
       if (!open && !limits.perUser.take(p.userId)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
-      const body = open && raw ? await readBytes(req, MAX_HOOK_BYTES) : raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' ? await readJson(req) : undefined;
+      const body = open && raw ? await readBytes(req, MAX_HOOK_BYTES) : raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' ? await readJson(req) : undefined;
       const out = await handler({ p, params, body, query: url.searchParams, headers: req.headers });
       if (out instanceof Binary) return sendBinary(res, out);
       send(res, 200, out);
