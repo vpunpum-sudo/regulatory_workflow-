@@ -34,7 +34,7 @@ try {
   await page.getByPlaceholder('key เช่น scr_survey').fill(KEY);
   await page.getByPlaceholder('ชื่อหน้าจอ').fill('ตรวจสอบหน้างาน');
   await page.getByPlaceholder('รหัสขั้นตอน (node id)').fill('d_check');
-  await page.getByPlaceholder('ทีมที่ทำขั้นตอนนี้').fill('team_d');
+  await page.getByLabel('ทีมที่ทำขั้นตอนนี้').selectOption('team_d');
   await page.getByRole('button', { name: 'สร้างหน้าจอ' }).click();
   await page.waitForSelector('.designer .palette');
   step('screen created from the Builder list');
