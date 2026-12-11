@@ -310,13 +310,15 @@ function Editor({ versionId }: { versionId: string }) {
   const editable = v?.status === 'draft' && v.lock?.username === me;
   const body = useMemo(() => fromFlow(nodes, edges, screens, projection), [nodes, edges, screens, projection]);
 
-  const run = async (label: string, fn: () => Promise<unknown>) => {
+  const run = async (label: string, fn: () => Promise<unknown>): Promise<boolean> => {
     try {
       setMsg(null);
       await fn();
       setMsg({ text: label });
+      return true;
     } catch (e) {
       setMsg({ text: e instanceof ApiError && e.status === 409 ? `${e.message} — โหลดใหม่เพื่อดูฉบับล่าสุด` : (e as Error).message, error: true });
+      return false;
     }
   };
   const save = () => run('บันทึกแล้ว', async () => {
@@ -343,6 +345,8 @@ function Editor({ versionId }: { versionId: string }) {
   }, [check, v?.kind]);
   const validate = async () => {
     try {
+      // As before: pressing the button also saves the draft, so what was checked is what is stored.
+      if (dirty && editable && !(await save())) return;
       const found = await check();
       // Say the outcome next to the toolbar, as well as in the list under the canvas.
       setMsg(found.length ? { text: `ตรวจแล้ว: พบ ${found.length} ปัญหา ดูรายการใต้แผนภาพ`, error: true } : { text: 'ตรวจแล้ว ผ่านทุกข้อ' });
