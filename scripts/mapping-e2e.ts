@@ -105,7 +105,7 @@ try {
     await rule(2).getByLabel('มาจาก').selectOption('m_request.distance');
     await page.locator('.toolbar').getByRole('button', { name: /^บันทึก/ }).click();
     await page.getByRole('button', { name: 'ตรวจความถูกต้อง' }).click();
-    await page.locator('.problems', { hasText: 'expression gives string, but the target is number' }).waitFor();
+    await page.locator('.problem-bar', { hasText: 'expression gives string, but the target is number' }).waitFor();
     step('a text value mapped into a number field is reported before publishing');
     await page.locator('.react-flow__node[data-id="m_request"]').click();
     await rule(2).getByLabel('แปลงค่า').selectOption('to_number');
@@ -117,7 +117,7 @@ try {
     await projection.getByLabel('design.route_length_m').check();
     await projection.getByLabel('customer.phone').check();
     await page.getByRole('button', { name: 'ตรวจความถูกต้อง' }).click();
-    await page.locator('.inspector .ok', { hasText: 'ไม่พบปัญหา' }).waitFor();
+    await page.locator('.problem-bar.ok', { hasText: 'ไม่พบปัญหา' }).waitFor();
     await page.locator('.react-flow__node[data-id="m_request"]').click();
     await rule(2).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, 'mapping-editor.png') });

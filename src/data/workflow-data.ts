@@ -16,6 +16,28 @@ export interface DataSource {
   from: string;
   /** How: a screen field, a mapping rule or the step's whole output. */
   via: 'start' | 'screen' | 'mapping' | 'output';
+  /** The screen field's Thai label, for pickers in the Builder. */
+  label?: string;
+  /** The values a screen field offers (a select's options or the schema's enum), for condition pickers. */
+  options?: Array<{ value: string | number | boolean; label: string }>;
+}
+
+/** A field's fixed choices: its select options, else its schema enum. */
+function fieldOptions(config: Record<string, unknown> | undefined, schema: { enum?: unknown[] } | null | undefined): DataSource['options'] {
+  const scalar = (v: unknown): v is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof v);
+  const raw = Array.isArray(config?.options) ? config!.options as unknown[] : null;
+  if (raw) {
+    const opts = raw.flatMap((o) => {
+      if (scalar(o)) return [{ value: o, label: String(o) }];
+      const r = o as { value?: unknown; label?: unknown };
+      if (!r || !scalar(r.value)) return [];
+      const label = typeof r.label === 'string' ? r.label : (r.label as { th?: string } | undefined)?.th ?? String(r.value);
+      return [{ value: r.value, label }];
+    });
+    if (opts.length) return opts;
+  }
+  const en = Array.isArray(schema?.enum) ? schema!.enum.filter(scalar) : [];
+  return en.length ? en.map((v) => ({ value: v, label: String(v) })) : undefined;
 }
 
 type Screens = Map<string, Pick<ScreenDefinition, 'nodeId' | 'fields' | 'dataSchema'>>;
@@ -31,7 +53,11 @@ export function workflowSources(graph: WorkflowGraph, screens: Screens, dictiona
       if (f.path.split('.')[0] !== n.id) continue; // read-only fields from earlier steps
       const node = schemaAt(screen!.dataSchema, f.path);
       const t = node && dataTypeOf(node);
-      if (t) { out.push({ path: f.path, type: t, from: n.id, via: 'screen' }); typed = true; }
+      if (t) {
+        const options = fieldOptions(f.config, node as { enum?: unknown[] });
+        out.push({ path: f.path, type: t, from: n.id, via: 'screen', ...(f.label?.th ? { label: f.label.th } : {}), ...(options ? { options } : {}) });
+        typed = true;
+      }
     }
     if (!typed) out.push({ path: n.id, type: 'object', from: n.id, via: 'output' });
   }

@@ -1,5 +1,6 @@
-import { Position, type Edge, type Node } from '@xyflow/react';
+import { MarkerType, Position, type Edge, type Node } from '@xyflow/react';
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from '../../src/runtime/types';
+import { conditionText, type FieldInfo } from './conditions';
 
 export interface WorkflowBody {
   graph: WorkflowGraph;
@@ -9,6 +10,9 @@ export interface WorkflowBody {
 
 export type FlowNode = Node<{ node: WorkflowNode; label: string }>;
 export type FlowEdge = Edge<{ edge: WorkflowEdge }>;
+
+/** An arrow at the target end, so the direction of every path is visible. */
+export const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 18, height: 18 } as const;
 
 export const NODE_TYPES: Array<{ type: WorkflowNode['type']; th: string }> = [
   { type: 'task', th: 'งานของคน' },
@@ -28,8 +32,10 @@ export const nodeLabel = (n: WorkflowNode) => {
   return `${kind}: ${title}${team}`;
 };
 
-const edgeLabel = (e: WorkflowEdge) => {
-  const parts = [e.return ? (e.onReturn === 'keep_siblings' ? 'ส่งกลับ (เก็บสาขาอื่น)' : 'ส่งกลับ') : null, e.default ? 'ค่าเริ่มต้น' : e.condition !== undefined ? 'มีเงื่อนไข' : null];
+/** The text on a path: return, default, and the condition in words when the form can read it. */
+export const edgeLabel = (e: WorkflowEdge, fields?: Map<string, FieldInfo>) => {
+  const cond = e.condition !== undefined ? (conditionText(e.condition, fields) ?? 'มีเงื่อนไข') : null;
+  const parts = [e.return ? (e.onReturn === 'keep_siblings' ? 'ส่งกลับ (เก็บสาขาอื่น)' : 'ส่งกลับ') : null, e.default ? 'ค่าเริ่มต้น' : cond ? `ถ้า ${cond}` : null];
   return parts.filter(Boolean).join(' · ') || undefined;
 };
 
@@ -43,7 +49,7 @@ export function toFlow(body: WorkflowBody): { nodes: FlowNode[]; edges: FlowEdge
     sourcePosition: Position.Right,
     targetPosition: Position.Left,
   }));
-  const edges = body.graph.edges.map((e) => ({ id: e.id, source: e.from, target: e.to, label: edgeLabel(e), data: { edge: e } }));
+  const edges = body.graph.edges.map((e) => ({ id: e.id, source: e.from, target: e.to, label: edgeLabel(e), markerEnd: EDGE_MARKER, data: { edge: e } }));
   return { nodes, edges };
 }
 

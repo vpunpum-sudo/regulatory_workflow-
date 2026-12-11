@@ -180,3 +180,16 @@ test('design time: workflow validation checks mappings; the editor gets typed so
   const sources = (await call('dana', 'GET', `/api/versions/${created.body.id}/data-sources`)).body;
   assert.ok(sources.some((s: any) => s.path === 'design.route_length_m' && s.type === 'number' && s.via === 'mapping'));
 });
+
+test('design time: the Builder can check an unsaved graph; nothing is stored', async () => {
+  const created = await call('dana', 'POST', '/api/artifacts', { kind: 'workflow', key: 'live_check', name: 'Live', ownerTeam: 'platform', body: { graph } });
+  assert.equal(created.status, 200);
+  const saved = (await call('dana', 'POST', `/api/versions/${created.body.id}/validate`)).body.problems;
+  const loose = { graph: { ...graph, nodes: [...graph.nodes, { id: 'loose', type: 'task' }] } };
+  const live = await call('dana', 'POST', `/api/versions/${created.body.id}/validate`, { body: loose });
+  assert.equal(live.status, 200);
+  assert.ok(live.body.problems.some((m: string) => /node "loose" is unreachable/.test(m)), live.body.problems.join('\n'));
+  assert.deepEqual((await call('dana', 'POST', `/api/versions/${created.body.id}/validate`)).body.problems, saved, 'the draft is unchanged');
+  assert.equal((await call('dana', 'POST', `/api/versions/${created.body.id}/validate`, { body: { graph: {} } })).status, 422);
+  assert.equal((await call('bob', 'POST', `/api/versions/${created.body.id}/validate`, { body: loose })).status, 403);
+});

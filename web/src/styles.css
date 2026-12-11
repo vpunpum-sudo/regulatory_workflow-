@@ -2,6 +2,8 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 button { font: inherit; padding: 6px 12px; border: 1px solid #c4c9d0; background: #fff; border-radius: 6px; cursor: pointer; }
+/* The global button padding squeezed the canvas zoom buttons until their icons vanished. */
+.react-flow__controls-button { padding: 4px; }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: #1f5fbf; border-color: #1f5fbf; color: #fff; }
 input, select, textarea { font: inherit; padding: 6px 8px; border: 1px solid #c4c9d0; border-radius: 6px; }
@@ -25,7 +27,8 @@ table { border-collapse: collapse; width: 100%; background: #fff; } th, td { tex
 .builder { display: flex; flex-direction: column; height: calc(100vh - 53px); }
 .toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 16px; background: #fff; border-bottom: 1px solid #e2e5e9; flex-wrap: wrap; }
 .canvas-area { flex: 1; display: flex; min-height: 0; }
-.canvas { flex: 1; } .inspector { width: 320px; padding: 12px 16px; background: #fff; border-left: 1px solid #e2e5e9; overflow: auto; }
+.canvas { flex: 1; min-height: 0; } .canvas-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.inspector { width: 320px; padding: 12px 16px; background: #fff; border-left: 1px solid #e2e5e9; overflow: auto; }
 .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 14px; }
 .problems { background: #fff5f5; padding: 8px 12px; border-radius: 6px; } .problems li { margin: 4px 0; font-size: 14px; }
 .wf-node { font-size: 13px; } .wf-start, .wf-end { border-radius: 24px !important; background: #eef7ee !important; }
@@ -124,3 +127,17 @@ tr.sel { background: #eef4ff; }
   .back-to-list { display: inline-block; margin: 8px 12px 0; }
   .wf-table-wrap, .wf-table { display: block; max-width: 100%; overflow-x: auto; }
 }
+
+/* Live checks: a step or path with a problem is ringed in red; the list sits under the canvas. */
+.react-flow__node.has-problem { box-shadow: 0 0 0 3px #e5484d; border-color: #e5484d !important; }
+.react-flow__edge.has-problem .react-flow__edge-path { stroke: #e5484d; stroke-width: 2.5; }
+.problem-bar { padding: 6px 16px; border-top: 1px solid #e2e5e9; font-size: 14px; max-height: 30vh; overflow: auto; }
+.problem-bar.ok { background: #eef7ee; color: #1a7f37; }
+.problem-bar.bad { background: #fff5f5; color: #b42318; }
+.problem-bar ul { margin: 4px 0 2px; padding-left: 20px; }
+.problem-bar li { margin: 2px 0; }
+button.link-plain { background: none; border: none; padding: 0; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.problem-bar li button.link-plain { text-decoration: underline dotted; }
+.cond { margin: 8px 0 12px; } .cond .field-title { margin: 4px 0; font-size: 13px; color: #4b5563; }
+.cond-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; padding: 6px; background: #f6f7f9; border-radius: 6px; }
+.cond-row select, .cond-row input { flex: 1 1 100%; min-width: 0; }
