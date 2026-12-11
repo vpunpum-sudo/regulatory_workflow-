@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Background, Controls, MiniMap, Position, ReactFlow, addEdge, type Connection } from '@xyflow/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Background, Controls, MiniMap, Position, ReactFlow, addEdge, type Connection, type ReactFlowInstance } from '@xyflow/react';
 import { api, ApiError } from '../api';
-import { EDGE_MARKER, NODE_TYPES, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
+import { EDGE_MARKER, NODE_TYPES, edgeLabel, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
 import type { WorkflowNode } from '../../../src/runtime/types';
 import { MappingRules, ProjectionPicker, type DictEntry, type Source } from './MappingEditor';
 import { ScreenDesigner } from './ScreenDesigner';
 import { SimulationPanel } from './SimulationPanel';
 import { AiPanel } from './AiPanel';
+import { describeProblems, type Problem } from '../problems';
+import { ConditionEditor } from './ConditionEditor';
+import type { FieldInfo } from '../conditions';
 
 interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Team { key: string; name: string; orgUnit: string }
@@ -256,7 +259,8 @@ function Editor({ versionId }: { versionId: string }) {
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [edges, setEdges] = useState<FlowEdge[]>([]);
   const [selected, setSelected] = useState<{ kind: 'node' | 'edge'; id: string } | null>(null);
-  const [problems, setProblems] = useState<string[] | null>(null);
+  const [problems, setProblems] = useState<Problem[] | null>(null);
+  const [flow, setFlow] = useState<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
@@ -321,19 +325,50 @@ function Editor({ versionId }: { versionId: string }) {
     setDirty(false);
     loadSources();
   });
+  // Live checks: the unsaved graph is checked a moment after each change, nothing is stored.
+  // Moving a step does not change what is checked, so only the graph, screens and projection count.
+  const checkKey = useMemo(() => JSON.stringify([body.graph, body.screens ?? null]), [body]);
+  const checkSeq = useRef(0);
+  const check = useCallback(async (): Promise<Problem[]> => {
+    const seq = ++checkSeq.current;
+    const r = await api<{ problems: string[] }>('POST', `/api/versions/${versionId}/validate`, { body });
+    const found = describeProblems(r.problems, body.graph.nodes.map((n) => n.id), body.graph.edges.map((e) => e.id));
+    if (seq === checkSeq.current) setProblems(found);
+    return found;
+  }, [versionId, checkKey]);
+  useEffect(() => {
+    if (v?.kind !== 'workflow') return;
+    const t = setTimeout(() => { check().catch(() => undefined); }, 700);
+    return () => clearTimeout(t);
+  }, [check, v?.kind]);
   const validate = async () => {
-    let found: string[] | null = null;
-    await run('ตรวจแล้ว', async () => {
-      if (dirty) await save();
-      found = (await api<{ problems: string[] }>('POST', `/api/versions/${versionId}/validate`)).problems;
-      setProblems(found);
-    });
-    // Say the outcome next to the toolbar, not only at the bottom of the side panel.
-    if (found !== null) {
-      const n = (found as string[]).length;
-      setMsg(n ? { text: `ตรวจแล้ว: พบ ${n} ปัญหา ดูรายการที่แผงด้านขวา`, error: true } : { text: 'ตรวจแล้ว: ไม่พบปัญหา' });
+    try {
+      const found = await check();
+      // Say the outcome next to the toolbar, as well as in the list under the canvas.
+      setMsg(found.length ? { text: `ตรวจแล้ว: พบ ${found.length} ปัญหา ดูรายการใต้แผนภาพ`, error: true } : { text: 'ตรวจแล้ว ผ่านทุกข้อ' });
+    } catch (e) { setMsg({ text: (e as Error).message, error: true }); }
+  };
+  /** Select the step or path a problem is about and bring it into view. */
+  const focusProblem = (p: Problem) => {
+    if (p.nodeId && nodes.some((n) => n.id === p.nodeId)) {
+      setSelected({ kind: 'node', id: p.nodeId });
+      flow?.fitView({ nodes: [{ id: p.nodeId }], duration: 300, maxZoom: 1.2 });
+    } else if (p.edgeId) {
+      const e = edges.find((x) => x.id === p.edgeId);
+      if (!e) return;
+      setSelected({ kind: 'edge', id: e.id });
+      flow?.fitView({ nodes: [{ id: e.source }, { id: e.target }], duration: 300, maxZoom: 1.2 });
     }
   };
+  const fields = useMemo(() => new Map<string, FieldInfo>(sources.map((x) => [x.path, x as FieldInfo])), [sources]);
+  const badNodes = useMemo(() => new Set((problems ?? []).flatMap((p) => (p.nodeId ? [p.nodeId] : []))), [problems]);
+  const badEdges = useMemo(() => new Set((problems ?? []).flatMap((p) => (p.edgeId ? [p.edgeId] : []))), [problems]);
+  const shownNodes = useMemo(() => nodes.map((n) => (badNodes.has(n.id) ? { ...n, className: `${n.className ?? ''} has-problem` } : n)), [nodes, badNodes]);
+  const shownEdges = useMemo(() => edges.map((e) => ({
+    ...e,
+    label: e.data ? edgeLabel(e.data.edge, fields) : e.label,
+    ...(badEdges.has(e.id) ? { className: 'has-problem' } : {}),
+  })), [edges, badEdges, fields]);
   const submit = () => run('ส่งขออนุมัติแล้ว', async () => {
     if (dirty) throw new Error('บันทึกก่อนส่ง');
     const title = window.prompt('ชื่อคำขอเปลี่ยนแปลง', `${v!.key} v${v!.version}`);
@@ -434,11 +469,13 @@ function Editor({ versionId }: { versionId: string }) {
       </div>
       {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
       <div className="canvas-area">
+        <div className="canvas-col">
         <div className="canvas">
           <ReactFlow
             key={generation}
-            nodes={nodes}
-            edges={edges}
+            nodes={shownNodes}
+            edges={shownEdges}
+            onInit={setFlow}
             onNodesChange={(c) => { setNodes((ns) => c.applyTo(ns) as FlowNode[]); if (editable && changesContent(c.toArray())) setDirty(true); }}
             onEdgesChange={(c) => { setEdges((es) => c.applyTo(es) as FlowEdge[]); if (editable && changesContent(c.toArray())) setDirty(true); }}
             onConnect={editable ? onConnect : undefined}
@@ -456,20 +493,16 @@ function Editor({ versionId }: { versionId: string }) {
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
+        <ProblemList problems={problems} onFocus={focusProblem} />
+        </div>
         <aside className="inspector">
           {selNode && (
             <NodeInspector key={selNode.id} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
               screen={screens[selNode.id] ?? ''} screenOptions={screenOptions} teams={teams} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
           )}
-          {selEdge && <EdgeInspector edge={selEdge.data?.edge} disabled={!editable} onChange={patchEdge} />}
+          {selEdge && <EdgeInspector key={selEdge.id} edge={selEdge.data?.edge ?? { id: selEdge.id, from: selEdge.source, to: selEdge.target }} disabled={!editable} onChange={patchEdge} fields={sources as FieldInfo[]} />}
           {!selected && <p className="muted">เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ</p>}
           {!selected && <ProjectionPicker projection={projection} sources={sources} disabled={!editable} onChange={(p) => { setProjection(p); setDirty(true); }} />}
-          {problems && (
-            <div className={problems.length ? 'problems' : 'ok'}>
-              <h4>{problems.length ? `พบ ${problems.length} ปัญหา` : 'ไม่พบปัญหา'}</h4>
-              <ul>{problems.map((p) => <li key={p}>{p}</li>)}</ul>
-            </div>
-          )}
         </aside>
       </div>
       {aiOpen && <AiPanel versionId={versionId} kind="workflow" editable={editable} dirty={dirty} onApplied={() => { load().catch((e) => setMsg({ text: e.message, error: true })); }} />}
@@ -489,6 +522,31 @@ function nextFreeSpot(ns: FlowNode[]): { x: number; y: number } {
   return row.length && bottom > 0 && row.length < 5
     ? { x: Math.max(...row.map((n) => n.position.x)) + 260, y: bottom }
     : { x: 80, y: bottom + 160 };
+}
+
+/** The checks' findings under the canvas; a click selects the step or path and brings it into view. */
+function ProblemList({ problems, onFocus }: { problems: Problem[] | null; onFocus: (p: Problem) => void }) {
+  const [open, setOpen] = useState(true);
+  if (!problems) return null;
+  if (!problems.length) return <div className="problem-bar ok" role="status">✓ ไม่พบปัญหา พร้อมส่งขออนุมัติ</div>;
+  return (
+    <div className="problem-bar bad" role="status">
+      <button className="link-plain" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? '▾' : '▸'} พบ {problems.length} ปัญหา{open ? '' : ' (กดเพื่อดู)'}
+      </button>
+      {open && (
+        <ul>
+          {problems.map((p, i) => (
+            <li key={`${i}:${p.original}`}>
+              {p.nodeId || p.edgeId
+                ? <button className="link-plain" title={p.original} onClick={() => onFocus(p)}>{p.text}</button>
+                : <span title={p.original}>{p.text}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -596,25 +654,16 @@ function JsonField({ label, value, disabled, onChange }: { label: string; value:
   );
 }
 
-function EdgeInspector({ edge, disabled, onChange }: { edge?: any; disabled: boolean; onChange: (p: Record<string, unknown>) => void }) {
-  const [draft, setDraft] = useState(edge?.condition !== undefined ? JSON.stringify(edge.condition) : '');
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => setDraft(edge?.condition !== undefined ? JSON.stringify(edge.condition) : ''), [edge?.id]);
-  if (!edge) return null;
+function EdgeInspector({ edge, disabled, onChange, fields }: { edge: any; disabled: boolean; onChange: (p: Record<string, unknown>) => void; fields: FieldInfo[] }) {
   return (
     <div>
       <h4>เส้นทาง {edge.from} → {edge.to}</h4>
-      <Field label="เป็นทางค่าเริ่มต้นของทางเลือก">
+      <Field label="เป็นทางค่าเริ่มต้นของทางเลือก (ใช้เมื่อไม่มีเงื่อนไขอื่นเป็นจริง)">
         <input type="checkbox" disabled={disabled} checked={!!edge.default} onChange={(e) => onChange({ default: e.target.checked })} />
       </Field>
-      <Field label='เงื่อนไข (JSON Logic) เช่น {"==":[{"var":"c_approve.decision"},"approved"]}'>
-        <textarea disabled={disabled} rows={4} value={draft} onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => {
-            if (!draft.trim()) { setErr(null); onChange({ condition: undefined }); return; }
-            try { onChange({ condition: JSON.parse(draft) }); setErr(null); } catch { setErr('JSON ไม่ถูกต้อง'); }
-          }} />
-      </Field>
-      {err && <p className="error">{err}</p>}
+      {(!edge.default || edge.condition !== undefined) && (
+        <ConditionEditor value={edge.condition} fields={fields} disabled={disabled} onChange={(c) => onChange({ condition: c })} />
+      )}
       <Field label="เป็นทางส่งกลับแก้ไข (Return)">
         <input type="checkbox" disabled={disabled} checked={!!edge.return} onChange={(e) => onChange({ return: e.target.checked, ...(e.target.checked ? {} : { onReturn: undefined }) })} />
       </Field>

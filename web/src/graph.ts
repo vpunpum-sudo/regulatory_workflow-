@@ -1,5 +1,6 @@
 import { MarkerType, Position, type Edge, type Node } from '@xyflow/react';
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from '../../src/runtime/types';
+import { conditionText, type FieldInfo } from './conditions';
 
 export interface WorkflowBody {
   graph: WorkflowGraph;
@@ -31,8 +32,10 @@ export const nodeLabel = (n: WorkflowNode) => {
   return `${kind}: ${title}${team}`;
 };
 
-const edgeLabel = (e: WorkflowEdge) => {
-  const parts = [e.return ? (e.onReturn === 'keep_siblings' ? 'ส่งกลับ (เก็บสาขาอื่น)' : 'ส่งกลับ') : null, e.default ? 'ค่าเริ่มต้น' : e.condition !== undefined ? 'มีเงื่อนไข' : null];
+/** The text on a path: return, default, and the condition in words when the form can read it. */
+export const edgeLabel = (e: WorkflowEdge, fields?: Map<string, FieldInfo>) => {
+  const cond = e.condition !== undefined ? (conditionText(e.condition, fields) ?? 'มีเงื่อนไข') : null;
+  const parts = [e.return ? (e.onReturn === 'keep_siblings' ? 'ส่งกลับ (เก็บสาขาอื่น)' : 'ส่งกลับ') : null, e.default ? 'ค่าเริ่มต้น' : cond ? `ถ้า ${cond}` : null];
   return parts.filter(Boolean).join(' · ') || undefined;
 };
 

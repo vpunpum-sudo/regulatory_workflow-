@@ -140,10 +140,14 @@ try {
 
     await selectEdge('e_5'); // decide → end
     await page.getByLabel('เป็นทางค่าเริ่มต้นของทางเลือก').check();
-    await selectEdge('e_6'); // decide → a_request
-    const cond = page.getByLabel(/เงื่อนไข \(JSON Logic\)/);
-    await cond.fill('{"==":[{"var":"c_approve.decision"},"rework"]}');
-    await cond.blur();
+    // Fields to branch on come from the saved draft's screens.
+    await page.getByRole('button', { name: /^บันทึก/ }).click();
+    await page.locator('.bar', { hasText: 'บันทึกแล้ว' }).waitFor();
+    await selectEdge('e_6'); // decide → a_request: "ผลการพิจารณา = ส่งกลับ" picked from the approval screen
+    await page.getByRole('button', { name: '+ เพิ่มเงื่อนไข' }).click();
+    await page.getByLabel('ข้อมูลที่ใช้ตัดสิน 1').selectOption('c_approve.decision');
+    await page.getByLabel('ค่าที่เทียบ 1').selectOption('"rework"');
+    await page.locator('.inspector', { hasText: 'สรุป: ถ้า ผลการพิจารณา = ส่งกลับ' }).waitFor();
     await page.getByLabel('เป็นทางส่งกลับแก้ไข (Return)').check();
 
     await page.getByRole('button', { name: /^บันทึก/ }).click();

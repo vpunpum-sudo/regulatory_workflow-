@@ -376,10 +376,14 @@ export function createApi(deps: ApiDeps): ApiServer {
     route('GET', '/api/versions/:id/data-sources', async ({ p, params }) => a.dataSources(p, params.id!));
     route('POST', '/api/versions/:id/lock', async ({ p, params }) => (await a.acquireLock(p, params.id!), { ok: true }));
     route('DELETE', '/api/versions/:id/lock', async ({ p, params }) => (await a.releaseLock(p, params.id!), { ok: true }));
-    route('POST', '/api/versions/:id/validate', async ({ p, params }) => {
+    route('POST', '/api/versions/:id/validate', async ({ p, params, body }) => {
       const v = await a.get(params.id!);
       await policy.enforce(p, 'workflow.read', { type: v.kind, id: v.key });
-      return { problems: await a.validate(params.id!) };
+      // With a body: check the editor's unsaved candidate (live checks while designing); nothing is stored.
+      const candidate = body && typeof body === 'object' && body.body !== undefined ? obj(body, 'body') : null;
+      const g = candidate?.graph as { nodes?: unknown; edges?: unknown } | undefined;
+      if (candidate && v.kind === 'workflow' && !(Array.isArray(g?.nodes) && Array.isArray(g?.edges))) throw new ValidationError('body.body.graph needs nodes and edges');
+      return { problems: candidate ? await a.validateBody(params.id!, candidate as never) : await a.validate(params.id!) };
     });
     route('POST', '/api/versions/:id/submit', async ({ p, params, body }) => ({ changeRequestId: await a.submit(p, params.id!, str(body, 'title')) }));
     route('GET', '/api/versions/:id/impact', async ({ p, params }) => a.impact(p, params.id!));
