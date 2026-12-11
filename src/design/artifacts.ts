@@ -90,8 +90,9 @@ export class ArtifactService {
   async create(p: Principal, kind: ArtifactKind, key: string, name: string, ownerTeam: string, body: WorkflowBody | ScreenBody): Promise<VersionView> {
     await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, team: ownerTeam, orgUnit: await this.teamOrg(ownerTeam) });
     return withTransaction(this.db, async (tx) => {
-      const team = await tx.query<{ id: string; org_unit_id: string }>('SELECT id, org_unit_id FROM iam.teams WHERE key = $1', [ownerTeam]);
+      const team = await tx.query<{ id: string; org_unit_id: string; active: boolean }>('SELECT id, org_unit_id, active FROM iam.teams WHERE key = $1', [ownerTeam]);
       if (!team.rowCount) throw new ValidationError(`unknown team "${ownerTeam}"`);
+      if (!team.rows[0]!.active) throw new ValidationError(`team "${ownerTeam}" is deactivated`);
       const a = await tx.query<{ id: string }>(
         `INSERT INTO design.artifacts (kind, key, name, owner_team_id, org_unit_id, created_by)
          VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, key) DO NOTHING RETURNING id`,
@@ -511,9 +512,10 @@ export class ArtifactService {
     const problems: string[] = [];
     for (const t of [...used].sort()) if (!teamMap[t]) problems.push(`team "${t}" is not mapped`);
     const targets = [...new Set(Object.values(teamMap))];
-    const orgs = await this.db.query<{ key: string; org: string }>(
-      'SELECT t.key, o.key AS org FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = ANY($1)', [targets]);
+    const orgs = await this.db.query<{ key: string; org: string; active: boolean }>(
+      'SELECT t.key, o.key AS org, t.active FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = ANY($1)', [[...targets, ownerTeam]]);
     const orgOfTeam = new Map(orgs.rows.map((r) => [r.key, r.org]));
+    for (const r of orgs.rows) if (!r.active && !problems.includes(`team "${r.key}" is deactivated`)) problems.push(`team "${r.key}" is deactivated`);
     for (const t of targets.sort()) {
       if (!orgOfTeam.has(t)) problems.push(`unknown team "${t}"`);
       else if (orgOfTeam.get(t) !== target) problems.push(`team "${t}" is not in org unit ${target}`);

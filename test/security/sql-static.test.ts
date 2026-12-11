@@ -15,6 +15,7 @@ const REVIEWED = new Set([
   "f.status === 'resolved' ? 'DESC' : ''",      // ops: sort direction from a fixed choice
   "lock ? 'FOR UPDATE OF d' : ''",              // data: optional row lock
   'ORDER', 'OPEN', 'INCIDENT_SELECT', 'sp',     // fixed SQL fragments defined in the same file
+  'USED_BY',                                    // team-admin: fixed sub-query counting what uses a team
 ]);
 
 function files(dir: string): string[] {

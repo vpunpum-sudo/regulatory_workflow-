@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { TeamsAdmin, type AdminTeam } from './TeamsAdmin';
 
 /**
  * สิทธิ์ผู้ใช้ (platform admin only): who may sign in, their roles and teams. Changes apply at once
@@ -11,7 +12,6 @@ interface Row {
   email: string | null; userId: string | null; name: string | null; allowed: boolean; bootstrap: boolean; active: boolean;
   note: string | null; lastLogin: string | null; roles: string[]; teams: string[];
 }
-interface Team { key: string; name: string }
 
 const ROLES: Array<[string, string]> = [
   ['platform_admin', 'ผู้ดูแลระบบ'], ['workflow_designer', 'ผู้ออกแบบ Workflow'], ['change_approver', 'ผู้อนุมัติการเปลี่ยนแปลง'],
@@ -21,22 +21,23 @@ const fmt = (d: string | null) => (d ? new Date(d).toLocaleString('th-TH', { dat
 
 export function AccessAdmin() {
   const [rows, setRows] = useState<Row[]>([]);
-  const [teams, setTeams] = useState<Team[]>([]);
+  const [teams, setTeams] = useState<AdminTeam[]>([]);
   const [email, setEmail] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [changes, setChanges] = useState(0);
 
   const load = async () => {
     try {
       setRows(await api<Row[]>('GET', '/api/admin/access'));
-      setTeams(await api<Team[]>('GET', '/api/teams'));
+      setTeams(await api<AdminTeam[]>('GET', '/api/admin/teams'));
       setError(null);
     } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => void load(), []);
   const run = async (what: string, fn: () => Promise<unknown>) => {
-    try { await fn(); setSaved(what); setError(null); await load(); } catch (e) { setError((e as Error).message); setSaved(null); }
+    try { await fn(); setSaved(what); setError(null); await load(); setChanges((n) => n + 1); } catch (e) { setError((e as Error).message); setSaved(null); }
   };
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
@@ -68,12 +69,13 @@ export function AccessAdmin() {
                 )) : <span className="muted">กำหนดได้หลังเข้าระบบครั้งแรก</span>}
               </td>
               <td>
-                {r.userId ? teams.map((t) => (
+                {r.userId ? teams.filter((t) => t.active || r.teams.includes(t.key)).map((t) => (
                   <label key={t.key} style={{ display: 'block' }}>
                     <input type="checkbox" checked={r.teams.includes(t.key)}
-                      onChange={() => run(`บันทึกทีมของ ${r.email} แล้ว`, () => api('PUT', `/api/admin/users/${r.userId}/teams`, { teams: toggle(r.teams, t.key) }))} /> {t.name}
+                      onChange={() => run(`บันทึกทีมของ ${r.email} แล้ว`, () => api('PUT', `/api/admin/users/${r.userId}/teams`, { teams: toggle(r.teams, t.key) }))} /> {t.name}{t.active ? '' : ' (ปิดใช้งาน)'}
                   </label>
                 )) : null}
+                {r.userId && !teams.length ? <span className="muted">ยังไม่มีทีม สร้างได้ที่ส่วน “ทีม” ด้านล่าง</span> : null}
               </td>
               <td>
                 {r.allowed && !r.bootstrap && r.email && (
@@ -84,6 +86,7 @@ export function AccessAdmin() {
           ))}
         </tbody>
       </table>
+      <TeamsAdmin refresh={changes} onChanged={() => void load()} />
     </section>
   );
 }

@@ -121,8 +121,9 @@ export class TaskInbox {
     await this.policy.enforce(p, 'task.reassign', { type: 'task', id: taskId, team: t.team_key });
     if (!reason.trim()) throw new ValidationError('a reason is required');
     await withTransaction(this.db, async (tx) => {
-      const team = await tx.query('SELECT 1 FROM iam.teams WHERE key = $1', [toTeam]);
+      const team = await tx.query<{ active: boolean }>('SELECT active FROM iam.teams WHERE key = $1', [toTeam]);
       if (!team.rowCount) throw new ValidationError(`unknown team "${toTeam}"`);
+      if (!team.rows[0]!.active) throw new ValidationError(`team "${toTeam}" is deactivated`);
       await tx.query('DELETE FROM work.claims WHERE task_id = $1', [taskId]);
       await tx.query(
         `INSERT INTO work.routing (task_id, team_key, routed_by, reason) VALUES ($1, $2, $3, $4)
