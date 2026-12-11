@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Background, Controls, MiniMap, Position, ReactFlow, addEdge, type Connection } from '@xyflow/react';
 import { api, ApiError } from '../api';
-import { NODE_TYPES, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
+import { EDGE_MARKER, NODE_TYPES, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
 import type { WorkflowNode } from '../../../src/runtime/types';
 import { MappingRules, ProjectionPicker, type DictEntry, type Source } from './MappingEditor';
 import { ScreenDesigner } from './ScreenDesigner';
@@ -321,10 +321,19 @@ function Editor({ versionId }: { versionId: string }) {
     setDirty(false);
     loadSources();
   });
-  const validate = () => run('ตรวจแล้ว', async () => {
-    if (dirty) await save();
-    setProblems((await api('POST', `/api/versions/${versionId}/validate`)).problems);
-  });
+  const validate = async () => {
+    let found: string[] | null = null;
+    await run('ตรวจแล้ว', async () => {
+      if (dirty) await save();
+      found = (await api<{ problems: string[] }>('POST', `/api/versions/${versionId}/validate`)).problems;
+      setProblems(found);
+    });
+    // Say the outcome next to the toolbar, not only at the bottom of the side panel.
+    if (found !== null) {
+      const n = (found as string[]).length;
+      setMsg(n ? { text: `ตรวจแล้ว: พบ ${n} ปัญหา ดูรายการที่แผงด้านขวา`, error: true } : { text: 'ตรวจแล้ว: ไม่พบปัญหา' });
+    }
+  };
   const submit = () => run('ส่งขออนุมัติแล้ว', async () => {
     if (dirty) throw new Error('บันทึกก่อนส่ง');
     const title = window.prompt('ชื่อคำขอเปลี่ยนแปลง', `${v!.key} v${v!.version}`);
@@ -349,7 +358,7 @@ function Editor({ versionId }: { versionId: string }) {
     setDirty(true);
   };
   const onConnect = useCallback((c: Connection) => {
-    setEdges((es) => addEdge({ ...c, id: uniqueId('e', es.map((e) => e.id)), data: { edge: { id: '', from: c.source, to: c.target } } }, es) as FlowEdge[]);
+    setEdges((es) => addEdge({ ...c, id: uniqueId('e', es.map((e) => e.id)), markerEnd: EDGE_MARKER, data: { edge: { id: '', from: c.source, to: c.target } } }, es) as FlowEdge[]);
     setDirty(true);
   }, []);
 

@@ -1,4 +1,4 @@
-import { Position, type Edge, type Node } from '@xyflow/react';
+import { MarkerType, Position, type Edge, type Node } from '@xyflow/react';
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from '../../src/runtime/types';
 
 export interface WorkflowBody {
@@ -9,6 +9,9 @@ export interface WorkflowBody {
 
 export type FlowNode = Node<{ node: WorkflowNode; label: string }>;
 export type FlowEdge = Edge<{ edge: WorkflowEdge }>;
+
+/** An arrow at the target end, so the direction of every path is visible. */
+export const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 18, height: 18 } as const;
 
 export const NODE_TYPES: Array<{ type: WorkflowNode['type']; th: string }> = [
   { type: 'task', th: 'งานของคน' },
@@ -43,7 +46,7 @@ export function toFlow(body: WorkflowBody): { nodes: FlowNode[]; edges: FlowEdge
     sourcePosition: Position.Right,
     targetPosition: Position.Left,
   }));
-  const edges = body.graph.edges.map((e) => ({ id: e.id, source: e.from, target: e.to, label: edgeLabel(e), data: { edge: e } }));
+  const edges = body.graph.edges.map((e) => ({ id: e.id, source: e.from, target: e.to, label: edgeLabel(e), markerEnd: EDGE_MARKER, data: { edge: e } }));
   return { nodes, edges };
 }
 

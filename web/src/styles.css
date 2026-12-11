@@ -2,6 +2,8 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 button { font: inherit; padding: 6px 12px; border: 1px solid #c4c9d0; background: #fff; border-radius: 6px; cursor: pointer; }
+/* The global button padding squeezed the canvas zoom buttons until their icons vanished. */
+.react-flow__controls-button { padding: 4px; }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: #1f5fbf; border-color: #1f5fbf; color: #fff; }
 input, select, textarea { font: inherit; padding: 6px 8px; border: 1px solid #c4c9d0; border-radius: 6px; }
