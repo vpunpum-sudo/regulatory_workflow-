@@ -325,7 +325,12 @@ export function createApi(deps: ApiDeps): ApiServer {
         `SELECT a.kind, a.key, a.name, t.key AS owner_team,
                 (SELECT max(version) FROM design.artifact_versions v WHERE v.artifact_id = a.id AND v.status = 'published') AS published_version,
                 (SELECT row_to_json(x) FROM (SELECT v.id, v.version, v.status FROM design.artifact_versions v
-                   WHERE v.artifact_id = a.id ORDER BY v.version DESC LIMIT 1) x) AS latest
+                   WHERE v.artifact_id = a.id ORDER BY v.version DESC LIMIT 1) x) AS latest,
+                -- Task steps of the latest workflow version, offered when a new screen is created for a step.
+                CASE WHEN a.kind = 'workflow' THEN coalesce((SELECT array_agg(n->>'id' ORDER BY n->>'id') FROM design.artifact_versions v,
+                   jsonb_array_elements(coalesce(v.body->'graph'->'nodes', '[]'::jsonb)) n
+                   WHERE v.id = (SELECT v2.id FROM design.artifact_versions v2 WHERE v2.artifact_id = a.id ORDER BY v2.version DESC LIMIT 1)
+                     AND n->>'type' = 'task'), '{}') END AS "taskNodes"
            FROM design.artifacts a JOIN iam.teams t ON t.id = a.owner_team_id
           WHERE ($1::text IS NULL OR a.kind = $1) ORDER BY a.kind, a.key`,
         [query.get('kind')],

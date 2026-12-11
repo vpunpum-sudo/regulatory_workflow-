@@ -8,7 +8,36 @@ import { ScreenDesigner } from './ScreenDesigner';
 import { SimulationPanel } from './SimulationPanel';
 import { AiPanel } from './AiPanel';
 
-interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; published_version: number | null; latest: { id: string; version: number; status: string } }
+interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
+interface Team { key: string; name: string; orgUnit: string }
+interface ScreenOption { key: string; name: string; published: boolean }
+
+/** Teams that can be chosen for new work (active only), from the same list the admin manages. */
+function useTeams(): Team[] | null {
+  const [teams, setTeams] = useState<Team[] | null>(null);
+  useEffect(() => { api<Team[]>('GET', '/api/teams').then(setTeams).catch(() => setTeams([])); }, []);
+  return teams;
+}
+
+/** A team picker fed from the team list. A value that is no longer offered (deactivated or unknown) stays visible. */
+function TeamSelect({ value, onChange, teams, label, empty, disabled }: {
+  value: string; onChange: (v: string) => void; teams: Team[] | null; label: string; empty: string; disabled?: boolean;
+}) {
+  const known = teams?.some((t) => t.key === value);
+  return (
+    <select aria-label={label} disabled={disabled || teams === null} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{teams === null ? 'กำลังโหลดทีม…' : teams.length ? empty : '— ยังไม่มีทีม —'}</option>
+      {value && !known && <option value={value}>{value} (ไม่พบหรือปิดใช้งาน)</option>}
+      {teams?.map((t) => <option key={t.key} value={t.key}>{t.name} ({t.key})</option>)}
+    </select>
+  );
+}
+
+function NoTeamsHint({ teams }: { teams: Team[] | null }) {
+  if (!teams || teams.length) return null;
+  return <p className="warn-text small">ยังไม่มีทีมในระบบ ผู้ดูแลระบบสร้างทีมได้ที่เมนู <a href="#/access">สิทธิ์ผู้ใช้</a> ส่วน “ทีม” (No teams yet: an admin creates them under สิทธิ์ผู้ใช้)</p>;
+}
+
 interface Version { id: string; kind: string; key: string; version: number; status: string; body: any; rowVersion: number; lock: { username: string } | null }
 
 export function Builder({ versionId }: { versionId?: string }) {
@@ -120,12 +149,22 @@ function CopyTemplate({ from, onError }: { from: string; onError: (m: string) =>
 function ArtifactList() {
   const [rows, setRows] = useState<ArtifactRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
-  const [form, setForm] = useState({ key: '', name: '', ownerTeam: 'platform' });
+  const teams = useTeams();
+  const [form, setForm] = useState({ key: '', name: '', ownerTeam: '' });
   const [screenForm, setScreenForm] = useState({ key: '', name: '', nodeId: '', team: '' });
   const [shown, setShown] = useState<string | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const load = () => api<ArtifactRow[]>('GET', '/api/artifacts').then(setRows).catch((e) => setMsg(e.message));
   useEffect(() => void load(), []);
+  // Default owner team: the user's own team if they have one, else the first team.
+  useEffect(() => {
+    if (!teams?.length || form.ownerTeam) return;
+    api<{ teams: string[] }>('GET', '/api/me').then((me) => {
+      const mine = teams.find((t) => me.teams.includes(t.key)) ?? teams[0]!;
+      setForm((f) => (f.ownerTeam ? f : { ...f, ownerTeam: mine.key }));
+    }).catch(() => undefined);
+  }, [teams]);
+  const workflowNodes = useMemo(() => [...new Set(rows.filter((r) => r.kind === 'workflow').flatMap((r) => r.taskNodes ?? []))].sort(), [rows]);
 
   const create = async () => {
     try {
@@ -184,22 +223,26 @@ function ArtifactList() {
           })}
         </tbody>
       </table>
+      {rows.length === 0 && <p className="muted">ยังไม่มี Workflow หรือหน้าจอ เริ่มสร้างได้จากด้านล่าง</p>}
       <h3>สร้าง Workflow ใหม่</h3>
+      <NoTeamsHint teams={teams} />
       <div className="row">
-        <input placeholder="key เช่น site_survey" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
-        <input placeholder="ชื่อ" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <input placeholder="ทีมเจ้าของ" value={form.ownerTeam} onChange={(e) => setForm({ ...form, ownerTeam: e.target.value })} />
-        <button className="primary" onClick={create}>สร้าง</button>
+        <input aria-label="key ของ Workflow" placeholder="key เช่น site_survey" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
+        <input aria-label="ชื่อ Workflow" placeholder="ชื่อ" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <TeamSelect label="ทีมเจ้าของ" empty="— เลือกทีมเจ้าของ —" teams={teams} value={form.ownerTeam} onChange={(v) => setForm({ ...form, ownerTeam: v })} />
+        <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam} onClick={create}>สร้าง</button>
         <label className="file">นำเข้าไฟล์ <input type="file" accept="application/json" onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} /></label>
       </div>
       <h3>สร้างหน้าจอใหม่</h3>
       <div className="row">
-        <input placeholder="key เช่น scr_survey" value={screenForm.key} onChange={(e) => setScreenForm({ ...screenForm, key: e.target.value })} />
-        <input placeholder="ชื่อหน้าจอ" value={screenForm.name} onChange={(e) => setScreenForm({ ...screenForm, name: e.target.value })} />
-        <input placeholder="รหัสขั้นตอน (node id)" value={screenForm.nodeId} onChange={(e) => setScreenForm({ ...screenForm, nodeId: e.target.value })} />
-        <input placeholder="ทีมที่ทำขั้นตอนนี้" value={screenForm.team} onChange={(e) => setScreenForm({ ...screenForm, team: e.target.value })} />
-        <button className="primary" onClick={createScreen}>สร้างหน้าจอ</button>
+        <input aria-label="key ของหน้าจอ" placeholder="key เช่น scr_survey" value={screenForm.key} onChange={(e) => setScreenForm({ ...screenForm, key: e.target.value })} />
+        <input aria-label="ชื่อหน้าจอ" placeholder="ชื่อหน้าจอ" value={screenForm.name} onChange={(e) => setScreenForm({ ...screenForm, name: e.target.value })} />
+        <input aria-label="รหัสขั้นตอน" list="task-node-ids" placeholder="รหัสขั้นตอน (node id)" value={screenForm.nodeId} onChange={(e) => setScreenForm({ ...screenForm, nodeId: e.target.value })} />
+        <datalist id="task-node-ids">{workflowNodes.map((n) => <option key={n} value={n} />)}</datalist>
+        <TeamSelect label="ทีมที่ทำขั้นตอนนี้" empty="— ทีมที่ทำขั้นตอนนี้ —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm({ ...screenForm, team: v })} />
+        <button className="primary" disabled={!screenForm.key || !screenForm.name || !screenForm.nodeId || !form.ownerTeam} onClick={createScreen}>สร้างหน้าจอ</button>
       </div>
+      <p className="muted small">หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่</p>
     </section>
   );
 }
@@ -218,7 +261,8 @@ function Editor({ versionId }: { versionId: string }) {
   const [generation, setGeneration] = useState(0);
   const [me, setMe] = useState<string>('');
   const [screens, setScreens] = useState<Record<string, string>>({});
-  const [screenKeys, setScreenKeys] = useState<string[]>([]);
+  const [screenOptions, setScreenOptions] = useState<ScreenOption[] | null>(null);
+  const teams = useTeams();
   const [projection, setProjection] = useState<string[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [dictionary, setDictionary] = useState<DictEntry[]>([]);
@@ -229,9 +273,9 @@ function Editor({ versionId }: { versionId: string }) {
     api<DictEntry[]>('GET', '/api/data/fields').then(setDictionary).catch(() => setDictionary([]));
   }, []);
   useEffect(() => {
-    api<{ key: string; published_version: number | null }[]>('GET', '/api/artifacts?kind=screen')
-      .then((list) => setScreenKeys(list.filter((x) => x.published_version).map((x) => x.key)))
-      .catch(() => setScreenKeys([]));
+    api<{ key: string; name: string; published_version: number | null }[]>('GET', '/api/artifacts?kind=screen')
+      .then((list) => setScreenOptions(list.map((x) => ({ key: x.key, name: x.name, published: !!x.published_version }))))
+      .catch(() => setScreenOptions([]));
   }, []);
 
   const load = useCallback(async () => {
@@ -402,7 +446,7 @@ function Editor({ versionId }: { versionId: string }) {
         <aside className="inspector">
           {selNode && (
             <NodeInspector key={selNode.id} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
-              screen={screens[selNode.id] ?? ''} screenKeys={screenKeys} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
+              screen={screens[selNode.id] ?? ''} screenOptions={screenOptions} teams={teams} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
           )}
           {selEdge && <EdgeInspector edge={selEdge.data?.edge} disabled={!editable} onChange={patchEdge} />}
           {!selected && <p className="muted">เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ</p>}
@@ -438,9 +482,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys, onBindScreen, sources, dictionary }: {
+function NodeInspector({ node, disabled, onChange, onRename, screen, screenOptions, teams, onBindScreen, sources, dictionary }: {
   node: WorkflowNode; disabled: boolean; onChange: (p: Record<string, unknown>) => void; onRename: (id: string) => void;
-  screen: string; screenKeys: string[]; onBindScreen: (key: string) => void; sources: Source[]; dictionary: DictEntry[];
+  screen: string; screenOptions: ScreenOption[] | null; teams: Team[] | null; onBindScreen: (key: string) => void; sources: Source[]; dictionary: DictEntry[];
 }) {
   const n = node as Record<string, any>;
   const [idDraft, setIdDraft] = useState(node.id);
@@ -462,13 +506,24 @@ function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys,
       </Field>
       {node.type === 'task' && (
         <>
-          {text('label', 'ชื่อขั้นตอน')}{text('assignee', 'ทีมที่รับผิดชอบ')}
+          {text('label', 'ชื่อขั้นตอน')}
+          <Field label="ทีมที่รับผิดชอบ">
+            <TeamSelect label="ทีมที่รับผิดชอบ" empty="— เลือกทีม —" teams={teams} disabled={disabled} value={n.assignee ?? ''} onChange={(v) => onChange({ assignee: v || undefined })} />
+          </Field>
+          <NoTeamsHint teams={teams} />
           <Field label="หน้าจอของขั้นตอน">
-            <select disabled={disabled} value={screen} onChange={(e) => onBindScreen(e.target.value)}>
-              <option value="">— ไม่มี —</option>
-              {[...new Set([...screenKeys, ...(screen ? [screen] : [])])].map((k) => <option key={k} value={k}>{k}</option>)}
+            <select aria-label="หน้าจอของขั้นตอน" disabled={disabled || screenOptions === null} value={screen} onChange={(e) => onBindScreen(e.target.value)}>
+              <option value="">{screenOptions === null ? 'กำลังโหลดหน้าจอ…' : screenOptions.length ? '— ไม่มี —' : '— ยังไม่มีหน้าจอ —'}</option>
+              {screen && !screenOptions?.some((o) => o.key === screen) && <option value={screen}>{screen} (ไม่พบ)</option>}
+              {screenOptions?.map((o) => (
+                <option key={o.key} value={o.key} disabled={!o.published && o.key !== screen}>
+                  {o.name} ({o.key}){o.published ? '' : ' · ยังไม่อนุมัติ'}
+                </option>
+              ))}
             </select>
           </Field>
+          {screenOptions && !screenOptions.length && <p className="muted small">สร้างหน้าจอได้ที่หน้ารายการ “ออกแบบ Workflow” แล้วส่งอนุมัติ จึงจะเลือกที่นี่ได้</p>}
+          {screenOptions?.some((o) => !o.published) && <p className="muted small">หน้าจอที่ยังไม่อนุมัติจะเลือกได้หลังได้รับอนุมัติแล้ว</p>}
           {num('slaMs', 'SLA (ชั่วโมง)', 3_600_000)}
           <Field label="นับ SLA แบบ">
             <select disabled={disabled} value={n.slaCalendar ?? 'elapsed'} onChange={(e) => onChange({ slaCalendar: e.target.value === 'elapsed' ? undefined : e.target.value })}>
@@ -478,7 +533,7 @@ function NodeInspector({ node, disabled, onChange, onRename, screen, screenKeys,
           </Field>
           {num('maxVisits', 'ทำซ้ำได้สูงสุด (ครั้ง, ค่าเริ่มต้น 20)')}
           <Field label="เกิน SLA แล้วส่งต่อให้ทีม">
-            <input disabled={disabled} placeholder="ไม่ส่งต่อ" value={n.escalateTo ?? ''} onChange={(e) => onChange({ escalateTo: e.target.value || undefined })} />
+            <TeamSelect label="เกิน SLA แล้วส่งต่อให้ทีม" empty="ไม่ส่งต่อ" teams={teams} disabled={disabled} value={n.escalateTo ?? ''} onChange={(v) => onChange({ escalateTo: v || undefined })} />
           </Field>
         </>
       )}
