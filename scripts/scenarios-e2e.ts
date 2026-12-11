@@ -108,7 +108,7 @@ try {
       await idInput.fill(id);
       await idInput.press('Enter');
       if (props.label) await page.getByLabel('ชื่อขั้นตอน').fill(props.label);
-      if (props.team) await page.getByLabel('ทีมที่รับผิดชอบ').fill(props.team);
+      if (props.team) await page.getByLabel('ทีมที่รับผิดชอบ').selectOption(props.team);
       if (props.screen) await page.getByLabel('หน้าจอของขั้นตอน').selectOption(props.screen);
     };
     const connect = async (from: string, to: string) => {

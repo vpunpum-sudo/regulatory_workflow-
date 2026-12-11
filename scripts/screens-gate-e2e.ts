@@ -121,7 +121,7 @@ async function build(page: any, key: string, name: string, def: ScreenBody): Pro
   await page.getByPlaceholder('key เช่น scr_survey').fill(key);
   await page.getByPlaceholder('ชื่อหน้าจอ').fill(name);
   await page.getByPlaceholder('รหัสขั้นตอน (node id)').fill(def.nodeId);
-  await page.getByPlaceholder('ทีมที่ทำขั้นตอนนี้').fill(def.actions[0]!.roles[0]!);
+  await page.getByLabel('ทีมที่ทำขั้นตอนนี้').selectOption(def.actions[0]!.roles[0]!);
   await page.getByRole('button', { name: 'สร้างหน้าจอ' }).click();
   await page.waitForSelector('.designer .palette');
   const versionId = decodeURIComponent(page.url().split('/').pop()!);

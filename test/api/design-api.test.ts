@@ -73,6 +73,9 @@ test('Builder API: create, lock, save, validate, submit, review, list, export/im
   const saved = await call('dana', 'PUT', `/api/versions/${id}`, { body: { graph: engineeringGraph }, rowVersion: view.rowVersion });
   assert.equal(saved.status, 200);
   assert.equal((await call('dana', 'PUT', `/api/versions/${id}`, { body: { graph: engineeringGraph }, rowVersion: view.rowVersion })).status, 409, 'stale row version');
+  // The list offers the latest version's task steps, so a new screen can be created for one of them.
+  const listed = ((await call('dana', 'GET', '/api/artifacts?kind=workflow')).body as any[]).find((r) => r.key === 'engineering');
+  assert.deepEqual(listed.taskNodes, engineeringGraph.nodes.filter((n) => n.type === 'task').map((n) => n.id).sort());
   assert.deepEqual((await call('dana', 'POST', `/api/versions/${id}/validate`)).body.problems, []);
 
   const cr = (await call('dana', 'POST', `/api/versions/${id}/submit`, { title: 'งานติดตั้ง v1' })).body.changeRequestId;
