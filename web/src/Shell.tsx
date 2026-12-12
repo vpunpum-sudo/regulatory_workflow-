@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  Activity, ArrowRightLeft, ClipboardCheck, Database, Inbox, LogOut, PanelLeftClose, PanelLeftOpen,
+  Activity, ArrowRightLeft, LayoutDashboard, ClipboardCheck, Database, Inbox, LogOut, PanelLeftClose, PanelLeftOpen,
   Plug, ScrollText, ShieldCheck, Workflow, type LucideIcon,
 } from 'lucide-react';
 import { api } from './api';
@@ -14,7 +14,7 @@ import { ThemeToggle } from './ThemeToggle';
 export interface NavItem { page: string; label: string; icon: LucideIcon; count?: number }
 
 export const NAV_ICONS = {
-  inbox: Inbox, builder: Workflow, data: Database, integrations: Plug, reviews: ClipboardCheck,
+  overview: LayoutDashboard, inbox: Inbox, builder: Workflow, data: Database, integrations: Plug, reviews: ClipboardCheck,
   access: ShieldCheck, audit: ScrollText, ops: Activity, migrations: ArrowRightLeft,
 } satisfies Record<string, LucideIcon>;
 
@@ -63,7 +63,7 @@ export function Shell(props: {
   return (
     <div className={`shell app${collapsed ? ' collapsed' : ''}`}>
       <aside className="sidebar" aria-label="เมนูหลัก">
-        <a className="brand" href="#/inbox">
+        <a className="brand" href="#/overview">
           <span className="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M5 6h6v5H5zM13 13h6v5h-6zM8 11v4h5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>
           </span>
