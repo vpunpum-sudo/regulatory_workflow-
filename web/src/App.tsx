@@ -38,11 +38,15 @@ export function App() {
   useEffect(() => {
     currentUser().then(setUser).catch((e) => setError(String(e)));
   }, []);
-  useEffect(() => {
-    if (user) api<Me>('GET', '/api/me').then(setMe).catch((e) => {
-      if (e instanceof ApiError && e.status === 403) setDenied(true); else setError(e.message);
+  const [meFailed, setMeFailed] = useState<string | null>(null);
+  const loadMe = () => {
+    setMeFailed(null);
+    api<Me>('GET', '/api/me').then(setMe).catch((e) => {
+      if (e instanceof ApiError && e.status === 403) setDenied(true);
+      else setMeFailed(e.message || 'เชื่อมต่อ API ไม่ได้');
     });
-  }, [user]);
+  };
+  useEffect(() => { if (user) loadMe(); }, [user]);
 
   if (user === undefined) return <p className="pad">กำลังโหลด…</p>;
   if (user && denied) {
@@ -108,6 +112,12 @@ export function App() {
         </span>
       </header>
       {error && <p className="error pad">{error}</p>}
+      {meFailed && (
+        <p className="error pad" role="alert">
+          โหลดสิทธิ์ของคุณไม่ได้ เมนูอื่นจึงยังไม่แสดง: {meFailed}{' '}
+          <button onClick={loadMe}>ลองอีกครั้ง</button>
+        </p>
+      )}
       <main>
         {page === 'inbox' && <Inbox />}
         {page === 'builder' && <Builder versionId={hash.split('/')[2]} />}
