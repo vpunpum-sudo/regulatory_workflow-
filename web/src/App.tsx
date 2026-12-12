@@ -13,6 +13,7 @@ import { Operations } from './pages/Operations';
 import { AuditLog } from './pages/AuditLog';
 import { SharedData } from './pages/SharedData';
 import { useLocale } from './locale';
+import { ThemeToggle } from './ThemeToggle';
 
 interface Me { username: string; roles: string[]; teams: string[] }
 
@@ -99,6 +100,7 @@ export function App() {
           {(can('workflow_designer') || can('change_approver')) && <a href="#/migrations" className={page === 'migrations' ? 'active' : ''}>ย้ายงาน</a>}
         </nav>
         <span className="who">
+          <ThemeToggle />
           <span className="segmented" role="group" aria-label="ภาษาของหน้าจองาน">
             <button className={locale === 'th' ? 'active' : ''} onClick={() => setLocale('th')}>ไทย</button>
             <button className={locale === 'en' ? 'active' : ''} onClick={() => setLocale('en')}>EN</button>
