@@ -4,7 +4,8 @@
  * restyles the existing class names; no page logic depends on it.
  */
 :root {
-  --font: 'IBM Plex Sans Thai', system-ui, 'Noto Sans Thai', sans-serif;
+  /* Thai-friendly system fonts: Sukhumvit Set (Mac/iPhone), Leelawadee UI (Windows), Noto Sans Thai (Android/Linux). */
+  --font: system-ui, -apple-system, 'Sukhumvit Set', 'Leelawadee UI', 'Noto Sans Thai', 'Segoe UI', sans-serif;
   --bg: #eceee8;
   --surface: #fbfbf8;
   --surface-2: #f3f4ef;
