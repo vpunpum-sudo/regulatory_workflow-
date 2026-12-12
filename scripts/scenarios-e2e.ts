@@ -100,6 +100,9 @@ try {
     await page.getByPlaceholder('ชื่อ', { exact: true }).fill('Scenario A: คำขอจัดซื้อ');
     await page.getByRole('button', { name: 'สร้าง', exact: true }).click();
     await page.waitForSelector('.react-flow__node');
+    // Drawn by its handles in the free view; the team-lane view is checked once it is drawn.
+    await page.getByRole('button', { name: 'อิสระ', exact: true }).click();
+    await page.waitForSelector('.react-flow__node[data-id="start"]');
 
     const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
     const add = async (button: string, id: string, props: { label?: string; team?: string; screen?: string } = {}) => {
@@ -154,6 +157,16 @@ try {
     await page.getByRole('button', { name: 'ตรวจความถูกต้อง' }).click();
     await page.getByText('ไม่พบปัญหา').waitFor();
     await shot(page, 'scenario-a-builder');
+    // The same workflow as team lanes: one lane per team, a diamond for the decision, Yes/No on its ways out.
+    await page.getByRole('button', { name: 'ช่องทีม', exact: true }).click();
+    await page.locator('.sl-lane-head').nth(2).waitFor();
+    const lanes = await page.locator('.sl-lane-head').count();
+    if (lanes !== 3) throw new Error(`expected 3 team lanes, saw ${lanes}`);
+    await page.locator('.react-flow__node[data-id="decide"] .sl-diamond').waitFor();
+    await page.locator('.react-flow__edge.sl-yes').waitFor();
+    await page.locator('.react-flow__edge.sl-no').waitFor();
+    await shot(page, 'scenario-a-swimlane');
+    await page.getByRole('button', { name: 'อิสระ', exact: true }).click();
     page.once('dialog', (d: any) => d.accept('Scenario A รุ่นแรก'));
     await page.getByRole('button', { name: 'ส่งขออนุมัติ' }).click();
     await page.getByText('in_review').waitFor();
