@@ -183,3 +183,17 @@ export function yesNo(edges: Array<Pick<WorkflowEdge, 'id' | 'from' | 'condition
   }
   return out;
 }
+
+/** "จัดวางอัตโนมัติ" for the free view: columns follow the flow left to right, branches stack downwards. */
+export function layeredPositions(nodes: WorkflowNode[], edges: E[]): Record<string, { x: number; y: number }> {
+  const { rank } = ranks(nodes, edges);
+  const used = new Map<number, number>();
+  const out: Record<string, { x: number; y: number }> = {};
+  for (const n of [...nodes].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!)) {
+    const r = rank.get(n.id)!;
+    const row = used.get(r) ?? 0;
+    used.set(r, row + 1);
+    out[n.id] = { x: 80 + r * 220, y: 60 + row * 130 };
+  }
+  return out;
+}
