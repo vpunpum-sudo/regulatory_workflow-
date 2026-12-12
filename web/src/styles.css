@@ -174,3 +174,18 @@ button.link-plain { background: none; border: none; padding: 0; color: inherit; 
 .react-flow__edge.sl-no .react-flow__edge-text { fill: #fff; }
 .swimlanes .react-flow__edge-text { font-size: 12px; }
 .react-flow__minimap .mm-lane { fill: #e8f4f4; stroke: #9cc5c7; }
+
+/* Shape palette on the left of the workflow diagram. */
+.wf-palette { width: 132px; flex: none; padding: 10px 8px; background: #fff; border-right: 1px solid #e2e5e9; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.wf-palette-title { font-weight: 600; font-size: 13px; color: #3d4650; padding: 0 2px 2px; }
+.wf-palette button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; font-size: 12px; cursor: grab; text-align: center; }
+.wf-palette button:hover { border-color: #2f6f73; background: #f2f9f9; }
+.wf-palette button:active { cursor: grabbing; }
+.pal-icon { width: 36px; height: 24px; }
+.pal-icon rect, .pal-icon polygon { fill: #a9d8db; stroke: #5f9ea2; stroke-width: 1.2; }
+.pal-icon rect.auto { fill: #dcecf9; stroke: #7fa7cc; }
+.pal-end rect { fill: #f6cf4a; stroke: #c99a10; }
+.pal-icon polygon { fill: #ffa587; stroke: #d9734f; }
+.pal-parallel polygon, .pal-join polygon { fill: #ffd8a8; stroke: #d09040; }
+.pal-icon .mark { stroke: #7a4a10; stroke-width: 1.6; fill: none; }
+.wf-palette-hint { font-size: 11px; color: #5b6470; margin: 6px 2px 0; line-height: 1.4; }

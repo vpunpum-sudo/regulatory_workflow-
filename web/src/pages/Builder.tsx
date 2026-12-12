@@ -10,7 +10,9 @@ import { AiPanel } from './AiPanel';
 import { describeProblems, type Problem } from '../problems';
 import { ConditionEditor } from './ConditionEditor';
 import { conditionText, type FieldInfo } from '../conditions';
-import { NO_TEAM, laneAt, layoutSwimlanes, shapeOf, sides, yesNo } from '../swimlane';
+import { NO_TEAM, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, yesNo } from '../swimlane';
+import { UndoHistory } from '../history';
+import { DRAG_TYPE, ShapePalette } from './ShapePalette';
 import { SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
 
 type View = 'lanes' | 'free';
@@ -296,6 +298,11 @@ function Editor({ versionId }: { versionId: string }) {
       .catch(() => setScreenOptions([]));
   }, []);
 
+  // Undo/redo: whole-draft snapshots, taken a moment after each change so one drag is one step.
+  const history = useRef(new UndoHistory(''));
+  const historyReset = useRef(true);
+  const savedState = useRef('');
+  const [, setHistoryTick] = useState(0);
   const load = useCallback(async () => {
     const [ver, who] = await Promise.all([api<Version>('GET', `/api/versions/${versionId}`), api('GET', '/api/me')]);
     setMe(who.username);
@@ -313,6 +320,7 @@ function Editor({ versionId }: { versionId: string }) {
       loadSources();
     }
     setDirty(false);
+    historyReset.current = true;
     setGeneration((g) => g + 1);
   }, [versionId, loadSources]);
   useEffect(() => { load().catch((e) => setMsg({ text: e.message, error: true })); }, [load]);
@@ -331,9 +339,54 @@ function Editor({ versionId }: { versionId: string }) {
       return false;
     }
   };
+  const bodyJson = useMemo(() => JSON.stringify(body), [body]);
+  useEffect(() => {
+    if (historyReset.current) {
+      historyReset.current = false;
+      history.current.reset(bodyJson);
+      savedState.current = bodyJson;
+      setHistoryTick((t) => t + 1);
+      return;
+    }
+    const t = setTimeout(() => { if (history.current.record(bodyJson)) setHistoryTick((x) => x + 1); }, 400);
+    return () => clearTimeout(t);
+  }, [bodyJson]);
+  const restore = (state: string | null) => {
+    if (state === null) return;
+    const b = JSON.parse(state) as WorkflowBody;
+    const f = toFlow(b);
+    setNodes(f.nodes);
+    setEdges(f.edges);
+    setScreens({ ...(b.screens ?? {}) });
+    setProjection([...(b.graph.projection ?? [])]);
+    setSelected((sel) => (sel && (sel.kind === 'node' ? f.nodes : f.edges).some((x) => x.id === sel.id) ? sel : null));
+    setDirty(state !== savedState.current);
+    setHistoryTick((t) => t + 1);
+  };
+  const undo = () => {
+    // A change still waiting to be recorded counts as the latest step.
+    history.current.record(bodyJson);
+    restore(history.current.undo());
+  };
+  const redo = () => restore(history.current.redo());
+  const keys = useRef({ undo, redo, editable: false });
+  keys.current = { undo, redo, editable: !!editable };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!keys.current.editable || !(e.ctrlKey || e.metaKey)) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.closest('input, textarea, select, [contenteditable="true"]'))) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); keys.current.undo(); }
+      else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); keys.current.redo(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const save = () => run('บันทึกแล้ว', async () => {
     const saved = await api<Version>('PUT', `/api/versions/${versionId}`, { body, rowVersion: v!.rowVersion });
     setV({ ...v!, rowVersion: saved.rowVersion, body });
+    savedState.current = bodyJson;
     setDirty(false);
     loadSources();
   });
@@ -457,13 +510,42 @@ function Editor({ versionId }: { versionId: string }) {
     a.click();
   });
 
-  const addNode = (type: WorkflowNode['type']) => {
+  /**
+   * Adds a step. From the palette it may land at a point (free view) or in a lane (that team, for a
+   * human step), and be joined to the step that was selected.
+   */
+  const addNode = (type: WorkflowNode['type'], opts: { at?: { x: number; y: number }; team?: string; after?: string } = {}) => {
     const id = uniqueId(type, nodes.map((n) => n.id));
     const node = { id, type, ...(type === 'timer' ? { durationMs: 86_400_000 } : {}), ...(type === 'join' ? { policy: 'all' } : {}), ...(type === 'service' ? { handler: '' } : {}), ...(type === 'wait' ? { event: '', correlate: { var: 'input.ref' } } : {}) } as WorkflowNode;
     // New steps go on a free row below the existing diagram, left to right, so they never overlap.
-    setNodes((ns) => [...ns, { id, position: nextFreeSpot(ns), data: { node, label: nodeLabel(node) }, className: `wf-node wf-${type}`, sourcePosition: Position.Right, targetPosition: Position.Left }]);
+    if (type === 'task' && opts.team) (node as { assignee?: string }).assignee = opts.team;
+    setNodes((ns) => [...ns, { id, position: opts.at ?? nextFreeSpot(ns), data: { node, label: nodeLabel(node) }, className: `wf-node wf-${type}`, sourcePosition: Position.Right, targetPosition: Position.Left }]);
+    const after = opts.after;
+    if (after && nodes.some((n) => n.id === after && n.data.node.type !== 'end')) {
+      setEdges((es) => [...es, { id: uniqueId('e', es.map((e) => e.id)), source: after, target: id, markerEnd: EDGE_MARKER, data: { edge: { id: '', from: after, to: id } } }]);
+    }
     setSelected({ kind: 'node', id });
     setDirty(true);
+  };
+  const onDrop = (e: React.DragEvent) => {
+    const type = e.dataTransfer.getData(DRAG_TYPE) as WorkflowNode['type'];
+    if (!type || !editable || !flow) return;
+    e.preventDefault();
+    const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    const after = selected?.kind === 'node' ? selected.id : undefined;
+    if (view === 'lanes') {
+      const lane = laneAt(lanes.lanes, p.x);
+      addNode(type, { team: lane && lane.key !== NO_TEAM ? lane.key : undefined, after });
+    } else {
+      addNode(type, { at: { x: Math.round(p.x - 80), y: Math.round(p.y - 25) }, after });
+    }
+  };
+  /** Free view: tidy every step into columns that follow the flow. */
+  const autoLayout = () => {
+    const pos = layeredPositions(body.graph.nodes, body.graph.edges);
+    setNodes((ns) => ns.map((n) => (pos[n.id] ? { ...n, position: pos[n.id]! } : n)));
+    setDirty(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => { flow?.fitView({ duration: 300, padding: 0.06 }); }));
   };
   const onConnect = useCallback((c: Connection) => {
     setEdges((es) => addEdge({ ...c, id: uniqueId('e', es.map((e) => e.id)), markerEnd: EDGE_MARKER, data: { edge: { id: '', from: c.source, to: c.target } } }, es) as FlowEdge[]);
@@ -535,7 +617,9 @@ function Editor({ versionId }: { versionId: string }) {
           <button aria-pressed={view === 'lanes'} onClick={() => setView('lanes')}>ช่องทีม</button>
           <button aria-pressed={view === 'free'} onClick={() => setView('free')}>อิสระ</button>
         </span>
-        {editable && NODE_TYPES.map((t) => <button key={t.type} onClick={() => addNode(t.type)}>+ {t.th}</button>)}
+        {editable && <button onClick={undo} disabled={!history.current.canUndo && bodyJson === history.current.state} title="ย้อนกลับ (Ctrl+Z)">↶ ย้อนกลับ</button>}
+        {editable && <button onClick={redo} disabled={!history.current.canRedo} title="ทำซ้ำ (Ctrl+Shift+Z)">↷ ทำซ้ำ</button>}
+        {editable && view === 'free' && <button onClick={autoLayout}>จัดวางอัตโนมัติ</button>}
         <span className="spacer" />
         {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}
         <button onClick={validate}>ตรวจความถูกต้อง</button>
@@ -546,8 +630,9 @@ function Editor({ versionId }: { versionId: string }) {
       </div>
       {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
       <div className="canvas-area">
+        {editable && <ShapePalette onAdd={(t) => addNode(t)} />}
         <div className="canvas-col">
-        <div className="canvas">
+        <div className="canvas" onDragOver={(e) => { if (editable && e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }} onDrop={onDrop}>
           <ReactFlow
             key={`${generation}-${view}`}
             className={view === 'lanes' ? 'swimlanes' : undefined}
@@ -575,6 +660,7 @@ function Editor({ versionId }: { versionId: string }) {
             deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
             fitView
             fitViewOptions={{ padding: 0.06 }}
+            minZoom={0.2}
           >
             <Background />
             <Controls />
