@@ -20,6 +20,9 @@ export const SIZE: Record<Shape, { w: number; h: number }> = {
 export const LANE_HEADER = 44;
 export const COL_W = 230;
 export const ROW_H = 104;
+/** Extra width of a lane that has notes, and the note box inside it. */
+export const NOTE_COL = 176;
+export const NOTE = { w: 160, h: 72 };
 
 export function shapeOf(type: WorkflowNode['type']): Shape {
   if (type === 'start' || type === 'end') return 'oval';
@@ -35,6 +38,8 @@ export interface SwimlaneLayout {
   nodes: Map<string, Placed>;
   /** Paths that go back up the page (loops and returns), drawn so the loop is easy to see. */
   back: Set<string>;
+  /** Where the note of a step goes: in a column on the right of its lane, level with the step. */
+  notes: Map<string, { x: number; y: number }>;
 }
 
 type E = Pick<WorkflowEdge, 'id' | 'from' | 'to' | 'return'>;
@@ -106,7 +111,7 @@ export function ranks(nodes: WorkflowNode[], edges: E[]): { rank: Map<string, nu
   return { rank, back };
 }
 
-export function layoutSwimlanes(nodes: WorkflowNode[], edges: E[]): SwimlaneLayout {
+export function layoutSwimlanes(nodes: WorkflowNode[], edges: E[], noted: Set<string> = new Set()): SwimlaneLayout {
   const lane = laneOf(nodes, edges);
   const { rank, back } = ranks(nodes, edges);
   // Lanes in the order the work first reaches them; steps without a team last.
@@ -127,8 +132,9 @@ export function layoutSwimlanes(nodes: WorkflowNode[], edges: E[]): SwimlaneLayo
   for (const key of keys) {
     let cols = 1;
     for (const [cell, c] of count) if (cell.startsWith(`${key}\u0000`)) cols = Math.max(cols, c);
-    lanes.push({ key, x, width: cols * COL_W });
-    x += cols * COL_W;
+    const extra = byFlow.some((n) => noted.has(n.id) && lane.get(n.id) === key) ? NOTE_COL : 0;
+    lanes.push({ key, x, width: cols * COL_W + extra });
+    x += cols * COL_W + extra;
   }
   const laneX = new Map(lanes.map((l) => [l.key, l.x]));
   const placed = new Map<string, Placed>();
@@ -144,7 +150,15 @@ export function layoutSwimlanes(nodes: WorkflowNode[], edges: E[]): SwimlaneLayo
       y: LANE_HEADER + 20 + r * ROW_H + (ROW_H - 20 - h) / 2,
     });
   }
-  return { lanes, nodes: placed, back, height: LANE_HEADER + 20 + rows * ROW_H + 20 };
+  const notes = new Map<string, { x: number; y: number }>();
+  const byKey = new Map(lanes.map((l) => [l.key, l]));
+  for (const id of noted) {
+    const p = placed.get(id);
+    if (!p) continue;
+    const l = byKey.get(p.lane)!;
+    notes.set(id, { x: l.x + l.width - NOTE_COL + (NOTE_COL - NOTE.w) / 2, y: p.y + p.h / 2 - NOTE.h / 2 });
+  }
+  return { lanes, nodes: placed, back, notes, height: LANE_HEADER + 20 + rows * ROW_H + 20 };
 }
 
 /** Which lane a point (the centre of a dragged step) falls in, if any. */

@@ -10,14 +10,18 @@ import { AiPanel } from './AiPanel';
 import { describeProblems, type Problem } from '../problems';
 import { ConditionEditor } from './ConditionEditor';
 import { conditionText, type FieldInfo } from '../conditions';
-import { NO_TEAM, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, yesNo } from '../swimlane';
+import { NOTE, NO_TEAM, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, yesNo } from '../swimlane';
 import { UndoHistory } from '../history';
+import { diagramPicture, printPicture } from '../diagram-export';
 import { DRAG_TYPE, ShapePalette } from './ShapePalette';
 import { SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
 
 type View = 'lanes' | 'free';
 const VIEW_KEY = 'builder.view';
 const LANE_PREFIX = '__lane:';
+const NOTE_PREFIX = '__note:';
+/** Lanes and notes are drawn on the diagram but are not steps (step ids start with a-z). */
+const isDecor = (id: string) => id.startsWith('__');
 
 interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Team { key: string; name: string; orgUnit: string }
@@ -49,7 +53,7 @@ function NoTeamsHint({ teams }: { teams: Team[] | null }) {
   return <p className="warn-text small">ยังไม่มีทีมในระบบ ผู้ดูแลระบบสร้างทีมได้ที่เมนู <a href="#/access">สิทธิ์ผู้ใช้</a> ส่วน “ทีม” (No teams yet: an admin creates them under สิทธิ์ผู้ใช้)</p>;
 }
 
-interface Version { id: string; kind: string; key: string; version: number; status: string; body: any; rowVersion: number; lock: { username: string } | null }
+interface Version { id: string; kind: string; key: string; name?: string; version: number; status: string; body: any; rowVersion: number; lock: { username: string } | null }
 
 export function Builder({ versionId }: { versionId?: string }) {
   return versionId ? <Editor versionId={versionId} /> : <ArtifactList />;
@@ -301,6 +305,8 @@ function Editor({ versionId }: { versionId: string }) {
   // Undo/redo: whole-draft snapshots, taken a moment after each change so one drag is one step.
   const history = useRef(new UndoHistory(''));
   const historyReset = useRef(true);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const canvasRef = useRef<HTMLDivElement>(null);
   const savedState = useRef('');
   const [, setHistoryTick] = useState(0);
   const load = useCallback(async () => {
@@ -317,6 +323,7 @@ function Editor({ versionId }: { versionId: string }) {
       setEdges(f.edges);
       setScreens({ ...((ver.body as WorkflowBody).screens ?? {}) });
       setProjection([...((ver.body as WorkflowBody).graph.projection ?? [])]);
+      setNotes({ ...((ver.body as WorkflowBody).notes ?? {}) });
       loadSources();
     }
     setDirty(false);
@@ -326,7 +333,7 @@ function Editor({ versionId }: { versionId: string }) {
   useEffect(() => { load().catch((e) => setMsg({ text: e.message, error: true })); }, [load]);
 
   const editable = v?.status === 'draft' && v.lock?.username === me;
-  const body = useMemo(() => fromFlow(nodes, edges, screens, projection), [nodes, edges, screens, projection]);
+  const body = useMemo(() => fromFlow(nodes, edges, screens, projection, notes), [nodes, edges, screens, projection, notes]);
 
   const run = async (label: string, fn: () => Promise<unknown>): Promise<boolean> => {
     try {
@@ -359,6 +366,7 @@ function Editor({ versionId }: { versionId: string }) {
     setEdges(f.edges);
     setScreens({ ...(b.screens ?? {}) });
     setProjection([...(b.graph.projection ?? [])]);
+    setNotes({ ...(b.notes ?? {}) });
     setSelected((sel) => (sel && (sel.kind === 'node' ? f.nodes : f.edges).some((x) => x.id === sel.id) ? sel : null));
     setDirty(state !== savedState.current);
     setHistoryTick((t) => t + 1);
@@ -437,10 +445,16 @@ function Editor({ versionId }: { versionId: string }) {
     ...(badEdges.has(e.id) ? { className: 'has-problem' } : {}),
   })), [edges, badEdges, fields]);
   // Swimlane view: drawn from the workflow itself, nothing about it is saved.
-  const lanes = useMemo(() => layoutSwimlanes(body.graph.nodes, body.graph.edges), [checkKey]);
+  const noteKey = JSON.stringify(body.notes ?? {});
+  const lanes = useMemo(() => layoutSwimlanes(body.graph.nodes, body.graph.edges, new Set(Object.keys(body.notes ?? {}))), [checkKey, noteKey]);
   const teamName = (key: string) => (key === NO_TEAM ? 'ยังไม่ระบุทีม' : teams?.find((t) => t.key === key)?.name ?? key);
   const answers = useMemo(() => yesNo(body.graph.edges, new Set(body.graph.nodes.filter((n) => n.type === 'exclusive').map((n) => n.id))), [checkKey]);
+  const noteNode = (id: string, x: number, y: number) => ({
+    id: `${NOTE_PREFIX}${id}`, type: 'note', position: { x, y }, width: NOTE.w, height: NOTE.h, data: { text: body.notes![id] },
+    draggable: false, deletable: false, connectable: false, focusable: false, className: 'sl-note-wrap',
+  }) as unknown as FlowNode;
   const laneNodes = useMemo((): FlowNode[] => {
+    // Notes are drawn in the lanes view, where each lane keeps a column for them.
     if (view !== 'lanes') return shownNodes;
     const bg = lanes.lanes.map((l) => ({
       id: `${LANE_PREFIX}${l.key}`, type: 'lane', position: { x: l.x, y: 0 }, width: l.width, height: lanes.height,
@@ -455,8 +469,9 @@ function Editor({ versionId }: { versionId: string }) {
       return { ...n, type: 'shape', position: { x: at.x, y: at.y }, width: p.w, height: p.h, className: `sl-node${problem}`,
         data: shapeData(n.data.node, body.graph.edges, answers, fields) as unknown as FlowNode['data'] };
     });
-    return [...bg, ...shapes];
-  }, [view, shownNodes, lanes, dragPos, teams, answers, fields]);
+    const extra = [...lanes.notes].map(([id, p]) => noteNode(id, p.x, p.y));
+    return [...bg, ...shapes, ...extra];
+  }, [view, shownNodes, lanes, dragPos, teams, answers, fields, noteKey]);
   const laneEdges = useMemo((): FlowEdge[] => {
     if (view !== 'lanes') return shownEdges;
     return shownEdges.map((e) => {
@@ -501,6 +516,22 @@ function Editor({ versionId }: { versionId: string }) {
     if (!title) return;
     await api('POST', `/api/versions/${versionId}/submit`, { title });
     await load();
+  });
+  /** The diagram as a picture with the workflow's name on top: a PNG file, or a print page to save as PDF. */
+  const exportPicture = (as: 'png' | 'pdf') => run(as === 'png' ? 'ส่งออกรูปภาพแล้ว' : 'เปิดหน้าพิมพ์แล้ว เลือก "บันทึกเป็น PDF" ได้', async () => {
+    if (!flow || !canvasRef.current) throw new Error('แผนภาพยังไม่พร้อม');
+    const viewport = canvasRef.current.querySelector<HTMLElement>('.react-flow__viewport');
+    if (!viewport) throw new Error('แผนภาพยังไม่พร้อม');
+    const title = `${v!.name ?? v!.key} · ฉบับที่ ${v!.version}${dirty ? ' (ยังไม่บันทึก)' : ''}`;
+    const url = await diagramPicture(viewport, flow.getNodesBounds(flow.getNodes()), title);
+    if (as === 'png') {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${v!.key}-v${v!.version}.png`;
+      a.click();
+    } else {
+      printPicture(url, title);
+    }
   });
   const exportFile = () => run('ส่งออกแล้ว', async () => {
     const file = await api('GET', `/api/versions/${versionId}/export`);
@@ -588,6 +619,11 @@ function Editor({ versionId }: { versionId: string }) {
       const { [from]: key, ...rest } = sc;
       return { ...rest, [to]: key! };
     });
+    setNotes((nt) => {
+      if (!(from in nt)) return nt;
+      const { [from]: text, ...rest } = nt;
+      return { ...rest, [to]: text! };
+    });
     setSelected({ kind: 'node', id: to });
     setMsg(null);
     setDirty(true);
@@ -626,13 +662,15 @@ function Editor({ versionId }: { versionId: string }) {
         <button aria-pressed={aiOpen} onClick={() => setAiOpen(!aiOpen)}>ผู้ช่วย AI</button>
         <button aria-pressed={simOpen} onClick={() => setSimOpen(!simOpen)}>ทดสอบจำลอง</button>
         {editable && <button className="primary" onClick={submit}>ส่งขออนุมัติ</button>}
-        <button onClick={exportFile}>ส่งออก</button>
+        <button onClick={() => exportPicture('png')} title="ดาวน์โหลดแผนภาพเป็นไฟล์รูปภาพ">ส่งออกรูปภาพ</button>
+        <button onClick={() => exportPicture('pdf')} title="เปิดหน้าพิมพ์ แล้วเลือกบันทึกเป็น PDF">พิมพ์ / PDF</button>
+        <button onClick={exportFile} title="ไฟล์ Workflow สำหรับนำเข้าระบบอื่น">ส่งออกไฟล์</button>
       </div>
       {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
       <div className="canvas-area">
         {editable && <ShapePalette onAdd={(t) => addNode(t)} />}
         <div className="canvas-col">
-        <div className="canvas" onDragOver={(e) => { if (editable && e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }} onDrop={onDrop}>
+        <div className="canvas" ref={canvasRef} onDragOver={(e) => { if (editable && e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }} onDrop={onDrop}>
           <ReactFlow
             key={`${generation}-${view}`}
             className={view === 'lanes' ? 'swimlanes' : undefined}
@@ -643,7 +681,7 @@ function Editor({ versionId }: { versionId: string }) {
             onInit={setFlow}
             onNodesChange={(c) => {
               // In lanes the layout is worked out, so moves are not kept; lanes themselves never change.
-              const list = view === 'lanes' ? c.toArray().filter((x) => x.type !== 'position' && !('id' in x && String(x.id).startsWith(LANE_PREFIX))) : c.toArray();
+              const list = view === 'lanes' ? c.toArray().filter((x) => x.type !== 'position' && !('id' in x && isDecor(String(x.id)))) : c.toArray().filter((x) => !('id' in x && isDecor(String(x.id))));
               setNodes((ns) => new NodeChangeset(list as never).applyTo(ns) as FlowNode[]);
               if (editable && changesContent(list)) setDirty(true);
             }}
@@ -651,7 +689,10 @@ function Editor({ versionId }: { versionId: string }) {
             onNodeDragStop={view === 'lanes' ? (_, n) => dropInLane(n.id, n.position.x) : undefined}
             onEdgesChange={(c) => { setEdges((es) => c.applyTo(es) as FlowEdge[]); if (editable && changesContent(c.toArray())) setDirty(true); }}
             onConnect={editable ? onConnect : undefined}
-            onNodeClick={(_, n) => { if (!n.id.startsWith(LANE_PREFIX)) setSelected({ kind: 'node', id: n.id }); }}
+            onNodeClick={(_, n) => {
+              if (n.id.startsWith(NOTE_PREFIX)) setSelected({ kind: 'node', id: n.id.slice(NOTE_PREFIX.length) });
+              else if (!isDecor(n.id)) setSelected({ kind: 'node', id: n.id });
+            }}
             onEdgeClick={(_, e) => setSelected({ kind: 'edge', id: e.id })}
             onPaneClick={() => setSelected(null)}
             nodesDraggable={editable}
@@ -664,7 +705,7 @@ function Editor({ versionId }: { versionId: string }) {
           >
             <Background />
             <Controls />
-            <MiniMap pannable zoomable nodeClassName={(n) => (n.type === 'lane' ? 'mm-lane' : '')} />
+            <MiniMap pannable zoomable nodeClassName={(n) => (n.type === 'lane' ? 'mm-lane' : n.type === 'note' ? 'mm-note' : '')} />
           </ReactFlow>
         </div>
         <ProblemList problems={problems} onFocus={focusProblem} />
@@ -672,6 +713,7 @@ function Editor({ versionId }: { versionId: string }) {
         <aside className="inspector">
           {selNode && (
             <NodeInspector key={selNode.id} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
+              note={notes[selNode.id] ?? ''} onNote={(t) => { setNotes((nt) => ({ ...nt, [selNode.id]: t })); setDirty(true); }}
               screen={screens[selNode.id] ?? ''} screenOptions={screenOptions} teams={teams} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
           )}
           {selEdge && <EdgeInspector key={selEdge.id} edge={selEdge.data?.edge ?? { id: selEdge.id, from: selEdge.source, to: selEdge.target }} disabled={!editable} onChange={patchEdge} fields={sources as FieldInfo[]} />}
@@ -757,8 +799,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function NodeInspector({ node, disabled, onChange, onRename, screen, screenOptions, teams, onBindScreen, sources, dictionary }: {
+function NodeInspector({ node, disabled, onChange, onRename, note, onNote, screen, screenOptions, teams, onBindScreen, sources, dictionary }: {
   node: WorkflowNode; disabled: boolean; onChange: (p: Record<string, unknown>) => void; onRename: (id: string) => void;
+  note: string; onNote: (text: string) => void;
   screen: string; screenOptions: ScreenOption[] | null; teams: Team[] | null; onBindScreen: (key: string) => void; sources: Source[]; dictionary: DictEntry[];
 }) {
   const n = node as Record<string, any>;
@@ -779,6 +822,10 @@ function NodeInspector({ node, disabled, onChange, onRename, screen, screenOptio
         <input disabled={disabled} value={idDraft} onChange={(e) => setIdDraft(e.target.value)} onBlur={() => onRename(idDraft.trim())}
           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
       </Field>
+      <Field label="หมายเหตุในแผนภาพ">
+        <textarea rows={2} disabled={disabled} value={note} placeholder="เช่น เอกสารที่ต้องแนบ หรือระยะเวลา" onChange={(e) => onNote(e.target.value)} />
+      </Field>
+      <p className="muted small">หมายเหตุแสดงข้างขั้นตอนในแบบ "ช่องทีม" และในรูปที่ส่งออก ไม่มีผลกับการทำงานของ Workflow</p>
       {node.type === 'task' && (
         <>
           {text('label', 'ชื่อขั้นตอน')}
