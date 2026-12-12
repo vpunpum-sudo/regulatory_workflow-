@@ -1,4 +1,4 @@
-# Image for the Cloudflare Container that runs the API and the background work (see wrangler.jsonc).
+# Image that runs the API and the background work in one process: Render (render.yaml) or a Cloudflare Container (src/worker/index.ts).
 FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production
@@ -10,4 +10,4 @@ COPY src ./src
 COPY db ./db
 EXPOSE 8080 9465
 USER node
-CMD ["npx", "tsx", "src/api/container-main.ts"]
+CMD ["node", "--import", "tsx", "src/api/container-main.ts"]

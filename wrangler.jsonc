@@ -1,6 +1,6 @@
 {
   // Web app only (static assets): works on the Workers Free plan, no paid features, no secrets.
-  // /api answers 503 until the API is hosted somewhere (see docs/phase6/13-cloudflare-deploy.md).
+  // /api is forwarded to API_ORIGIN, the API hosted for free on Render (docs/phase6/15-free-hosting.md), or answers 503.
   // The full system (API in a Container, cron, R2) is wrangler.container.jsonc and needs Workers Paid.
   "$schema": "https://workers.cloudflare.com/wrangler-config-schema.json",
   "name": "regulatory-workflow",
@@ -13,5 +13,7 @@
     "run_worker_first": ["/api/*"]
   },
   "keep_vars": true,
+  // Every 10 minutes: ping API_ORIGIN so a free host that sleeps after 15 idle minutes stays awake (src/worker/static.ts).
+  "triggers": { "crons": ["*/10 * * * *"] },
   "observability": { "enabled": true }
 }

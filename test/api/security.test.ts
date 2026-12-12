@@ -71,6 +71,12 @@ test('deny by default: every route answers 401 without a token, and only everyon
     const anon = await fetch(url, { method: r.method, headers, body });
     await anon.arrayBuffer();
     if (r.open) {
+      // The one public route: liveness for the host and the keep-awake ping. It must say nothing but ok.
+      if (r.method === 'GET' && r.path === '/api/health') {
+        const res = await fetch(url);
+        if (res.status !== 200 || JSON.stringify(await res.json()) !== '{"ok":true}') problems.push('GET /api/health must answer only {"ok":true}');
+        continue;
+      }
       if (![401, 404, 422].includes(anon.status)) problems.push(`${r.method} ${r.path} (open) without a signature → ${anon.status}`);
       continue;
     }

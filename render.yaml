@@ -1,0 +1,39 @@
+# Render Blueprint: the API (and its background work) on Render's free plan, so nothing runs on anyone's own computer.
+# Render → New → Blueprint → this repository. Values marked sync: false are asked for once in the Render dashboard
+# and never stored in the repository. See docs/phase6/15-free-hosting.md.
+services:
+  - type: web
+    name: regulatory-workflow-api
+    runtime: docker
+    plan: free
+    region: singapore            # closest Render region to the Supabase database (Tokyo)
+    dockerfilePath: ./Dockerfile
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384   # the free instance has 512 MB
+      - key: WORKER_IDLE_MS
+        value: "2000"                     # look for engine work every 2 s when idle: fewer database queries on a small host
+      - key: AUTH_MODE
+        value: oidc
+      - key: OIDC_AUDIENCE
+        value: authenticated
+      - key: OIDC_ISSUER                # https://<central project ref>.supabase.co/auth/v1
+        sync: false
+      - key: BOOTSTRAP_ADMINS           # comma-separated e-mail addresses of the first administrators
+        sync: false
+      - key: DATABASE_URL               # Supabase → Connect → Session pooler (secret)
+        sync: false
+      - key: S3_ENDPOINT                # https://<ref>.storage.supabase.co/storage/v1/s3
+        sync: false
+      - key: S3_REGION                  # the Supabase project's region, e.g. ap-northeast-1
+        sync: false
+      - key: S3_BUCKET
+        value: workflow-files
+      - key: S3_ACCESS_KEY              # Supabase → Storage → S3 access keys (secret)
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      # INTEGRATION_KEK (optional): only for connectors that keep secrets; `openssl rand -base64 32`, add it in the dashboard.
