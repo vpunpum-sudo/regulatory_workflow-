@@ -13,7 +13,12 @@ import { Operations } from './pages/Operations';
 import { AuditLog } from './pages/AuditLog';
 import { SharedData } from './pages/SharedData';
 import { useLocale } from './locale';
-import { ThemeToggle } from './ThemeToggle';
+import { NAV_ICONS, Shell, useNavCounts, type NavItem } from './Shell';
+
+const LABELS = {
+  inbox: 'งานของฉัน', builder: 'ออกแบบ Workflow', data: 'ข้อมูลกลาง', integrations: 'การเชื่อมต่อ', reviews: 'รออนุมัติ',
+  access: 'สิทธิ์ผู้ใช้', audit: 'Audit Log', ops: 'ติดตามงาน', migrations: 'ย้ายงาน',
+} as const;
 
 interface Me { username: string; roles: string[]; teams: string[] }
 
@@ -35,6 +40,8 @@ export function App() {
   const [cred, setCred] = useState({ email: '', password: '' });
   const hash = useHash();
   const [locale, setLocale] = useLocale();
+  const page = hash.split('/')[1] ?? 'inbox';
+  const counts = useNavCounts(page, { enabled: !!me, reviews: !!me && (me.roles.includes('change_approver') || me.roles.includes('platform_admin')) });
 
   useEffect(() => {
     currentUser().then(setUser).catch((e) => setError(String(e)));
@@ -83,32 +90,35 @@ export function App() {
   }
 
   const can = (r: string) => me?.roles.includes(r) || me?.roles.includes('platform_admin');
-  const page = hash.split('/')[1] ?? 'inbox';
+  const show = {
+    inbox: true,
+    builder: !!can('workflow_designer'),
+    data: !!(can('workflow_designer') || can('change_approver')),
+    integrations: !!(can('workflow_designer') || can('change_approver')),
+    reviews: !!can('change_approver'),
+    access: !!me?.roles.includes('platform_admin'),
+    audit: !!can('auditor'),
+    ops: !!can('process_owner'),
+    migrations: !!(can('workflow_designer') || can('change_approver')),
+  };
+  const items: NavItem[] = (Object.keys(LABELS) as (keyof typeof LABELS)[])
+    .filter((k) => show[k])
+    .map((k) => ({ page: k, label: LABELS[k], icon: NAV_ICONS[k], count: k === 'inbox' ? counts.inbox : k === 'reviews' ? counts.reviews : undefined }));
   return (
-    <div className="shell">
-      <header>
-        <strong>Workflow Platform</strong>
-        <nav>
-          <a href="#/inbox" className={page === 'inbox' ? 'active' : ''}>งานของฉัน</a>
-          {can('workflow_designer') && <a href="#/builder" className={page === 'builder' ? 'active' : ''}>ออกแบบ Workflow</a>}
-          {(can('workflow_designer') || can('change_approver')) && <a href="#/data" className={page === 'data' ? 'active' : ''}>ข้อมูลกลาง</a>}
-          {(can('workflow_designer') || can('change_approver')) && <a href="#/integrations" className={page === 'integrations' ? 'active' : ''}>การเชื่อมต่อ</a>}
-          {can('change_approver') && <a href="#/reviews" className={page === 'reviews' ? 'active' : ''}>รออนุมัติ</a>}
-          {me?.roles.includes('platform_admin') && <a href="#/access" className={page === 'access' ? 'active' : ''}>สิทธิ์ผู้ใช้</a>}
-          {can('auditor') && <a href="#/audit" className={page === 'audit' ? 'active' : ''}>Audit Log</a>}
-          {can('process_owner') && <a href="#/ops" className={page === 'ops' ? 'active' : ''}>ติดตามงาน</a>}
-          {(can('workflow_designer') || can('change_approver')) && <a href="#/migrations" className={page === 'migrations' ? 'active' : ''}>ย้ายงาน</a>}
-        </nav>
-        <span className="who">
-          <ThemeToggle />
-          <span className="segmented" role="group" aria-label="ภาษาของหน้าจองาน">
-            <button className={locale === 'th' ? 'active' : ''} onClick={() => setLocale('th')}>ไทย</button>
-            <button className={locale === 'en' ? 'active' : ''} onClick={() => setLocale('en')}>EN</button>
-          </span>
-          {me?.username} {me?.teams.length ? `· ${me.teams.join(', ')}` : ''}
-          <button onClick={() => userManager.signoutRedirect()}>ออกจากระบบ</button>
+    <Shell
+      page={page}
+      items={items}
+      title={LABELS[page as keyof typeof LABELS] ?? 'Workflow Platform'}
+      user={me?.username ?? ''}
+      teams={me?.teams ?? []}
+      onSignOut={() => userManager.signoutRedirect()}
+      languageSwitch={
+        <span className="segmented" role="group" aria-label="ภาษาของหน้าจองาน">
+          <button className={locale === 'th' ? 'active' : ''} onClick={() => setLocale('th')}>ไทย</button>
+          <button className={locale === 'en' ? 'active' : ''} onClick={() => setLocale('en')}>EN</button>
         </span>
-      </header>
+      }
+    >
       {error && <p className="error pad">{error}</p>}
       <main>
         {page === 'inbox' && <Inbox />}
@@ -121,6 +131,6 @@ export function App() {
         {page === 'access' && me?.roles.includes('platform_admin') && <AccessAdmin />}
         {page === 'migrations' && <Migrations me={me?.username ?? ''} canApprove={!!can('change_approver')} canEdit={!!can('workflow_designer')} />}
       </main>
-    </div>
+    </Shell>
   );
 }

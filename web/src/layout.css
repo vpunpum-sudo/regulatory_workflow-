@@ -1,0 +1,92 @@
+/* App frame (UX step 2): dark sidebar on the left, top bar above each page. */
+:root { --sidebar-w: 240px; --sidebar-w-collapsed: 76px; --topbar-h: 64px; --sidebar-bg: #141613; --sidebar-ink: #c9cdc4; }
+:root[data-theme='dark'] { --sidebar-bg: #0b0c0b; }
+
+.shell.app { display: flex; min-height: 100vh; background: var(--bg); }
+
+/* Sidebar */
+.shell.app .sidebar {
+  position: sticky; top: 0; height: 100vh; flex-shrink: 0;
+  width: var(--sidebar-w); display: flex; flex-direction: column; gap: 6px;
+  padding: 14px 12px; background: var(--sidebar-bg); color: var(--sidebar-ink);
+  transition: width .22s var(--ease); overflow: hidden; z-index: 5;
+}
+.shell.app.collapsed .sidebar { width: var(--sidebar-w-collapsed); }
+.sidebar .brand { display: flex; align-items: center; gap: 10px; padding: 4px 4px 14px; text-decoration: none; color: #fff; white-space: nowrap; }
+.sidebar .brand-mark { flex-shrink: 0; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--accent); color: #1d2508; }
+.sidebar .brand-mark svg { width: 22px; height: 22px; }
+.sidebar .brand-text { display: flex; flex-direction: column; font-weight: 600; font-size: 15px; line-height: 1.15; }
+.sidebar .brand-text small { font-weight: 400; font-size: 12px; color: var(--sidebar-ink); opacity: .75; }
+
+.shell.app .sidebar nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; overflow-x: hidden; }
+.shell.app .sidebar nav a, .sidebar .collapse {
+  position: relative; display: flex; align-items: center; gap: 12px;
+  min-height: 44px; padding: 0 12px; border-radius: 14px;
+  color: var(--sidebar-ink); text-decoration: none; font-size: 14px; font-weight: 500; white-space: nowrap;
+  border: 0; background: transparent; transition: background .15s var(--ease), color .15s var(--ease);
+}
+.shell.app .sidebar nav a svg, .sidebar .collapse svg { width: 20px; height: 20px; flex-shrink: 0; stroke-width: 1.8; }
+.shell.app .sidebar nav a:hover, .sidebar .collapse:hover:not(:disabled) { background: rgba(255, 255, 255, .07); color: #fff; border: 0; }
+.shell.app .sidebar nav a.active { background: var(--accent); color: #1d2508; font-weight: 600; }
+.sidebar .nav-label { overflow: hidden; text-overflow: ellipsis; transition: opacity .15s var(--ease); }
+.sidebar .nav-count {
+  margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px;
+  display: inline-grid; place-items: center; font-size: 12px; font-weight: 600;
+  background: var(--accent); color: #1d2508;
+}
+.sidebar nav a.active .nav-count { background: #1d2508; color: var(--accent); }
+.sidebar .collapse { width: 100%; min-height: 40px; color: var(--sidebar-ink); opacity: .8; }
+
+.shell.app.collapsed .sidebar .brand-text,
+.shell.app.collapsed .sidebar .nav-label { opacity: 0; width: 0; }
+.shell.app.collapsed .sidebar nav a, .shell.app.collapsed .sidebar .collapse { justify-content: center; padding: 0; gap: 0; }
+.shell.app.collapsed .sidebar .brand { justify-content: center; padding-left: 0; padding-right: 0; }
+.shell.app.collapsed .sidebar .nav-count { position: absolute; top: 3px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; box-shadow: 0 0 0 2px var(--sidebar-bg); }
+
+/* Top bar */
+.app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.shell.app header.topbar {
+  position: sticky; top: 0; z-index: 4;
+  display: flex; align-items: center; gap: 16px; height: var(--topbar-h); padding: 0 28px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar .page-title { margin: 0; font-size: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.user-chip { display: inline-flex; align-items: center; gap: 10px; padding: 4px 14px 4px 4px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); max-width: 280px; }
+.user-chip .avatar { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--accent); color: #1d2508; }
+.user-chip .user-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.user-chip .user-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-chip .user-teams { font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn { width: 36px; height: 36px; min-width: 36px; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; }
+.icon-btn svg { width: 18px; height: 18px; }
+
+/* Full-height pages measure from the new top bar. */
+.shell.app .builder, .shell.app .inbox, .shell.app .designer { height: calc(100vh - var(--topbar-h)); }
+
+/* Medium screens: icons only. */
+@media (max-width: 1100px) {
+  .shell.app .sidebar { width: var(--sidebar-w-collapsed); }
+  .shell.app .sidebar .brand-text, .shell.app .sidebar .nav-label { opacity: 0; width: 0; }
+  .shell.app .sidebar nav a, .shell.app .sidebar .collapse { justify-content: center; padding: 0; gap: 0; }
+  .shell.app .sidebar .brand { justify-content: center; padding-left: 0; padding-right: 0; }
+  .shell.app .sidebar .nav-count { position: absolute; top: 3px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; box-shadow: 0 0 0 2px var(--sidebar-bg); }
+  .shell.app .sidebar .collapse { display: none; }
+  .user-chip .user-text { display: none; }
+  .user-chip { padding: 4px; }
+}
+
+/* Phones: the menu becomes a scrolling strip under the top bar (a bottom bar comes in step 5). */
+@media (max-width: 700px) {
+  .shell.app { flex-direction: column; }
+  .shell.app .sidebar { position: static; height: auto; width: auto; flex-direction: row; align-items: center; padding: 8px; gap: 4px; }
+  .shell.app .sidebar .brand { padding: 0 4px 0 0; }
+  .shell.app .sidebar .brand-mark { width: 38px; height: 38px; border-radius: 12px; }
+  .shell.app .sidebar nav { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .shell.app .sidebar nav a { min-width: 44px; }
+  .shell.app header.topbar { padding: 0 12px; flex-wrap: nowrap; }
+  .topbar .page-title { font-size: 18px; }
+  .topbar-actions { gap: 6px; }
+  .shell.app .inbox { height: auto; }
+}
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
