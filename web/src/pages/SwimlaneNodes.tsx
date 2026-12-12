@@ -1,0 +1,51 @@
+import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react';
+import type { Shape } from '../swimlane';
+
+export interface ShapeData extends Record<string, unknown> {
+  shape: Shape;
+  kind: string;
+  title: string;
+  sub?: string;
+}
+export interface LaneData extends Record<string, unknown> { name: string; empty?: boolean }
+
+const SIDES = [
+  { id: 't', pos: Position.Top },
+  { id: 'r', pos: Position.Right },
+  { id: 'b', pos: Position.Bottom },
+  { id: 'l', pos: Position.Left },
+] as const;
+
+/** One handle per side; connections may start or end at any of them (loose mode). */
+function Handles() {
+  return <>{SIDES.map((s) => <Handle key={s.id} id={s.id} type="source" position={s.pos} className="sl-handle" />)}</>;
+}
+
+function ShapeNode({ data }: NodeProps) {
+  const d = data as ShapeData;
+  return (
+    <div className={`sl-shape sl-${d.shape} sl-kind-${d.kind}`} title={d.sub ? `${d.title} · ${d.sub}` : d.title}>
+      {d.shape === 'diamond' && (
+        <svg className="sl-diamond-bg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <polygon points="50,2 98,50 50,98 2,50" />
+        </svg>
+      )}
+      <div className="sl-text">
+        <span className="sl-title">{d.title}</span>
+        {d.sub && <span className="sl-sub">{d.sub}</span>}
+      </div>
+      <Handles />
+    </div>
+  );
+}
+
+function LaneNode({ data }: NodeProps) {
+  const d = data as LaneData;
+  return (
+    <div className={`sl-lane${d.empty ? ' sl-lane-none' : ''}`}>
+      <div className="sl-lane-head">{d.name}</div>
+    </div>
+  );
+}
+
+export const SWIMLANE_NODE_TYPES: NodeTypes = { shape: ShapeNode, lane: LaneNode };
