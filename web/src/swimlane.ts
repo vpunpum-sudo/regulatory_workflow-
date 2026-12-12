@@ -1,4 +1,4 @@
-import type { WorkflowEdge, WorkflowNode } from '../../src/runtime/types';
+import type { WorkflowEdge, WorkflowNode } from '../../src/runtime/types.js';
 
 /**
  * Swimlane view of a workflow: one column per team, standard flowchart shapes, laid out top to bottom.
