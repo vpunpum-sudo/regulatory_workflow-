@@ -11,6 +11,7 @@
  *                                         allow list (or BOOTSTRAP_ADMINS) get in; keys must be asymmetric.
  *   BOOTSTRAP_ADMINS                      comma-separated e-mail addresses of the first administrators
  *   INTEGRATION_KEK                       key-encryption key for connector secrets (optional)
+ *   WORKER_IDLE_MS                        how often the engine looks for work when idle (default 500 ms)
  * It refuses to start without the settings of its sign-in mode, so it can never serve unauthenticated.
  */
 import type { IncomingHttpHeaders } from 'node:http';
@@ -76,7 +77,7 @@ server.listen(port, '0.0.0.0', () => log({ msg: `api listening on 0.0.0.0:${port
 const backend = new PgExecutionBackend(db);
 const gateway = new IntegrationGateway(db, keyring);
 const runners = {
-  engine: new WorkerRunner(new PgExecutionWorker(db, backend, {}, { id: `container-${process.pid}`, integration: gateway }), { onError: logError('engine') }),
+  engine: new WorkerRunner(new PgExecutionWorker(db, backend, {}, { id: `container-${process.pid}`, integration: gateway }), { idleMs: Number(process.env.WORKER_IDLE_MS ?? 500), onError: logError('engine') }),
   scheduler: new WorkerRunner(new Scheduler(db, backend, gateway), { idleMs: 5_000, onError: logError('scheduler') }),
   escalator: new WorkerRunner(new Escalator(db), { idleMs: 2_000, onError: logError('escalator') }),
   sealer: new WorkerRunner(new AuditSealer(db), { idleMs: 2_000, onError: logError('audit-sealer') }),

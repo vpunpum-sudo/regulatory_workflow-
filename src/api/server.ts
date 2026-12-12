@@ -109,6 +109,8 @@ export function createApi(deps: ApiDeps): ApiServer {
   // Teams that can be chosen for new work; deactivated teams are listed only on /api/admin/teams.
   route('GET', '/api/teams', async () => (await deps.db.query(
     'SELECT t.key, t.name, o.key AS "orgUnit" FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.active ORDER BY t.key')).rows);
+  // Liveness for the host and the keep-awake ping (no sign-in, says nothing about data).
+  route('GET', '/api/health', async () => ({ ok: true }), false, true);
   route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort(), orgUnits: [...p.orgUnits].sort() }));
   // Org structure is data (AT-31): the platform admin adds an org unit and its teams; people join a
   // team through the IdP group "/org/<team>".

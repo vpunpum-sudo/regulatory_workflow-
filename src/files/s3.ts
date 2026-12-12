@@ -71,7 +71,8 @@ export class S3Store implements ObjectStore {
 
   private async request(method: string, key: string, body?: Buffer, extra: Record<string, string> = {}) {
     const url = new URL(this.cfg.endpoint);
-    const path = `/${encode(this.cfg.bucket)}${key ? `/${key.split('/').map(encode).join('/')}` : ''}`;
+    const prefix = url.pathname.replace(/\/+$/, '');
+    const path = `${prefix}/${encode(this.cfg.bucket)}${key ? `/${key.split('/').map(encode).join('/')}` : ''}`;
     const now = new Date();
     const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
     const day = amzDate.slice(0, 8);

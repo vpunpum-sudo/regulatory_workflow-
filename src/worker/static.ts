@@ -3,6 +3,8 @@
  * If the API_ORIGIN variable is set (https URL of an API hosted elsewhere, e.g. a Cloudflare Tunnel), requests are
  * forwarded there with the Cloudflare Access headers, so the browser stays on one origin (no CORS). The API still verifies
  * the Access JWT itself. Without API_ORIGIN it answers 503. The full system is src/worker/index.ts (Containers, paid plan).
+ * A cron trigger (wrangler.jsonc) pings API_ORIGIN/api/health every few minutes, so a free host that sleeps when idle
+ * (Render Free: after 15 minutes) stays awake and the API's background work (timers, escalation) keeps running.
  */
 interface Env { API_ORIGIN?: string }
 
@@ -22,5 +24,13 @@ export default {
     } catch {
       return json(502, { error: 'bad_gateway', message: 'The API is not reachable.' });
     }
+  },
+
+  /** Cron: keep the hosted API awake. */
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    const origin = env.API_ORIGIN?.trim().replace(/\/+$/, '');
+    if (!origin || !/^https:\/\//.test(origin)) return;
+    const res = await fetch(`${origin}/api/health`).catch((err: Error) => ({ ok: false, status: err.message }));
+    if (!res.ok) console.error(JSON.stringify({ level: 'error', msg: `keep-awake ping: ${res.status}` }));
   },
 };

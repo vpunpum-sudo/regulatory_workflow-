@@ -1,5 +1,7 @@
 # รัน API เองโดยไม่เสียค่าใช้จ่าย (หน้าเว็บบน Cloudflare Free + API บนเครื่อง/เซิร์ฟเวอร์ของคุณ + Supabase)
 
+> ไม่อยากเปิด Mac ไว้ตลอด: ใช้ [15-free-hosting.md](15-free-hosting.md) (API บน Render Free, ฟรีเหมือนกัน)
+
 ฐานข้อมูล Supabase (`regulatory_workflow`) สร้างตารางครบแล้ว หน้าเว็บอยู่บน Cloudflare Free แล้ว เหลือรัน API เอง
 
 ## 1. ตั้งค่า (ทำเอง ห้ามส่งรหัสผ่านในแชต)
