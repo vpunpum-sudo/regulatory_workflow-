@@ -141,3 +141,36 @@ button.link-plain { background: none; border: none; padding: 0; color: inherit; 
 .cond { margin: 8px 0 12px; } .cond .field-title { margin: 4px 0; font-size: 13px; color: #4b5563; }
 .cond-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; padding: 6px; background: #f6f7f9; border-radius: 6px; }
 .cond-row select, .cond-row input { flex: 1 1 100%; min-width: 0; }
+
+/* Workflow diagram as team lanes (swimlane) with standard flowchart shapes. */
+.seg-toggle { display: inline-flex; } .seg-toggle button { border-radius: 0; } .seg-toggle button:first-child { border-radius: 6px 0 0 6px; }
+.seg-toggle button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; } .seg-toggle button[aria-pressed="true"] { background: #2f6f73; border-color: #2f6f73; color: #fff; }
+.swimlanes .react-flow__node-lane { pointer-events: none; }
+.sl-lane { width: 100%; height: 100%; border-right: 1px solid #9cc5c7; border-bottom: 1px solid #9cc5c7; background: #fbfdfd; }
+.react-flow__node-lane:first-of-type .sl-lane { border-left: 1px solid #9cc5c7; }
+.sl-lane-head { height: 44px; display: flex; align-items: center; justify-content: center; padding: 0 8px; background: #b9dfe0; border-top: 1px solid #9cc5c7; border-bottom: 1px solid #9cc5c7; font-weight: 600; font-size: 14px; color: #1f3d3f; text-align: center; overflow: hidden; }
+.sl-lane-none .sl-lane-head { background: #eceff1; color: #5b6470; font-style: italic; }
+.sl-shape { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; color: #10292b; }
+.sl-text { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 4px 10px; max-width: 100%; }
+.sl-title { font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.sl-sub { font-size: 11px; color: #3d5a5c; }
+.sl-box { background: #a9d8db; border: 1px solid #7fb9bd; border-radius: 3px; }
+.sl-kind-service, .sl-kind-timer, .sl-kind-wait { background: #dcecf9; border-color: #9bbfdf; }
+.sl-oval { border-radius: 999px; background: #ffb38a; border: 1px solid #ef8a55; font-weight: 600; }
+.sl-kind-end { background: #f6cf4a; border-color: #d9ad1d; }
+.sl-diamond .sl-diamond-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sl-diamond polygon { fill: #ffa587; stroke: #e57f5c; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.sl-kind-parallel polygon, .sl-kind-join polygon { fill: #ffd8a8; stroke: #e0a050; }
+.sl-diamond .sl-text { padding: 0 22px; } .sl-diamond .sl-title { font-size: 12px; -webkit-line-clamp: 3; }
+.react-flow__node.sl-node.selected .sl-box, .react-flow__node.sl-node.selected .sl-oval { box-shadow: 0 0 0 2px #1f5fbf; }
+.react-flow__node.sl-node.selected .sl-diamond polygon { stroke: #1f5fbf; stroke-width: 3; }
+.react-flow__node.sl-node.has-problem { box-shadow: none; } .react-flow__node.sl-node.has-problem .sl-box, .react-flow__node.sl-node.has-problem .sl-oval { box-shadow: 0 0 0 3px #e5484d; }
+.react-flow__node.sl-node.has-problem .sl-diamond polygon { stroke: #e5484d; stroke-width: 3; }
+.sl-handle { width: 7px; height: 7px; background: #2f6f73; border: 1px solid #fff; opacity: 0; }
+.react-flow__node.sl-node:hover .sl-handle, .react-flow__node.sl-node.selected .sl-handle { opacity: 1; }
+.swimlanes .react-flow__edge-path { stroke: #2b4a4c; stroke-width: 1.5; }
+.react-flow__edge.sl-return .react-flow__edge-path { stroke-dasharray: 6 4; }
+.react-flow__edge.sl-yes .react-flow__edge-textbg { fill: #ffc9b8; } .react-flow__edge.sl-no .react-flow__edge-textbg { fill: #8fa3a6; }
+.react-flow__edge.sl-no .react-flow__edge-text { fill: #fff; }
+.swimlanes .react-flow__edge-text { font-size: 12px; }
+.react-flow__minimap .mm-lane { fill: #e8f4f4; stroke: #9cc5c7; }

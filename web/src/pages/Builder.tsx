@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, MiniMap, Position, ReactFlow, addEdge, type Connection, type ReactFlowInstance } from '@xyflow/react';
+import { Background, ConnectionMode, Controls, MiniMap, NodeChangeset, Position, ReactFlow, addEdge, type Connection, type ReactFlowInstance } from '@xyflow/react';
 import { api, ApiError } from '../api';
 import { EDGE_MARKER, NODE_TYPES, edgeLabel, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
-import type { WorkflowNode } from '../../../src/runtime/types';
+import type { WorkflowEdge, WorkflowNode } from '../../../src/runtime/types';
 import { MappingRules, ProjectionPicker, type DictEntry, type Source } from './MappingEditor';
 import { ScreenDesigner } from './ScreenDesigner';
 import { SimulationPanel } from './SimulationPanel';
 import { AiPanel } from './AiPanel';
 import { describeProblems, type Problem } from '../problems';
 import { ConditionEditor } from './ConditionEditor';
-import type { FieldInfo } from '../conditions';
+import { conditionText, type FieldInfo } from '../conditions';
+import { NO_TEAM, laneAt, layoutSwimlanes, shapeOf, sides, yesNo } from '../swimlane';
+import { SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
+
+type View = 'lanes' | 'free';
+const VIEW_KEY = 'builder.view';
+const LANE_PREFIX = '__lane:';
 
 interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Team { key: string; name: string; orgUnit: string }
@@ -267,6 +273,10 @@ function Editor({ versionId }: { versionId: string }) {
   const [aiOpen, setAiOpen] = useState(false);
   // Bumped on every load so the canvas remounts and fits the (possibly changed) graph.
   const [generation, setGeneration] = useState(0);
+  // How the diagram is drawn: team lanes with flowchart shapes (default), or free placement as before.
+  const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'free' ? 'free' : 'lanes'));
+  const setView = (to: View) => { localStorage.setItem(VIEW_KEY, to); setViewState(to); setSelected(null); };
+  const [dragPos, setDragPos] = useState<{ id: string; x: number; y: number } | null>(null);
   const [me, setMe] = useState<string>('');
   const [screens, setScreens] = useState<Record<string, string>>({});
   const [screenOptions, setScreenOptions] = useState<ScreenOption[] | null>(null);
@@ -373,6 +383,65 @@ function Editor({ versionId }: { versionId: string }) {
     label: e.data ? edgeLabel(e.data.edge, fields) : e.label,
     ...(badEdges.has(e.id) ? { className: 'has-problem' } : {}),
   })), [edges, badEdges, fields]);
+  // Swimlane view: drawn from the workflow itself, nothing about it is saved.
+  const lanes = useMemo(() => layoutSwimlanes(body.graph.nodes, body.graph.edges), [checkKey]);
+  const teamName = (key: string) => (key === NO_TEAM ? 'ยังไม่ระบุทีม' : teams?.find((t) => t.key === key)?.name ?? key);
+  const answers = useMemo(() => yesNo(body.graph.edges, new Set(body.graph.nodes.filter((n) => n.type === 'exclusive').map((n) => n.id))), [checkKey]);
+  const laneNodes = useMemo((): FlowNode[] => {
+    if (view !== 'lanes') return shownNodes;
+    const bg = lanes.lanes.map((l) => ({
+      id: `${LANE_PREFIX}${l.key}`, type: 'lane', position: { x: l.x, y: 0 }, width: l.width, height: lanes.height,
+      data: { name: teamName(l.key), empty: l.key === NO_TEAM }, draggable: false, selectable: false, deletable: false,
+      connectable: false, focusable: false, zIndex: -1, className: 'sl-lane-wrap',
+    })) as unknown as FlowNode[];
+    const shapes = shownNodes.map((n) => {
+      const p = lanes.nodes.get(n.id);
+      if (!p) return n;
+      const at = dragPos?.id === n.id ? dragPos : p;
+      const problem = n.className?.includes('has-problem') ? ' has-problem' : '';
+      return { ...n, type: 'shape', position: { x: at.x, y: at.y }, width: p.w, height: p.h, className: `sl-node${problem}`,
+        data: shapeData(n.data.node, body.graph.edges, answers, fields) as unknown as FlowNode['data'] };
+    });
+    return [...bg, ...shapes];
+  }, [view, shownNodes, lanes, dragPos, teams, answers, fields]);
+  const laneEdges = useMemo((): FlowEdge[] => {
+    if (view !== 'lanes') return shownEdges;
+    return shownEdges.map((e) => {
+      const a = lanes.nodes.get(e.source);
+      const b = lanes.nodes.get(e.target);
+      if (!a || !b) return e;
+      const s = sides(a, b, lanes.back.has(e.id));
+      const yn = answers.get(e.id);
+      const ret = e.data?.edge.return;
+      const cls = [e.className, yn ? `sl-${yn}` : '', ret ? 'sl-return' : ''].filter(Boolean).join(' ');
+      return { ...e, type: 'smoothstep', sourceHandle: s.source, targetHandle: s.target,
+        pathOptions: { borderRadius: 8, offset: 24 }, className: cls, ...(yn ? { zIndex: 1 } : {}),
+        // A return is already shown by the dashed line, so Yes/No stays short.
+        label: yn ? (yn === 'yes' ? 'ใช่' : 'ไม่ใช่') : e.label } as FlowEdge;
+    });
+  }, [view, shownEdges, lanes, answers]);
+  /** Dropping a human step in another lane gives it to that team. Other steps follow the step before them. */
+  const dropInLane = (id: string, x: number) => {
+    const p = lanes.nodes.get(id);
+    setDragPos(null);
+    if (!p) return;
+    const target = laneAt(lanes.lanes, x + p.w / 2);
+    if (!target || target.key === p.lane) return;
+    const n = nodes.find((x) => x.id === id);
+    if (!n) return;
+    if (n.data.node.type !== 'task') {
+      setMsg({ text: 'ขั้นตอนนี้อยู่ช่องเดียวกับขั้นตอนก่อนหน้าโดยอัตโนมัติ ย้ายช่องได้เฉพาะ "งานของคน"', error: true });
+      return;
+    }
+    setNodes((ns) => ns.map((m) => {
+      if (m.id !== id) return m;
+      const node = { ...m.data.node } as WorkflowNode & { assignee?: string };
+      if (target.key === NO_TEAM) delete node.assignee; else node.assignee = target.key;
+      return { ...m, data: { node, label: nodeLabel(node) } };
+    }));
+    setDirty(true);
+    setMsg({ text: `ย้าย "${(n.data.node as { label?: string }).label ?? id}" ไปช่อง ${teamName(target.key)} แล้ว (ยังไม่บันทึก)` });
+  };
   const submit = () => run('ส่งขออนุมัติแล้ว', async () => {
     if (dirty) throw new Error('บันทึกก่อนส่ง');
     const title = window.prompt('ชื่อคำขอเปลี่ยนแปลง', `${v!.key} v${v!.version}`);
@@ -462,6 +531,10 @@ function Editor({ versionId }: { versionId: string }) {
         <strong>{v.key} v{v.version}</strong>
         <span className={`badge ${v.status}`}>{v.status}</span>
         {v.lock && v.lock.username !== me && <span className="badge warn">{v.lock.username} กำลังแก้ไข (อ่านอย่างเดียว)</span>}
+        <span className="seg-toggle" role="group" aria-label="รูปแบบแผนภาพ">
+          <button aria-pressed={view === 'lanes'} onClick={() => setView('lanes')}>ช่องทีม</button>
+          <button aria-pressed={view === 'free'} onClick={() => setView('free')}>อิสระ</button>
+        </span>
         {editable && NODE_TYPES.map((t) => <button key={t.type} onClick={() => addNode(t.type)}>+ {t.th}</button>)}
         <span className="spacer" />
         {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}
@@ -476,14 +549,24 @@ function Editor({ versionId }: { versionId: string }) {
         <div className="canvas-col">
         <div className="canvas">
           <ReactFlow
-            key={generation}
-            nodes={shownNodes}
-            edges={shownEdges}
+            key={`${generation}-${view}`}
+            className={view === 'lanes' ? 'swimlanes' : undefined}
+            nodes={laneNodes}
+            edges={laneEdges}
+            nodeTypes={SWIMLANE_NODE_TYPES}
+            connectionMode={view === 'lanes' ? ConnectionMode.Loose : ConnectionMode.Strict}
             onInit={setFlow}
-            onNodesChange={(c) => { setNodes((ns) => c.applyTo(ns) as FlowNode[]); if (editable && changesContent(c.toArray())) setDirty(true); }}
+            onNodesChange={(c) => {
+              // In lanes the layout is worked out, so moves are not kept; lanes themselves never change.
+              const list = view === 'lanes' ? c.toArray().filter((x) => x.type !== 'position' && !('id' in x && String(x.id).startsWith(LANE_PREFIX))) : c.toArray();
+              setNodes((ns) => new NodeChangeset(list as never).applyTo(ns) as FlowNode[]);
+              if (editable && changesContent(list)) setDirty(true);
+            }}
+            onNodeDrag={view === 'lanes' ? (_, n) => setDragPos({ id: n.id, x: n.position.x, y: n.position.y }) : undefined}
+            onNodeDragStop={view === 'lanes' ? (_, n) => dropInLane(n.id, n.position.x) : undefined}
             onEdgesChange={(c) => { setEdges((es) => c.applyTo(es) as FlowEdge[]); if (editable && changesContent(c.toArray())) setDirty(true); }}
             onConnect={editable ? onConnect : undefined}
-            onNodeClick={(_, n) => setSelected({ kind: 'node', id: n.id })}
+            onNodeClick={(_, n) => { if (!n.id.startsWith(LANE_PREFIX)) setSelected({ kind: 'node', id: n.id }); }}
             onEdgeClick={(_, e) => setSelected({ kind: 'edge', id: e.id })}
             onPaneClick={() => setSelected(null)}
             nodesDraggable={editable}
@@ -491,10 +574,11 @@ function Editor({ versionId }: { versionId: string }) {
             elementsSelectable
             deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
             fitView
+            fitViewOptions={{ padding: 0.06 }}
           >
             <Background />
             <Controls />
-            <MiniMap pannable zoomable />
+            <MiniMap pannable zoomable nodeClassName={(n) => (n.type === 'lane' ? 'mm-lane' : '')} />
           </ReactFlow>
         </div>
         <ProblemList problems={problems} onFocus={focusProblem} />
@@ -506,6 +590,7 @@ function Editor({ versionId }: { versionId: string }) {
           )}
           {selEdge && <EdgeInspector key={selEdge.id} edge={selEdge.data?.edge ?? { id: selEdge.id, from: selEdge.source, to: selEdge.target }} disabled={!editable} onChange={patchEdge} fields={sources as FieldInfo[]} />}
           {!selected && <p className="muted">เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ</p>}
+          {!selected && view === 'lanes' && <p className="muted">แบบช่องทีม: แต่ละช่องคือทีมที่รับผิดชอบ ระบบจัดวางให้อัตโนมัติ · ลาก "งานของคน" ไปช่องอื่นเพื่อเปลี่ยนทีม · เปลี่ยนทีมที่ยังไม่มีช่องได้จากช่อง "ทีม" เมื่อเลือกขั้นตอน</p>}
           {!selected && <ProjectionPicker projection={projection} sources={sources} disabled={!editable} onChange={(p) => { setProjection(p); setDirty(true); }} />}
         </aside>
       </div>
@@ -513,6 +598,35 @@ function Editor({ versionId }: { versionId: string }) {
       {simOpen && <SimulationPanel versionId={versionId} workflow={v.key} canEdit dirty={dirty} />}
     </div>
   );
+}
+
+const fmtDuration = (ms: number) => {
+  const h = Math.round(ms / 3_600_000);
+  if (h >= 24 && h % 24 === 0) return `${h / 24} วัน`;
+  if (h >= 1) return `${h} ชั่วโมง`;
+  return `${Math.max(1, Math.round(ms / 60_000))} นาที`;
+};
+
+/** What a step shows in the swimlane view: its shape, a short title, and a hint for automatic steps. */
+function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 'yes' | 'no'>, fields: Map<string, FieldInfo>): ShapeData {
+  const own = (n as { label?: string }).label;
+  const base = { shape: shapeOf(n.type), kind: n.type };
+  switch (n.type) {
+    case 'start': return { ...base, title: own ?? 'เริ่ม' };
+    case 'end': return { ...base, title: own ?? 'จบ', ...(n.outcome ? { sub: n.outcome } : {}) };
+    case 'service': return { ...base, title: own ?? n.id, sub: 'งานอัตโนมัติ' };
+    case 'timer': return { ...base, title: own ?? n.id, sub: `รอเวลา ${fmtDuration(n.durationMs)}` };
+    case 'wait': return { ...base, title: own ?? n.id, sub: 'รอเหตุการณ์' };
+    case 'parallel': return { ...base, title: own ?? 'แยกทำพร้อมกัน' };
+    case 'join': return { ...base, title: own ?? 'รอรวม' };
+    case 'exclusive': {
+      // The question is the condition of the "ใช่" way, so Yes/No on the arrows reads naturally.
+      const yes = edges.find((e) => e.from === n.id && answers.get(e.id) === 'yes');
+      const q = yes?.condition !== undefined ? conditionText(yes.condition, fields) : null;
+      return { ...base, title: own ?? (q ? `${q} ?` : 'ตัดสินใจ') };
+    }
+    default: return { ...base, title: own ?? n.id };
+  }
 }
 
 /** Measuring and selecting do not change the workflow; only these change what is saved. */

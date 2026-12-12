@@ -1,0 +1,185 @@
+import type { WorkflowEdge, WorkflowNode } from '../../src/runtime/types.js';
+
+/**
+ * Swimlane view of a workflow: one column per team, standard flowchart shapes, laid out top to bottom.
+ * Nothing here is saved. Lanes come from the teams on the human steps (`assignee`); a step that is not
+ * a human step sits in the lane of the step before it (a decision belongs to whoever just decided),
+ * so the view always follows the workflow and a copy that renames teams still draws correctly.
+ */
+
+export type Shape = 'oval' | 'box' | 'diamond';
+
+/** The lane of human steps that have no team yet. */
+export const NO_TEAM = '';
+
+export const SIZE: Record<Shape, { w: number; h: number }> = {
+  oval: { w: 130, h: 50 },
+  box: { w: 176, h: 66 },
+  diamond: { w: 118, h: 92 },
+};
+export const LANE_HEADER = 44;
+export const COL_W = 230;
+export const ROW_H = 104;
+
+export function shapeOf(type: WorkflowNode['type']): Shape {
+  if (type === 'start' || type === 'end') return 'oval';
+  if (type === 'exclusive' || type === 'parallel' || type === 'join') return 'diamond';
+  return 'box';
+}
+
+export interface Lane { key: string; x: number; width: number }
+export interface Placed { lane: string; rank: number; x: number; y: number; w: number; h: number; shape: Shape }
+export interface SwimlaneLayout {
+  lanes: Lane[];
+  height: number;
+  nodes: Map<string, Placed>;
+  /** Paths that go back up the page (loops and returns), drawn so the loop is easy to see. */
+  back: Set<string>;
+}
+
+type E = Pick<WorkflowEdge, 'id' | 'from' | 'to' | 'return'>;
+
+export function laneOf(nodes: WorkflowNode[], edges: E[]): Map<string, string> {
+  const lane = new Map<string, string>();
+  for (const n of nodes) if (n.type === 'task') lane.set(n.id, n.assignee || NO_TEAM);
+  const into = new Map<string, string[]>();
+  const out = new Map<string, string[]>();
+  for (const e of edges) {
+    if (e.return) continue;
+    into.set(e.to, [...(into.get(e.to) ?? []), e.from]);
+    out.set(e.from, [...(out.get(e.from) ?? []), e.to]);
+  }
+  const fill = (from: Map<string, string[]>) => {
+    let changed = false;
+    for (const n of nodes) {
+      if (lane.has(n.id)) continue;
+      const hit = (from.get(n.id) ?? []).find((id) => lane.has(id));
+      if (hit !== undefined) { lane.set(n.id, lane.get(hit)!); changed = true; }
+    }
+    return changed;
+  };
+  // Steps take the lane of the step before them; only where there is none (the start, say), the one after.
+  for (;;) {
+    while (fill(into));
+    if (!fill(out)) break;
+  }
+  const first = nodes.find((n) => lane.has(n.id));
+  for (const n of nodes) if (!lane.has(n.id)) lane.set(n.id, first ? lane.get(first.id)! : NO_TEAM);
+  return lane;
+}
+
+/** Row of each step: the longest way to it from the start, ignoring paths that loop back. */
+export function ranks(nodes: WorkflowNode[], edges: E[]): { rank: Map<string, number>; back: Set<string> } {
+  const ids = new Set(nodes.map((n) => n.id));
+  const usable = edges.filter((e) => ids.has(e.from) && ids.has(e.to));
+  const out = new Map<string, E[]>();
+  for (const e of usable) out.set(e.from, [...(out.get(e.from) ?? []), e]);
+  const back = new Set(usable.filter((e) => e.return || e.from === e.to).map((e) => e.id));
+  const state = new Map<string, 1 | 2>();
+  const visit = (id: string) => {
+    state.set(id, 1);
+    for (const e of out.get(id) ?? []) {
+      if (back.has(e.id)) continue;
+      const s = state.get(e.to);
+      if (s === 1) back.add(e.id);
+      else if (s === undefined) visit(e.to);
+    }
+    state.set(id, 2);
+  };
+  const order = [...nodes].sort((a, b) => Number(b.type === 'start') - Number(a.type === 'start'));
+  for (const n of order) if (!state.has(n.id)) visit(n.id);
+
+  const forward = usable.filter((e) => !back.has(e.id));
+  const indeg = new Map(nodes.map((n) => [n.id, 0]));
+  for (const e of forward) indeg.set(e.to, indeg.get(e.to)! + 1);
+  const rank = new Map(nodes.map((n) => [n.id, 0]));
+  const queue = order.filter((n) => indeg.get(n.id) === 0).map((n) => n.id);
+  while (queue.length) {
+    const id = queue.shift()!;
+    for (const e of forward) {
+      if (e.from !== id) continue;
+      rank.set(e.to, Math.max(rank.get(e.to)!, rank.get(id)! + 1));
+      indeg.set(e.to, indeg.get(e.to)! - 1);
+      if (indeg.get(e.to) === 0) queue.push(e.to);
+    }
+  }
+  return { rank, back };
+}
+
+export function layoutSwimlanes(nodes: WorkflowNode[], edges: E[]): SwimlaneLayout {
+  const lane = laneOf(nodes, edges);
+  const { rank, back } = ranks(nodes, edges);
+  // Lanes in the order the work first reaches them; steps without a team last.
+  const byFlow = [...nodes].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  const keys = [...new Set(byFlow.map((n) => lane.get(n.id)!))];
+  keys.sort((a, b) => Number(a === NO_TEAM) - Number(b === NO_TEAM));
+
+  // Steps of one lane on the same row sit side by side.
+  const slot = new Map<string, number>();
+  const count = new Map<string, number>();
+  for (const n of byFlow) {
+    const cell = `${lane.get(n.id)}\u0000${rank.get(n.id)}`;
+    slot.set(n.id, count.get(cell) ?? 0);
+    count.set(cell, (count.get(cell) ?? 0) + 1);
+  }
+  const lanes: Lane[] = [];
+  let x = 0;
+  for (const key of keys) {
+    let cols = 1;
+    for (const [cell, c] of count) if (cell.startsWith(`${key}\u0000`)) cols = Math.max(cols, c);
+    lanes.push({ key, x, width: cols * COL_W });
+    x += cols * COL_W;
+  }
+  const laneX = new Map(lanes.map((l) => [l.key, l.x]));
+  const placed = new Map<string, Placed>();
+  let rows = 1;
+  for (const n of nodes) {
+    const shape = shapeOf(n.type);
+    const { w, h } = SIZE[shape];
+    const r = rank.get(n.id)!;
+    rows = Math.max(rows, r + 1);
+    placed.set(n.id, {
+      lane: lane.get(n.id)!, rank: r, shape, w, h,
+      x: laneX.get(lane.get(n.id)!)! + slot.get(n.id)! * COL_W + (COL_W - w) / 2,
+      y: LANE_HEADER + 20 + r * ROW_H + (ROW_H - 20 - h) / 2,
+    });
+  }
+  return { lanes, nodes: placed, back, height: LANE_HEADER + 20 + rows * ROW_H + 20 };
+}
+
+/** Which lane a point (the centre of a dragged step) falls in, if any. */
+export function laneAt(lanes: Lane[], x: number): Lane | undefined {
+  return lanes.find((l) => x >= l.x && x < l.x + l.width);
+}
+
+export type Side = 't' | 'r' | 'b' | 'l';
+
+/** The sides a path leaves and enters by, so arrows read top to bottom and across lanes. */
+export function sides(from: Placed, to: Placed, back: boolean): { source: Side; target: Side } {
+  const fromCx = from.x + from.w / 2;
+  const toCx = to.x + to.w / 2;
+  if (back) {
+    if (from.lane === to.lane && Math.abs(fromCx - toCx) < 1) return { source: 'r', target: 'r' };
+    return toCx < fromCx ? { source: 'l', target: 'r' } : { source: 'r', target: 'l' };
+  }
+  if (from.rank === to.rank) return toCx < fromCx ? { source: 'l', target: 'r' } : { source: 'r', target: 'l' };
+  if (Math.abs(fromCx - toCx) < 1) return { source: 'b', target: 't' };
+  return { source: toCx < fromCx ? 'l' : 'r', target: 't' };
+}
+
+/**
+ * Yes/No on the two ways out of a decision: the way with a condition is "ใช่", the other (default or
+ * no condition) is "ไม่ใช่". With more ways out, each keeps its condition text.
+ */
+export function yesNo(edges: Array<Pick<WorkflowEdge, 'id' | 'from' | 'condition' | 'default' | 'return'>>, decisions: Set<string>): Map<string, 'yes' | 'no'> {
+  const out = new Map<string, 'yes' | 'no'>();
+  const byFrom = new Map<string, typeof edges>();
+  for (const e of edges) if (decisions.has(e.from)) byFrom.set(e.from, [...(byFrom.get(e.from) ?? []), e]);
+  for (const list of byFrom.values()) {
+    if (list.length !== 2) continue;
+    const withCond = list.filter((e) => e.condition !== undefined && !e.default);
+    if (withCond.length !== 1) continue;
+    for (const e of list) out.set(e.id, e === withCond[0] ? 'yes' : 'no');
+  }
+  return out;
+}
