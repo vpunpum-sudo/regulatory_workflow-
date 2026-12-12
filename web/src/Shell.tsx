@@ -63,7 +63,7 @@ export function Shell(props: {
   return (
     <div className={`shell app${collapsed ? ' collapsed' : ''}`}>
       <aside className="sidebar" aria-label="เมนูหลัก">
-        <a className="brand" href="#/inbox" aria-label="Workflow Platform หน้าแรก">
+        <a className="brand" href="#/inbox">
           <span className="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M5 6h6v5H5zM13 13h6v5h-6zM8 11v4h5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>
           </span>
@@ -77,11 +77,11 @@ export function Shell(props: {
               className={props.page === page ? 'active' : ''}
               aria-current={props.page === page ? 'page' : undefined}
               title={collapsed ? label : undefined}
-              aria-label={count ? `${label}, ${count} รายการ` : label}
             >
               <Icon aria-hidden="true" />
               <span className="nav-label">{label}</span>
-              {count ? <span className="nav-count">{count > 99 ? '99+' : count}</span> : null}
+              {count ? <span className="nav-count" aria-hidden="true">{count > 99 ? '99+' : count}</span> : null}
+              {count ? <span className="sr-only">, {count} รายการ</span> : null}
             </a>
           ))}
         </nav>
