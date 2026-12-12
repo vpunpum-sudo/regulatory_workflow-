@@ -61,21 +61,21 @@ export function AccessAdmin() {
               <td>{r.bootstrap ? 'ผู้ดูแลเริ่มต้น' : r.allowed && r.active ? 'อนุญาต' : r.allowed ? 'ถูกปิดใช้งาน' : 'ไม่อยู่ในรายชื่อ'}</td>
               <td>{fmt(r.lastLogin)}</td>
               <td>
-                {r.userId ? ROLES.map(([k, th]) => (
-                  <label key={k} style={{ display: 'block' }}>
+                <div className="chips">{r.userId ? ROLES.map(([k, th]) => (
+                  <label key={k} className="chip-check">
                     <input type="checkbox" checked={r.roles.includes(k)}
                       onChange={() => run(`บันทึกบทบาทของ ${r.email} แล้ว`, () => api('PUT', `/api/admin/users/${r.userId}/roles`, { roles: toggle(r.roles, k) }))} /> {th}
                   </label>
-                )) : <span className="muted">กำหนดได้หลังเข้าระบบครั้งแรก</span>}
+                )) : <span className="muted">กำหนดได้หลังเข้าระบบครั้งแรก</span>}</div>
               </td>
               <td>
-                {r.userId ? teams.filter((t) => t.active || r.teams.includes(t.key)).map((t) => (
-                  <label key={t.key} style={{ display: 'block' }}>
+                <div className="chips">{r.userId ? teams.filter((t) => t.active || r.teams.includes(t.key)).map((t) => (
+                  <label key={t.key} className="chip-check">
                     <input type="checkbox" checked={r.teams.includes(t.key)}
                       onChange={() => run(`บันทึกทีมของ ${r.email} แล้ว`, () => api('PUT', `/api/admin/users/${r.userId}/teams`, { teams: toggle(r.teams, t.key) }))} /> {t.name}{t.active ? '' : ' (ปิดใช้งาน)'}
                   </label>
                 )) : null}
-                {r.userId && !teams.length ? <span className="muted">ยังไม่มีทีม สร้างได้ที่ส่วน “ทีม” ด้านล่าง</span> : null}
+                {r.userId && !teams.length ? <span className="muted">ยังไม่มีทีม สร้างได้ที่ส่วน “ทีม” ด้านล่าง</span> : null}</div>
               </td>
               <td>
                 {r.allowed && !r.bootstrap && r.email && (

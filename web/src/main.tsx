@@ -5,6 +5,7 @@ import './styles.css';
 import './theme.css';
 import './layout.css';
 import './overview.css';
+import './tables.css';
 import { applySavedTheme } from './theme';
 import { App } from './App';
 

@@ -48,7 +48,7 @@ export function AuditLog() {
           <ul aria-label="ปัญหาที่พบ">{check.problems.slice(0, 50).map((p) => <li key={`${p.logId}-${p.problem}`} className="error">แถว #{p.logId}: {PROBLEM_TH[p.problem]}</li>)}</ul>
         )}
       </div>
-      <div className="row">
+      <div className="card row filter-bar">
         <input aria-label="Action" placeholder="action เช่น incident." value={f.action} onChange={(e) => setF({ ...f, action: e.target.value })} />
         <input aria-label="ผู้ใช้" placeholder="username" value={f.actor} onChange={(e) => setF({ ...f, actor: e.target.value })} />
         <input aria-label="ชนิดทรัพยากร" placeholder="resource type" value={f.resourceType} onChange={(e) => setF({ ...f, resourceType: e.target.value })} />
@@ -62,7 +62,7 @@ export function AuditLog() {
             <tr key={r.id}>
               <td>{r.id}</td><td>{fmt(r.at)}</td><td>{r.actor}</td><td className="mono">{r.action}</td>
               <td className="mono">{r.resourceType}{r.resourceId ? ` ${r.resourceId.slice(0, 12)}` : ''}</td>
-              <td className={r.decision === 'deny' ? 'error' : ''}>{DECISION_TH[r.decision]}</td><td>{r.reason ?? ''}</td><td>{r.sealed ? '✓' : '…'}</td>
+              <td><span className={`badge ${r.decision === 'deny' ? 'warn' : r.decision === 'allow' ? 'published' : ''}`}>{DECISION_TH[r.decision]}</span></td><td>{r.reason ?? ''}</td><td className={r.sealed ? 'ok' : 'muted'} title={r.sealed ? 'ผนึกแล้ว' : 'รอผนึก'}>{r.sealed ? '✓' : '…'}</td>
             </tr>
           ))}
         </tbody>
