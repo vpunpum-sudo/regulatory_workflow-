@@ -118,7 +118,9 @@ async function setConfig(inspector: any, key: string, value: unknown, schema: Re
 /** Builds one screen in the Screen Designer from scratch and returns the saved version id. */
 async function build(page: any, key: string, name: string, def: ScreenBody): Promise<string> {
   await page.goto(`${WEB}/#/builder`);
-  await page.getByPlaceholder('key เช่น scr_survey').fill(key);
+  // The key box sits under "advanced" (the second one on the page: workflow first, then screen).
+  await page.locator('details.advanced summary').nth(1).click();
+  await page.getByLabel('key ของหน้าจอ').fill(key);
   await page.getByPlaceholder('ชื่อหน้าจอ').fill(name);
   await page.getByPlaceholder('รหัสขั้นตอน (node id)').fill(def.nodeId);
   await page.getByLabel('ทีมที่ทำขั้นตอนนี้').selectOption(def.actions[0]!.roles[0]!);

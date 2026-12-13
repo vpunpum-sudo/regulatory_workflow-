@@ -87,9 +87,9 @@ try {
   await row.getByRole('button', { name: 'ใช้เป็นต้นแบบ' }).click();
   const form = page.getByLabel('ใช้ engineering เป็นต้นแบบ');
   await form.getByText('ต้นฉบับไม่ถูกแก้').waitFor();
+  await form.getByText('ขั้นสูง: กำหนด key เอง').click();
   await form.getByLabel('key ใหม่').fill(KEY);
   await form.getByLabel('ชื่อใหม่').fill(NAME);
-  await form.getByLabel('ทีมเจ้าของ').selectOption('north_platform');
   await form.getByLabel('คำนำหน้า key หน้าจอ').fill(`n${SFX}`);
   const copyButton = form.getByRole('button', { name: 'คัดลอกเป็นฉบับร่าง' });
   expect(await copyButton.isDisabled(), 'copy waits until every team is mapped');

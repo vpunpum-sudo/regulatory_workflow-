@@ -96,9 +96,9 @@ try {
   {
     const { ctx, page } = await signIn('dana');
     await page.goto(`${WEB}/#/builder`);
-    // The owner team is chosen by default once the team list has loaded; wait for it before typing.
-    await page.waitForFunction(() => !!(document.querySelector('select[aria-label="ทีมเจ้าของ"]') as HTMLSelectElement | null)?.value);
-    await page.getByPlaceholder('key เช่น site_survey').fill('scenario_a');
+    // The key box sits under "advanced"; the workflow's is the first one.
+    await page.locator('details.advanced summary').first().click();
+    await page.getByLabel('key ของ Workflow').fill('scenario_a');
     await page.getByPlaceholder('ชื่อ', { exact: true }).fill('Scenario A: คำขอจัดซื้อ');
     await page.getByRole('button', { name: 'สร้าง', exact: true }).click();
     await page.waitForSelector('.react-flow__node');
