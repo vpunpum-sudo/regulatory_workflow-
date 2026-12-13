@@ -291,7 +291,7 @@ export function createApi(deps: ApiDeps): ApiServer {
          FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
          JOIN rt.definitions d ON d.id = r.runtime_definition_id
          JOIN iam.org_units o ON o.id = a.org_unit_id
-        WHERE a.kind = 'workflow' AND ($1 OR o.key = ANY($2)) ORDER BY a.key, r.release_no DESC`,
+        WHERE a.kind = 'workflow' AND a.archived_at IS NULL AND ($1 OR o.key = ANY($2)) ORDER BY a.key, r.release_no DESC`,
       // Only the workflows of the user's own org units (AT-31); the platform admin sees all.
       [p.roles.has('platform_admin'), [...p.orgUnits]],
     );
@@ -316,11 +316,12 @@ export function createApi(deps: ApiDeps): ApiServer {
     const org = await deps.db.query<{ org: string }>(
       `SELECT o.key AS org FROM design.artifacts a JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = 'workflow' AND a.key = $1`, [params.key]);
     await policy.enforce(p, 'instance.start', { type: 'workflow', id: params.key, orgUnit: org.rows[0]?.org ?? null });
-    const rel = await deps.db.query<{ runtime_definition_id: string }>(
-      `SELECT r.runtime_definition_id FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
+    const rel = await deps.db.query<{ runtime_definition_id: string; archived_at: string | null }>(
+      `SELECT r.runtime_definition_id, a.archived_at FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
         WHERE a.kind = 'workflow' AND a.key = $1 ORDER BY r.release_no DESC LIMIT 1`, [params.key],
     );
     if (!rel.rowCount) throw new NotFoundError(`workflow "${params.key}" has no release`);
+    if (rel.rows[0]!.archived_at) throw new ConflictError(`workflow "${params.key}" is archived; new work cannot be started`);
     const input = body?.input ?? {};
     if (typeof input !== 'object' || Array.isArray(input)) throw new ValidationError('body.input must be an object');
     const inst = await deps.backend.start(rel.rows[0]!.runtime_definition_id, input, p.username, {
@@ -335,10 +336,12 @@ export function createApi(deps: ApiDeps): ApiServer {
       if (v !== 'workflow' && v !== 'screen') throw new ValidationError('kind must be workflow or screen');
       return v;
     };
+    // Archived ones are left out unless ?archived=include (the design list shows them on request).
     route('GET', '/api/artifacts', async ({ p, query }) => {
       await policy.enforce(p, 'workflow.read', { type: 'artifact' });
       const { rows } = await deps.db.query(
-        `SELECT a.kind, a.key, a.name, t.key AS owner_team,
+        `SELECT a.kind, a.key, a.name, t.key AS owner_team, (a.archived_at IS NOT NULL) AS archived,
+                EXISTS (SELECT 1 FROM design.artifact_versions v WHERE v.artifact_id = a.id AND v.published_at IS NOT NULL) AS ever_published,
                 (SELECT max(version) FROM design.artifact_versions v WHERE v.artifact_id = a.id AND v.status = 'published') AS published_version,
                 (SELECT row_to_json(x) FROM (SELECT v.id, v.version, v.status FROM design.artifact_versions v
                    WHERE v.artifact_id = a.id ORDER BY v.version DESC LIMIT 1) x) AS latest,
@@ -348,8 +351,8 @@ export function createApi(deps: ApiDeps): ApiServer {
                    WHERE v.id = (SELECT v2.id FROM design.artifact_versions v2 WHERE v2.artifact_id = a.id ORDER BY v2.version DESC LIMIT 1)
                      AND n->>'type' = 'task'), '{}') END AS "taskNodes"
            FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
-          WHERE ($1::text IS NULL OR a.kind = $1) ORDER BY a.kind, a.key`,
-        [query.get('kind')],
+          WHERE ($1::text IS NULL OR a.kind = $1) AND ($2 OR a.archived_at IS NULL) ORDER BY a.kind, a.key`,
+        [query.get('kind'), query.get('archived') === 'include'],
       );
       return rows;
     });
@@ -374,6 +377,11 @@ export function createApi(deps: ApiDeps): ApiServer {
       return a.copyWorkflow(p, { from: str(body, 'from'), key: opt(body, 'key'), name: str(body, 'name'), ownerTeam: opt(body, 'ownerTeam'), teamMap, screenPrefix: opt(body, 'screenPrefix') ?? undefined });
     });
     route('POST', '/api/artifacts/import', async ({ p, body }) => a.import(p, obj(body, 'file') as unknown as ExportedVersion, opt(body, 'ownerTeam')));
+    route('PATCH', '/api/artifacts/:kind/:key', async ({ p, params, body }) => {
+      if (typeof body?.archived !== 'boolean') throw new ValidationError('archived must be true or false');
+      return a.setArchived(p, kind(params.kind), params.key!, body.archived, opt(body, 'reason') ?? undefined);
+    });
+    route('DELETE', '/api/artifacts/:kind/:key', async ({ p, params }) => a.remove(p, kind(params.kind), params.key!));
     route('POST', '/api/artifacts/:kind/:key/drafts', async ({ p, params }) => a.newDraft(p, kind(params.kind), params.key!));
     route('POST', '/api/artifacts/:kind/:key/rollback', async ({ p, params, body }) => a.rollback(p, kind(params.kind), params.key!, Number(body?.toVersion)));
     route('GET', '/api/artifacts/:kind/:key/history', async ({ p, params }) => a.history(p, kind(params.kind), params.key!));

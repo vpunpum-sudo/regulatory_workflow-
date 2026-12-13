@@ -219,3 +219,4 @@ tr.bottleneck td { background: rgba(217, 54, 62, 0.08); }
 details.advanced { display: inline-block; }
 details.advanced > summary { cursor: pointer; font-size: 12px; opacity: 0.75; }
 details.advanced > input { display: block; margin-top: 4px; min-width: 260px; }
+tr.archived td { opacity: 0.6; }

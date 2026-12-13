@@ -110,6 +110,10 @@ export class ArtifactService {
         );
         if (a.rowCount) { artifactId = a.rows[0]!.id; used = c; break; }
       }
+      if (!artifactId && given) {
+        const old = await tx.query<{ archived_at: string | null }>('SELECT archived_at FROM design.artifacts WHERE kind = $1 AND key = $2', [kind, given]);
+        if (old.rows[0]?.archived_at) throw new ConflictError(`${kind} "${given}" already exists and is archived; restore it or use another key`);
+      }
       if (!artifactId) throw new ConflictError(given ? `${kind} "${given}" already exists` : `could not find a free key for ${kind} "${name}"; type one`);
       const v = await this.insertVersion(tx, artifactId, 1, body, null, p.userId);
       await this.lock(tx, artifactId, p.userId);
@@ -149,6 +153,7 @@ export class ArtifactService {
   /** Starts a new draft from the latest published version, or from an earlier published one (rollback). */
   async newDraft(p: Principal, kind: ArtifactKind, key: string, fromVersion?: number): Promise<VersionView> {
     await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, orgUnit: await this.orgOf(kind, key) });
+    await this.assertActive(kind, key);
     return withTransaction(this.db, async (tx) => {
       const latest = await tx.query<{ artifact_id: string; id: string; version: number; body: WorkflowBody | ScreenBody }>(
         `SELECT v.artifact_id, v.id, v.version, v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
@@ -189,6 +194,7 @@ export class ArtifactService {
   async saveDraft(p: Principal, versionId: string, body: WorkflowBody | ScreenBody, expectedRowVersion: number): Promise<VersionView> {
     const current = await this.get(versionId);
     await this.policy.enforce(p, 'workflow.edit', { type: current.kind, id: current.key, orgUnit: await this.orgOf(current.kind, current.key) });
+    await this.assertActive(current.kind, current.key);
     return withTransaction(this.db, async (tx) => {
       const lock = await tx.query<{ locked_by: string }>(
         'SELECT locked_by FROM design.draft_locks WHERE artifact_id = $1 AND expires_at > now()', [current.artifactId],
@@ -227,6 +233,7 @@ export class ArtifactService {
           if (!node || node.type !== 'task') problems.push(`screen "${screenKey}" is bound to "${nodeId}", which is not a task node`);
           const pub = await this.publishedScreen(screenKey);
           if (!pub) problems.push(`screen "${screenKey}" has no published version`);
+          else if (await this.isArchived('screen', screenKey)) problems.push(`screen "${screenKey}" is archived; restore it or choose another`);
           // A screen is a template: at this step its own fields write this step's output.
           else screens.set(nodeId, screenForNode(pub, nodeId));
         }
@@ -260,6 +267,7 @@ export class ArtifactService {
     const assisted = await this.db.query(`SELECT 1 FROM design.ai_proposals WHERE version_id = $1 AND status = 'applied' LIMIT 1`, [versionId]);
     source = assisted.rowCount ? 'ai' : (source ?? 'human');
     await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key, orgUnit: await this.orgOf(v.kind, v.key) });
+    await this.assertActive(v.kind, v.key);
     const problems = await this.validate(versionId);
     if (problems.length) throw new ValidationError(`cannot submit an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
     return withTransaction(this.db, async (tx) => {
@@ -288,6 +296,7 @@ export class ArtifactService {
     const v = await this.get(cr.rows[0]!.artifact_version_id);
     await this.policy.enforce(p, 'workflow.publish', { type: 'change_request', id: changeRequestId, authorUserId: cr.rows[0]!.requested_by, orgUnit: await this.orgOf(v.kind, v.key) });
     if (decision === 'approve') {
+      await this.assertActive(v.kind, v.key);
       const problems = await this.validate(v.id);
       if (problems.length) throw new ValidationError(`cannot publish an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
     }
@@ -569,6 +578,96 @@ export class ArtifactService {
     const wf = await this.create(p, 'workflow', key, name, ownerTeam, { ...body, graph, ...(body.screens ? { screens } : {}) }, target);
     await audit(this.db, p, 'artifact.copy', 'workflow', wf.id, { from, fromVersion, key, orgUnit: target, teamMap, screens: copied.map((c) => c.key) });
     return { workflow: { key, versionId: wf.id }, screens: copied };
+  }
+
+  private async isArchived(kind: ArtifactKind, key: string): Promise<boolean> {
+    const r = await this.db.query('SELECT 1 FROM design.artifacts WHERE kind = $1 AND key = $2 AND archived_at IS NOT NULL', [kind, key]);
+    return !!r.rowCount;
+  }
+
+  private async assertActive(kind: ArtifactKind, key: string): Promise<void> {
+    if (await this.isArchived(kind, key)) throw new ConflictError(`${kind} "${key}" is archived; restore it first`);
+  }
+
+  /** Active workflows whose versions in use bind the screen. */
+  private async workflowsBindingScreen(screenKey: string, includeArchived = false): Promise<string[]> {
+    const { rows } = await this.db.query<{ key: string }>(
+      `SELECT DISTINCT a.key FROM design.artifacts a JOIN design.artifact_versions v ON v.artifact_id = a.id
+        WHERE a.kind = 'workflow' AND ($2 OR a.archived_at IS NULL) AND v.status IN ('draft', 'in_review', 'published')
+          AND EXISTS (SELECT 1 FROM jsonb_each_text(coalesce(v.body->'screens', '{}'::jsonb)) s WHERE s.value = $1) ORDER BY a.key`,
+      [screenKey, includeArchived]);
+    return rows.map((r) => r.key);
+  }
+
+  /**
+   * Archives or restores a workflow or screen. Archived: hidden from the lists for new work, no new
+   * drafts or releases, no new tasks started; published versions, releases and running tasks stay
+   * as they are. Allowed for the platform admin and the process owner of the artifact's org unit.
+   * A screen still bound by an active workflow cannot be archived.
+   */
+  async setArchived(p: Principal, kind: ArtifactKind, key: string, archived: boolean, reason?: string): Promise<{ kind: ArtifactKind; key: string; archived: boolean }> {
+    const a = await this.db.query<{ id: string; archived_at: string | null; team: string | null; org: string }>(
+      `SELECT a.id, a.archived_at, t.key AS team, o.key AS org FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = $1 AND a.key = $2`, [kind, key]);
+    if (!a.rowCount) throw new NotFoundError(`${kind} "${key}" not found`);
+    const row = a.rows[0]!;
+    await this.policy.enforce(p, 'ops.manage', { type: kind, id: key, team: row.team, orgUnit: row.org });
+    if (!!row.archived_at === archived) return { kind, key, archived };
+    if (archived && kind === 'screen') {
+      const used = await this.workflowsBindingScreen(key);
+      if (used.length) throw new ConflictError(`screen "${key}" is used by ${used.map((k) => `"${k}"`).join(', ')}; archive or change those first`);
+    }
+    return withTransaction(this.db, async (tx) => {
+      await tx.query('UPDATE design.artifacts SET archived_at = $2, archived_by = $3 WHERE id = $1', [row.id, archived ? new Date() : null, archived ? p.userId : null]);
+      // An open draft is dropped from editing: its lock is released so it can be picked up after a restore.
+      if (archived) await tx.query('DELETE FROM design.draft_locks WHERE artifact_id = $1', [row.id]);
+      await audit(tx, p, archived ? 'artifact.archive' : 'artifact.restore', kind, row.id, { key, ...(reason ? { reason } : {}) });
+      return { kind, key, archived };
+    });
+  }
+
+  /**
+   * Deletes an artifact that was never published, with its drafts. Anything that was published (even
+   * once) has releases and history and can only be archived. A screen bound by any workflow cannot go.
+   */
+  async remove(p: Principal, kind: ArtifactKind, key: string): Promise<{ kind: ArtifactKind; key: string }> {
+    const a = await this.db.query<{ id: string; team: string | null; org: string }>(
+      `SELECT a.id, t.key AS team, o.key AS org FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = $1 AND a.key = $2`, [kind, key]);
+    if (!a.rowCount) throw new NotFoundError(`${kind} "${key}" not found`);
+    const row = a.rows[0]!;
+    await this.policy.enforce(p, 'ops.manage', { type: kind, id: key, team: row.team, orgUnit: row.org });
+    return withTransaction(this.db, async (tx) => {
+      await tx.query('SELECT 1 FROM design.artifacts WHERE id = $1 FOR UPDATE', [row.id]);
+      const st = await tx.query<{ published: number; in_review: number }>(
+        `SELECT count(*) FILTER (WHERE published_at IS NOT NULL)::int AS published, count(*) FILTER (WHERE status = 'in_review')::int AS in_review
+           FROM design.artifact_versions WHERE artifact_id = $1`, [row.id]);
+      if (st.rows[0]!.published) throw new ConflictError(`${kind} "${key}" has been published; archive it instead of deleting`);
+      if (st.rows[0]!.in_review) throw new ConflictError(`${kind} "${key}" has a version in review; reject it first`);
+      if (kind === 'screen') {
+        const used = await this.workflowsBindingScreen(key, true);
+        if (used.length) throw new ConflictError(`screen "${key}" is used by ${used.map((k) => `"${k}"`).join(', ')}; remove it from those first`);
+      }
+      const vs = (await tx.query<{ id: string }>('SELECT id FROM design.artifact_versions WHERE artifact_id = $1', [row.id])).rows.map((r) => r.id);
+      try {
+        await tx.query('SAVEPOINT del');
+        await tx.query('DELETE FROM design.draft_locks WHERE artifact_id = $1', [row.id]);
+        await tx.query('DELETE FROM design.change_reviews WHERE change_request_id IN (SELECT id FROM design.change_requests WHERE artifact_version_id = ANY($1))', [vs]);
+        await tx.query('DELETE FROM design.change_requests WHERE artifact_version_id = ANY($1)', [vs]);
+        await tx.query('DELETE FROM design.ai_proposals WHERE version_id = ANY($1)', [vs]);
+        await tx.query('DELETE FROM design.sim_cases WHERE workflow_artifact_id = $1', [row.id]);
+        await tx.query('DELETE FROM design.artifact_versions WHERE artifact_id = $1', [row.id]);
+        await tx.query('DELETE FROM design.artifacts WHERE id = $1', [row.id]);
+      } catch (e) {
+        if ((e as { code?: string }).code === '23503') {
+          await tx.query('ROLLBACK TO SAVEPOINT del');
+          throw new ConflictError(`${kind} "${key}" is referenced by other data; archive it instead of deleting`);
+        }
+        throw e;
+      }
+      await audit(tx, p, 'artifact.delete', kind, row.id, { key });
+      return { kind, key };
+    });
   }
 
   /** The first generated key for `name` that no artifact of this kind has yet. */
