@@ -1,7 +1,7 @@
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import type { ComponentRegistry } from './registry.js';
-import { applySubmission, project, validateScreen } from './screen.js';
+import { applySubmission, project, validateScreen, withStepOwner } from './screen.js';
 import type { FieldError, ScreenDefinition, ScreenProjection } from './types.js';
 import { withReferenceOptions, type Option } from '../data/checks.js';
 
@@ -68,6 +68,7 @@ export class TaskScreenService {
       }
       screen = this.screens.get(`${inst.definitionId}:${task.nodeId}`);
     }
+    if (screen) screen = withStepOwner(screen, role);
     // A task without a bound screen gets a plain "done" screen: no fields, one submit action for the
     // task's team. Lets a designer model approval or hand-off steps before a screen is designed.
     screen ??= plainScreen(task.nodeId, role);

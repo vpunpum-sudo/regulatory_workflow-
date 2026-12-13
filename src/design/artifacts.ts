@@ -7,7 +7,7 @@ import type { ExecutionBackend } from '../runtime/backend.js';
 import { validateGraph } from '../runtime/definition.js';
 import type { WorkflowGraph } from '../runtime/types.js';
 import type { ComponentRegistry } from '../ui/registry.js';
-import { allowsRole, validateScreen } from '../ui/screen.js';
+import { validateScreen } from '../ui/screen.js';
 import { ALL_TEAMS } from '../ui/types.js';
 import { sharedDataProblems } from '../data/checks.js';
 import type { DataType } from '../data/checks.js';
@@ -218,14 +218,7 @@ export class ArtifactService {
           const pub = await this.publishedScreen(screenKey);
           if (!pub) problems.push(`screen "${screenKey}" has no published version`);
           // A screen is a template: at this step its own fields write this step's output.
-          else {
-            screens.set(nodeId, screenForNode(pub, nodeId));
-            // The team that does this step must be able to act on the screen, or the task shows an empty page.
-            const team = node?.type === 'task' ? node.assignee : undefined;
-            if (team && !(pub.actions ?? []).some((a) => allowsRole(a.roles, team))) {
-              problems.push(`screen "${screenKey}" has no action for team "${team}", the assignee of "${nodeId}"`);
-            }
-          }
+          else screens.set(nodeId, screenForNode(pub, nodeId));
         }
         problems.push(...workflowDataProblems(body.graph, screens, await this.dictionaryTypes()));
         const ops = this.integration ? await this.integration.operationNames() : null;

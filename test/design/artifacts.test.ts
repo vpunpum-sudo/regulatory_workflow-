@@ -175,6 +175,33 @@ describe('Screen permissions follow the step owner', () => {
     await assert.rejects(screens.submit(t.id, 'bob', 'team_b', { n: { a: 'x', secret: 'y' } }), SubmissionRejected);
     await screens.submit(t.id, 'bob', 'team_b', { n: { a: 'x' } });
   });
+
+  test('a screen designed for another team still opens for the step\'s team; one that names the team stays as designed', async () => {
+    const legacy: ScreenBody = {
+      nodeId: 'n',
+      dataSchema: { type: 'object', properties: { n: { type: 'object', properties: { a: { type: 'string' } } } } },
+      fields: [{ path: 'n.a', component: 'core.text', label: { th: 'ก' }, access: { team_a: 'edit' }, layout: { desktop: { span: 6 } } }],
+      actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: ['team_a'] }],
+    };
+    const s = await svc.create(people.dana!, 'screen', 'scr_legacy', 'เดิม', 'platform', legacy);
+    await svc.review(people.erin!, await svc.submit(people.dana!, s.id, 'v1'), 'approve');
+    const graph = {
+      nodes: [{ id: 'start', type: 'start' }, { id: 'n', type: 'task', assignee: 'platform' }, { id: 'end', type: 'end' }],
+      edges: [{ id: 'e1', from: 'start', to: 'n' }, { id: 'e2', from: 'n', to: 'end' }],
+    } as WorkflowBody['graph'];
+    const wf = await svc.create(people.dana!, 'workflow', 'legacy_wf', 'เดิม', 'platform', { graph, screens: { n: 'scr_legacy' } });
+    const { definitionId } = await svc.review(people.erin!, await svc.submit(people.dana!, wf.id, 'v1'), 'approve');
+    const screens = new TaskScreenService(backend, new ComponentRegistry(), (id) => svc.screensForDefinition(id));
+    const inst = await backend.start(definitionId!, {}, 'alice');
+    const t = (await backend.listTasks(inst.id)).find((x) => x.nodeId === 'n' && x.status === 'open')!;
+    const view = await screens.open(t.id, 'platform');
+    assert.deepEqual(view.fields.map((f) => [f.path, f.mode]), [['n.a', 'edit']]);
+    assert.deepEqual(view.actions.map((a) => a.id), ['submit']);
+    // A screen that names the step's team keeps its own rules: this field is hidden from platform on purpose.
+    const named: ScreenBody = { ...legacy, fields: [{ ...legacy.fields[0]!, access: { team_a: 'edit', platform: 'hidden' } }], actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: ['platform'] }] };
+    const { withStepOwner } = await import('../../src/ui/screen.js');
+    assert.deepEqual(withStepOwner({ ...named, key: 'k', version: 1 }, 'platform').fields[0]!.access, { team_a: 'edit', platform: 'hidden' });
+  });
 });
 
 describe('Publishing a workflow with its screens', () => {
@@ -186,8 +213,7 @@ describe('Publishing a workflow with its screens', () => {
     const body: WorkflowBody = { graph: engineeringGraph, screens: { a_request: 'scr_request', b_design: 'scr_design', c_approve: 'scr_design' } };
     const wf = await svc.create(people.dana!, 'workflow', 'engineering', 'งานติดตั้ง', 'platform', body);
     // One screen may serve several steps, but the step's team must be able to act on it.
-    assert.deepEqual(await svc.validate(wf.id), ['screen "scr_design" has no action for team "team_c", the assignee of "c_approve"']);
-    await assert.rejects(svc.submit(people.dana!, wf.id, 'v1'), /has no action for team "team_c"/);
+    assert.deepEqual(await svc.validate(wf.id), []);
     const fixed = await svc.saveDraft(people.dana!, wf.id, { ...body, screens: { a_request: 'scr_request', b_design: 'scr_design' } }, wf.rowVersion);
     const cr = await svc.submit(people.dana!, fixed.id, 'งานติดตั้ง v1');
     const { releaseId, definitionId } = await svc.review(people.erin!, cr, 'approve');

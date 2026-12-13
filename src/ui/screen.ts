@@ -110,6 +110,22 @@ export function layoutFor(fields: FieldDef[], device: Device): Array<Cell & { co
 /** A button's team list names the role, or "*" (every team). */
 export const allowsRole = (roles: string[], role: string) => roles.includes(role) || roles.includes(ALL_TEAMS);
 
+/**
+ * The team of a step always gets its screen. A screen that names no access for that team (it was
+ * designed for another team, or before "*" existed) is opened to it: its own step's fields are
+ * editable, the rest readable, and its buttons are the team's. A screen that names the team
+ * anywhere, or "*", is used as designed, so deliberate restrictions stay.
+ */
+export function withStepOwner(screen: ScreenDefinition, team: string): ScreenDefinition {
+  const named = (r: string) => screen.fields.some((f) => r in f.access) || screen.actions.some((a) => a.roles.includes(r));
+  if (named(team) || named(ALL_TEAMS)) return screen;
+  return {
+    ...screen,
+    fields: screen.fields.map((f) => ({ ...f, access: { ...f.access, [team]: f.path.startsWith(`${screen.nodeId}.`) ? 'edit' : 'read' } })),
+    actions: screen.actions.map((a) => ({ ...a, roles: [...a.roles, team] })),
+  };
+}
+
 function accessOf(f: FieldDef, role: string) {
   return f.access[role] ?? f.access[ALL_TEAMS] ?? 'hidden';
 }
