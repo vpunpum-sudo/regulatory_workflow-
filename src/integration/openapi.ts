@@ -4,7 +4,7 @@
  * fixtures made from the document's own examples (or placeholders), and is never saved by this code;
  * a person reviews it, fills in the secret and switches to live on their own.
  */
-import { redactJson } from '../ai/redact.js';
+import { redact } from '../ai/redact.js';
 import { connectorProblems, type ConnectorConfig, type Fixture, type Operation } from './config.js';
 
 export interface OpenApiDraft {
@@ -21,6 +21,13 @@ const MAX_OPERATIONS = 100;
 const NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 type Json = Record<string, unknown>;
+/** Masks personal data in every string of an example. */
+const maskStrings = (v: unknown): unknown =>
+  typeof v === 'string' ? redact(v).text
+    : Array.isArray(v) ? v.map(maskStrings)
+      : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskStrings(x)]))
+        : v;
+
 const obj = (v: unknown): Json | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : undefined);
 
 /** `getPetById` → `get_pet_by_id`, `List Items` → `list_items`. */
@@ -132,7 +139,7 @@ export function draftFromOpenApi(spec: unknown): OpenApiDraft {
       if (ok) {
         const body = exampleOf(root, responses[ok]);
         const fx: Fixture = { operation: key, status: Number(ok) };
-        if (body !== undefined) fx.body = redactJson(body).value;
+        if (body !== undefined) fx.body = maskStrings(body);
         fixtures.push(fx);
       } else {
         fixtures.push({ operation: key, status: 200, body: {} });
