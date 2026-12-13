@@ -63,6 +63,23 @@ const recordings: Recording[] = [
     outputs: [{ summary: 'เปลี่ยนชื่อ', ops: [{ op: 'update_node', id: 'c_approve', set: { label: 'อนุมัติขั้นสุดท้าย' } }], assumptions: [], questions: [] }],
   },
 ];
+const SAMPLE = { subject: 'เครื่องพิมพ์สำนักงาน', amount_thb: 12000, needed_by: '2026-07-01', priority: 'normal', items: [{ name: 'เครื่องพิมพ์', qty: 1, price: 12000 }] };
+const goodCase = {
+  name: 'ทีม B อนุมัติ แล้วทีม C อนุมัติ',
+  steps: [
+    { do: 'complete', node: 'a_request', as: 'team_a', data: { a_request: SAMPLE } },
+    { do: 'complete', node: 'b_review', as: 'team_b', data: { b_review: { recommendation: 'approve' } } },
+    { do: 'complete', node: 'c_approve', as: 'team_c', data: { c_approve: { decision: 'approved' } } },
+  ],
+  expect: { status: 'completed', outcome: 'approved' },
+};
+recordings.push({
+  template: 'sim-cases@1', request: 'Suggest simulation cases for this workflow',
+  outputs: [
+    { summary: 'x', assumptions: [], questions: [], cases: [{ name: 'bad', body: '{"name":"bad","steps":[{"do":"fly"}]}' }] },
+    { summary: 'ทดสอบเส้นทางหลักของการขอซื้อ', assumptions: ['ใช้ข้อมูลสมมติ'], questions: [], cases: [{ name: goodCase.name, body: JSON.stringify(goodCase) }] },
+  ],
+});
 const provider = new RecordedProvider(recordings, templateOfSystem);
 
 async function call(user: string, method: string, path: string, body?: unknown) {
@@ -243,6 +260,21 @@ test('when the AI is unavailable or over budget, manual editing goes on (AT-24)'
   const list = (await call('dana', 'GET', `/api/versions/${draft.id}/ai/proposals`)).body;
   assert.deepEqual(list.map((x: any) => x.status), ['budget_exceeded', 'budget_exceeded', 'discarded', 'unavailable', 'invalid']);
   assert.equal(list[0].createdBy, 'dana');
+});
+
+test('the AI suggests simulation cases as drafts: validated, run in the sandbox, never saved (FR-AI-07)', async () => {
+  const d = (await db.query(`SELECT v.id FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id WHERE a.key = 'purchase' AND v.status <> 'draft' ORDER BY v.version ASC LIMIT 1`)).rows[0];
+  assert.equal((await call('bob', 'POST', `/api/versions/${d.id}/ai/test-cases`, {})).status, 403);
+  const before = (await call('dana', 'GET', '/api/workflows/purchase/sim-cases')).body.length;
+  const r = await call('dana', 'POST', `/api/versions/${d.id}/ai/test-cases`, {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'suggested', JSON.stringify(r.body.problems));
+  assert.equal(r.body.attempts, 2, 'the first answer was rejected by the validator, the second accepted');
+  assert.equal(r.body.cases.length, 1);
+  assert.equal(r.body.cases[0].passed, true, JSON.stringify(r.body.cases[0]));
+  assert.equal((await call('dana', 'GET', '/api/workflows/purchase/sim-cases')).body.length, before, 'nothing is saved');
+  // A person keeps one by saving it through the normal case API.
+  assert.equal((await call('dana', 'PUT', '/api/workflows/purchase/sim-cases', { case: r.body.cases[0].body })).status, 200);
 });
 
 test('text inside the draft is redacted before it reaches the model', async () => {

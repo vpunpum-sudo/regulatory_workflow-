@@ -513,6 +513,7 @@ export function createApi(deps: ApiDeps): ApiServer {
     route('GET', '/api/ai/status', async ({ p }) => ai.status(p));
     route('GET', '/api/versions/:id/ai/proposals', async ({ p, params }) => ai.list(p, params.id!));
     route('POST', '/api/versions/:id/ai/proposals', async ({ p, params, body }) => ai.propose(p, params.id!, str(body, 'request')));
+    route('POST', '/api/versions/:id/ai/test-cases', async ({ p, params, body }) => ai.suggestCases(p, params.id!, (body as { request?: string } | undefined)?.request));
     route('POST', '/api/ai/proposals/:id/apply', async ({ p, params }) => ai.apply(p, params.id!));
     route('POST', '/api/ai/proposals/:id/discard', async ({ p, params }) => (await ai.discard(p, params.id!), { ok: true }));
   }

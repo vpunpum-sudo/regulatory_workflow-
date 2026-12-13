@@ -23,6 +23,8 @@ import { applyScreenChangeSet, checkScreenChangeSet, describeScreenDiff, type Sc
 import { CURRENT_TEMPLATE, TEMPLATES, type PromptTemplate } from './prompts.js';
 import { AiUnavailableError, type AiProvider } from './provider.js';
 import { redact, redactJson } from './redact.js';
+import { CASES_SYSTEM, CASES_TEMPLATE, casesPrompt, casesRepair, caseSetSchema, checkCaseSet, type CaseSet } from './testcases.js';
+import type { SimCase, SimReport } from '../sim/simulator.js';
 
 export type ProposalStatus = 'proposed' | 'needs_clarification' | 'invalid' | 'unavailable' | 'budget_exceeded' | 'applied' | 'discarded';
 
@@ -50,6 +52,19 @@ export interface ProposalView extends ProposalResultBody {
   changeSet: ChangeSet | ScreenChangeSet | null;
   createdAt: string;
   createdBy: string;
+}
+
+export interface CaseSuggestions {
+  status: 'suggested' | 'needs_clarification' | 'invalid' | 'unavailable' | 'budget_exceeded';
+  provider: string;
+  template: string;
+  attempts: number;
+  summary: string;
+  assumptions: string[];
+  questions: string[];
+  problems: string[];
+  /** Drafts only: nothing is saved until a person saves a case. `passed` is the run on this version. */
+  cases: Array<{ name: string; body: SimCase; passed: boolean; failed: string[] }>;
 }
 
 export interface AssistantOptions {
@@ -152,6 +167,102 @@ export class AiAssistant {
 
   get providerName(): string {
     return this.opts.provider.name;
+  }
+
+  /**
+   * FR-AI-07: the AI suggests simulation cases for a workflow version. Nothing is saved: each case
+   * is checked and run in the sandbox (mock users, mock APIs, virtual clock), and a person saves
+   * the ones they want through the normal case API. Same gateway, redaction and budgets as proposals.
+   */
+  async suggestCases(p: Principal, versionId: string, request = 'Suggest simulation cases for this workflow'): Promise<CaseSuggestions> {
+    const v = await this.artifacts.get(versionId);
+    if (v.kind !== 'workflow') throw new ValidationError('test cases are suggested for a workflow');
+    await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key });
+    if (!this.sims) throw new ValidationError('simulation is not available on this environment');
+    const text = request.trim();
+    if (!text || text.length > 4000) throw new ValidationError('describe what to test in 1 to 4000 characters');
+    const red = redact(text);
+    const shown = redactJson(v.body);
+    for (const [k, n] of Object.entries(shown.counts)) red.counts[k as keyof typeof red.counts] = (red.counts[k as keyof typeof red.counts] ?? 0) + (n ?? 0);
+    const out: CaseSuggestions = { status: 'suggested', provider: this.opts.provider.name, template: CASES_TEMPLATE, attempts: 0, summary: '', assumptions: [], questions: [], problems: [], cases: [] };
+    const usage: Array<{ attempt: number; model: string | null; input: number; output: number; outcome: string }> = [];
+
+    if (await this.overBudget(p, out.problems)) {
+      out.status = 'budget_exceeded';
+    } else {
+      const max = this.opts.maxAttempts ?? 3;
+      const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+      let prompt = casesPrompt(shown.value as WorkflowBody, red.text);
+      for (let attempt = 1; attempt <= max; attempt++) {
+        out.attempts = attempt;
+        let response;
+        try {
+          response = await this.opts.provider.complete({ system: CASES_SYSTEM, prompt, history: [...history], schema: caseSetSchema, maxTokens: this.opts.maxTokensPerCall ?? 16000 });
+        } catch (err) {
+          const reason = err instanceof AiUnavailableError ? err.message : `provider error: ${(err as Error).message}`;
+          usage.push({ attempt, model: null, input: 0, output: 0, outcome: 'unavailable' });
+          out.status = 'unavailable';
+          out.problems = [`AI ใช้งานไม่ได้ขณะนี้ แก้ไขด้วยตนเองได้ตามปกติ (${reason})`];
+          break;
+        }
+        const set = response.output as CaseSet;
+        const checked = checkCaseSet(set);
+        const reports: Array<{ case: SimCase; report: SimReport }> = [];
+        const problems = [...checked.problems];
+        if (!problems.length) {
+          for (const c of checked.cases) {
+            try { reports.push({ case: c, report: await this.sims.run(p, v.id, c) }); } catch (err) { problems.push(`${c.name}: ${(err as Error).message}`); }
+          }
+        }
+        usage.push({ attempt, model: response.model, input: response.usage.inputTokens, output: response.usage.outputTokens, outcome: problems.length ? 'invalid' : 'suggested' });
+        out.summary = set?.summary ?? '';
+        out.assumptions = set?.assumptions ?? [];
+        out.questions = set?.questions ?? [];
+        if (!problems.length) {
+          out.problems = [];
+          out.status = 'suggested';
+          out.cases = reports.map(({ case: c, report }) => ({ name: c.name, body: c, passed: report.passed, failed: report.steps.filter((s) => !s.ok).map((s) => s.message ?? s.step) }));
+          if (!out.cases.length) out.status = out.questions.length ? 'needs_clarification' : 'invalid';
+          break;
+        }
+        out.problems = problems;
+        out.status = 'invalid';
+        history.push({ role: 'user', content: prompt }, { role: 'assistant', content: JSON.stringify(response.output) });
+        prompt = casesRepair(response.output, problems);
+      }
+    }
+
+    await withTransaction(this.db, async (tx) => {
+      for (const u of usage) {
+        await tx.query(
+          `INSERT INTO design.ai_usage (proposal_id, actor, provider, model, template, attempt, input_tokens, output_tokens, outcome, redactions)
+           VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [p.userId, this.opts.provider.name, u.model, CASES_TEMPLATE, u.attempt, u.input, u.output, u.outcome, JSON.stringify(red.counts)]);
+      }
+      await tx.query(
+        `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, 'ai.suggest_cases', 'workflow_version', $3, 'info', $4)`,
+        [p.userId, p.subject, v.id, { status: out.status, attempts: out.attempts, template: CASES_TEMPLATE, provider: this.opts.provider.name, cases: out.cases.length }]);
+    });
+    return out;
+  }
+
+  /** True (and says why) when the shared or the personal monthly budget is used up. */
+  private async overBudget(p: Principal, problems: string[]): Promise<boolean> {
+    const limit = this.opts.monthlyTokenBudget;
+    const used = await this.usedThisMonth();
+    if (used >= limit) {
+      problems.push(`ใช้ AI ครบโควตาเดือนนี้แล้ว (${used} จาก ${limit} token) แก้ไขด้วยตนเองได้ตามปกติ`);
+      return true;
+    }
+    const userLimit = this.opts.userMonthlyTokenBudget;
+    if (userLimit !== undefined) {
+      const userUsed = await this.usedThisMonth(p.userId);
+      if (userUsed >= userLimit) {
+        problems.push(`คุณใช้โควตา AI ส่วนตัวของเดือนนี้ครบแล้ว (${userUsed} จาก ${userLimit} token) แก้ไขด้วยตนเองได้ตามปกติ`);
+        return true;
+      }
+    }
+    return false;
   }
 
   async usedThisMonth(userId?: string): Promise<number> {

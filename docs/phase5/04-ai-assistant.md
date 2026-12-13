@@ -34,6 +34,12 @@
 | AT-27 Change Set ที่ไม่ถูกต้องถูกปฏิเสธ | ตอบผิด 3 รอบแล้วขึ้นสถานะ invalid และนำไปใช้ไม่ได้ (409) ฉบับร่างไม่เปลี่ยน | `test/api/ai-api.test.ts` |
 | ข้อเสนอเก่า | ถ้าฉบับร่างเปลี่ยนหลัง AI เสนอ จะนำไปใช้ไม่ได้ (409) | `test/api/ai-api.test.ts` |
 
+## ให้ AI เสนอกรณีทดสอบ (FR-AI-07)
+- `POST /api/versions/:id/ai/test-cases` (สิทธิ์แก้ Workflow) ส่งผ่าน Gateway, Redact และงบ Token เดียวกับข้อเสนอ
+- Template `sim-cases@1` AI ตอบเป็นรายการ Simulation Case (JSON text) ระบบตรวจรูปแบบ แล้วรันแต่ละกรณีใน Sandbox (Virtual Clock, Mock) ถ้าผิดจะส่งกลับให้ AI แก้ได้สูงสุด 3 รอบ
+- ผลเป็นฉบับร่างเท่านั้น ไม่บันทึกอะไร แต่ละกรณีบอกว่าผ่านหรือไม่กับเวอร์ชันนี้ คนเลือกบันทึกเองผ่าน API กรณีทดสอบเดิม
+- บันทึก Usage และ Audit `ai.suggest_cases`
+
 ## Usage, Budget และ Audit
 - `design.ai_usage` เก็บทุกการเรียก Provider:
   - Token ขาเข้าและขาออก
