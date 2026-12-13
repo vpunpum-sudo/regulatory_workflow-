@@ -66,6 +66,13 @@ export interface ScreenProjection {
     required: boolean;
     value: unknown;
     layout: Record<Device, Cell & { col: number }>;
+    /**
+     * Sent only when every path the condition reads is on this projection, so the browser can show
+     * or hide the field as the user types. The server checks visibility again on submit.
+     */
+    visibleWhen?: Condition;
+    /** true when the condition does not hold for the data as stored; the value is then left out. */
+    hidden?: boolean;
   }>;
   actions: Array<{ id: string; label: { th: string; en?: string } }>;
 }

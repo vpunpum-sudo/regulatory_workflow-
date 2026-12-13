@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 import { ValidationError } from '../../src/engine/errors.js';
 import { ComponentRegistry } from '../../src/ui/registry.js';
-import { ScreenRenderer } from '../../src/ui/renderer.js';
+import { ScreenRenderer, checkForm } from '../../src/ui/renderer.js';
 import { applySubmission, layoutFor, project, validateScreen } from '../../src/ui/screen.js';
 import type { ScreenDefinition } from '../../src/ui/types.js';
 import { boqManifest, designScreen, requestScreen, sampleRequest } from './fixtures.js';
@@ -64,8 +64,10 @@ describe('POC-2 server-side projection and permissions', () => {
       'b_design.route_length_m': 'edit',
       'b_design.cable_type': 'edit',
       'b_design.needs_permit': 'edit',
+      'b_design.permit_no': 'edit',
       'b_design.notes': 'edit',
     });
+    assert.deepEqual(p.fields.filter((f) => f.hidden).map((f) => f.path), ['b_design.permit_no']);
     assert.deepEqual(p.actions.map((a) => a.id), ['submit']);
   });
 
@@ -77,6 +79,41 @@ describe('POC-2 server-side projection and permissions', () => {
     assert.deepEqual(p.actions, []);
     const stranger = project(designScreen, 'team_x', data);
     assert.deepEqual(stranger.fields, []);
+  });
+
+  test('a field hidden by a condition on fields already on screen is sent without its value, to show live', () => {
+    const stored = { ...data, b_design: { needs_permit: false, permit_no: 'P-OLD' } };
+    const permit = project(designScreen, 'team_b', stored).fields.find((f) => f.path === 'b_design.permit_no');
+    assert.ok(permit);
+    assert.equal(permit.hidden, true);
+    assert.equal(permit.value, undefined);
+    assert.deepEqual(permit.visibleWhen, { '==': [{ var: 'b_design.needs_permit' }, true] });
+    assert.ok(!JSON.stringify(project(designScreen, 'team_b', stored)).includes('P-OLD'));
+  });
+
+  test('a condition that reads data the role cannot see stays on the server', () => {
+    const screen: ScreenDefinition = {
+      ...designScreen,
+      fields: designScreen.fields.map((f) => f.path === 'b_design.notes'
+        ? { ...f, visibleWhen: { '==': [{ var: 'a_request.customer.phone' }, '021234567'] } }
+        : f),
+    };
+    const b = project(screen, 'team_b', data).fields.find((f) => f.path === 'b_design.notes');
+    assert.ok(b?.visibleWhen && !b.hidden, 'team B sees the phone, so the condition can run in its browser');
+    const c = project(screen, 'team_c', data);
+    const notes = c.fields.find((f) => f.path === 'b_design.notes');
+    assert.ok(notes, 'the server still decides for team C');
+    assert.equal(notes.visibleWhen, undefined, 'team C does not see the phone, so the condition is not sent');
+    assert.ok(!JSON.stringify(c).includes('021234567'));
+    const other = project(screen, 'team_c', { a_request: { ...sampleRequest, customer: { ...sampleRequest.customer, phone: '029999999' } } });
+    assert.equal(other.fields.find((f) => f.path === 'b_design.notes'), undefined);
+  });
+
+  test('the browser check skips a field while its live condition does not hold', () => {
+    const p = project(designScreen, 'team_b', data);
+    const base = { b_design: { route_length_m: 10, cable_type: 'FO-12' } };
+    assert.deepEqual(checkForm(p, { b_design: { ...base.b_design, needs_permit: false } }), []);
+    assert.deepEqual(checkForm(p, { b_design: { ...base.b_design, needs_permit: true } }).map((e) => e.path), ['b_design.permit_no']);
   });
 
   test('conditional visibility follows the data', () => {

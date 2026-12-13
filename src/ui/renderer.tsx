@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import type { ComponentRegistry } from './registry.js';
-import { computedValue, getPath } from './screen.js';
+import { computedValue, getPath, shownOn } from './screen.js';
 import { MapDrawControl, MapPointControl } from './map.js';
 import type { Device, ScreenProjection } from './types.js';
 
@@ -19,6 +19,7 @@ export const screenCss = `
 .wf-cell { grid-column: var(--m-col) / span var(--m-span); display: flex; flex-direction: column; gap: 4px; }
 @container (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell { grid-column: var(--t-col) / span var(--t-span); } }
 @container (min-width: ${BREAKPOINTS.desktop}px) { .wf-cell { grid-column: var(--d-col) / span var(--d-span); } }
+.wf-cell[hidden] { display: none; }
 .wf-cell label { font-size: 14px; color: #333; }
 .wf-cell .req { color: #b00020; }
 .wf-cell input, .wf-cell select, .wf-cell textarea { font: inherit; padding: 6px 8px; border: 1px solid #999; border-radius: 4px; }
@@ -295,8 +296,35 @@ function DateInput({ f }: { f: Field }) {
   );
 }
 
+/** Values on screen: what the server sent, with the user's edits on top (conditions read this). */
+function onScreen(projection: ScreenProjection, edits: Record<string, unknown>): Record<string, unknown> {
+  const d: Record<string, unknown> = {};
+  for (const f of projection.fields) if (f.component !== 'core.computed' && f.value !== undefined) setPath(d, f.path, f.value);
+  for (const f of projection.fields) if (f.mode === 'edit') setPath(d, f.path, getPath(edits, f.path));
+  return d;
+}
+
+/** Fields whose live condition does not hold for these values: not shown, not sent, not checked. */
+function hiddenPaths(projection: ScreenProjection, edits: Record<string, unknown>): Set<string> {
+  if (!projection.fields.some((f) => f.visibleWhen !== undefined)) return new Set();
+  const d = onScreen(projection, edits);
+  return new Set(projection.fields.filter((f) => !shownOn(f, d)).map((f) => f.path));
+}
+
 /** Reads the editable fields of a rendered screen into instance-data shape (what the submit sends). */
 export function collectForm(form: HTMLFormElement, projection: ScreenProjection): Record<string, unknown> {
+  const all = readForm(form, projection);
+  const hidden = hiddenPaths(projection, all);
+  if (!hidden.size) return all;
+  const data: Record<string, unknown> = {};
+  for (const f of projection.fields) {
+    const v = getPath(all, f.path);
+    if (f.mode === 'edit' && !hidden.has(f.path) && v !== undefined) setPath(data, f.path, v);
+  }
+  return data;
+}
+
+function readForm(form: HTMLFormElement, projection: ScreenProjection): Record<string, unknown> {
   const data: Record<string, unknown> = {};
   for (const f of projection.fields.filter((x) => x.mode === 'edit')) {
     const el = form.elements.namedItem(f.path) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | RadioNodeList | null;
@@ -316,7 +344,8 @@ export function collectForm(form: HTMLFormElement, projection: ScreenProjection)
 export function checkForm(projection: ScreenProjection, data: Record<string, unknown>, locale: Locale = 'th'): Array<{ path: string; message: string }> {
   const t = TEXT[locale];
   const errors: Array<{ path: string; message: string }> = [];
-  for (const f of projection.fields.filter((x) => x.mode === 'edit')) {
+  const hidden = hiddenPaths(projection, data);
+  for (const f of projection.fields.filter((x) => x.mode === 'edit' && !hidden.has(x.path))) {
     const v = getPath(data, f.path);
     if (f.required && (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))) errors.push({ path: f.path, message: t.required });
     if (f.component === 'core.table' && typeof f.config.minRows === 'number' && (Array.isArray(v) ? v.length : 0) < f.config.minRows) errors.push({ path: f.path, message: t.minRows(f.config.minRows) });
@@ -360,26 +389,17 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
 }) {
   const t = TEXT[locale];
   // Values on screen, kept current while the user types, so computed fields update live.
-  const base = () => {
-    const d: Record<string, unknown> = {};
-    for (const f of projection.fields) if (f.component !== 'core.computed' && f.value !== undefined) setPath(d, f.path, f.value);
-    return d;
-  };
+  const base = () => onScreen(projection, {});
   const [live, setLive] = useState<Record<string, unknown> | null>(null);
-  const hasComputed = projection.fields.some((f) => f.component === 'core.computed');
+  // Computed fields and live conditions both follow the values as the user types.
+  const hasComputed = projection.fields.some((f) => f.component === 'core.computed' || f.visibleWhen !== undefined);
   const update = (form: HTMLFormElement) => {
     if (!hasComputed) return;
     // After React has committed the change (tables and maps write their hidden inputs on render).
     setTimeout(() => recompute(form), 0);
   };
   const recompute = (form: HTMLFormElement) => {
-    const d = base();
-    const edits = collectForm(form, projection);
-    for (const f of projection.fields.filter((x) => x.mode === 'edit')) {
-      const v = getPath(edits, f.path);
-      setPath(d, f.path, v);
-    }
-    setLive(d);
+    setLive(onScreen(projection, readForm(form, projection)));
   };
   const errorFor = (path: string) => errors?.filter((e) => e.path === path || e.path.startsWith(`${path}.`)).map((e) => e.message).join(' · ');
   return (
@@ -396,10 +416,11 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
           '--t-col': f.layout.tablet.col, '--t-span': f.layout.tablet.span,
           '--m-col': f.layout.mobile.col, '--m-span': f.layout.mobile.span,
         } as CSSProperties;
+        const shown = f.visibleWhen === undefined ? true : shownOn(f, live ?? base());
         const mobileUnsupported = !devices.includes('mobile') && f.mode === 'edit';
         const err = errorFor(f.path);
         return (
-          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}${err ? ' wf-invalid' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode}
+          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}${err ? ' wf-invalid' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode} hidden={!shown}
             onClickCapture={onSelectField ? (e) => { e.preventDefault(); onSelectField(f.path); } : undefined}>
             <label htmlFor={`f-${f.path}`}>
               {labelOf(f.label, locale)}
