@@ -14,6 +14,7 @@ import type { DataService } from '../data/service.js';
 import type { IntegrationService } from '../integration/service.js';
 import { type DataSource, withDictionaryTypes, workflowDataProblems, workflowSources } from '../data/workflow-data.js';
 import type { ScreenDefinition } from '../ui/types.js';
+import { screenForNode } from '../ui/designer.js';
 import { analyzeImpact, type Design, type ImpactReport } from './impact.js';
 
 /**
@@ -215,8 +216,8 @@ export class ArtifactService {
           if (!node || node.type !== 'task') problems.push(`screen "${screenKey}" is bound to "${nodeId}", which is not a task node`);
           const pub = await this.publishedScreen(screenKey);
           if (!pub) problems.push(`screen "${screenKey}" has no published version`);
-          else if (pub.nodeId !== nodeId) problems.push(`screen "${screenKey}" is for node "${pub.nodeId}", not "${nodeId}"`);
-          else screens.set(nodeId, pub);
+          // A screen is a template: at this step its own fields write this step's output.
+          else screens.set(nodeId, screenForNode(pub, nodeId));
         }
         problems.push(...workflowDataProblems(body.graph, screens, await this.dictionaryTypes()));
         const ops = this.integration ? await this.integration.operationNames() : null;
@@ -355,7 +356,7 @@ export class ArtifactService {
     const screens = new Map<string, ScreenBody>();
     for (const [nodeId, screenKey] of Object.entries(body.screens ?? {})) {
       const pub = await this.publishedScreen(screenKey);
-      if (pub?.nodeId === nodeId) screens.set(nodeId, pub);
+      if (pub) screens.set(nodeId, screenForNode(pub, nodeId));
     }
     return workflowSources(body.graph, screens, await this.dictionaryTypes());
   }
@@ -382,7 +383,7 @@ export class ArtifactService {
     for (const wf of await this.publishedWorkflowsUsing(v.key)) {
       const before = await this.design(wf.body);
       const after: Design = { ...before, screens: new Map(before.screens) };
-      for (const [nodeId, key] of Object.entries(wf.body.screens ?? {})) if (key === v.key) after.screens.set(nodeId, screen);
+      for (const [nodeId, key] of Object.entries(wf.body.screens ?? {})) if (key === v.key) after.screens.set(nodeId, screenForNode(screen, nodeId));
       workflows.push({ key: wf.key, report: analyzeImpact(before, after) });
     }
     return { kind: v.kind, key: v.key, workflows };
@@ -433,11 +434,11 @@ export class ArtifactService {
     const body = bodyOverride ?? (v.body as WorkflowBody);
     const screens = new Map<string, ScreenDefinition>();
     for (const [nodeId, key] of Object.entries(body.screens ?? {})) {
-      if (screenOverride?.key === key) { screens.set(nodeId, { ...screenOverride.body, key, version: screenOverride.version }); continue; }
+      if (screenOverride?.key === key) { screens.set(nodeId, screenForNode({ ...screenOverride.body, key, version: screenOverride.version }, nodeId)); continue; }
       const pub = await this.db.query<{ body: ScreenBody; version: number }>(
         `SELECT v.body, v.version FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
           WHERE a.kind = 'screen' AND a.key = $1 AND v.status = 'published' ORDER BY v.version DESC LIMIT 1`, [key]);
-      if (pub.rows[0]) screens.set(nodeId, { ...pub.rows[0].body, key, version: pub.rows[0].version });
+      if (pub.rows[0]) screens.set(nodeId, screenForNode({ ...pub.rows[0].body, key, version: pub.rows[0].version }, nodeId));
     }
     return { key: v.key, graph: withDictionaryTypes(body.graph, await this.dictionaryTypes()), screens };
   }
@@ -454,7 +455,7 @@ export class ArtifactService {
     const screens = new Map<string, ScreenBody>();
     for (const [nodeId, key] of Object.entries(body.screens ?? {})) {
       const s = await this.publishedScreen(key);
-      if (s) screens.set(nodeId, s);
+      if (s) screens.set(nodeId, screenForNode(s, nodeId));
     }
     return { graph: body.graph, screens, screenKeys: body.screens };
   }
@@ -476,7 +477,7 @@ export class ArtifactService {
         WHERE r.runtime_definition_id = $1 AND a.kind = 'screen'`,
       [definitionId],
     );
-    return new Map(rows.map((r) => [r.node_id, { ...r.body, key: r.key, version: r.version }]));
+    return new Map(rows.map((r) => [r.node_id, screenForNode({ ...r.body, key: r.key, version: r.version }, r.node_id)]));
   }
 
   async export(p: Principal, versionId: string): Promise<ExportedVersion> {
@@ -539,8 +540,12 @@ export class ArtifactService {
     } as WorkflowBody['graph'];
     const screens: Record<string, string> = {};
     const copied: CopyResult['screens'] = [];
+    const made = new Map<string, string>();
     for (const sc of sources) {
       const newKey = `${prefix}_${sc.key}`.slice(0, 63);
+      // A screen used at several steps is copied once.
+      if (made.has(sc.key)) { screens[sc.nodeId] = made.get(sc.key)!; continue; }
+      made.set(sc.key, newKey);
       const mapped: ScreenBody = {
         ...sc.body,
         fields: sc.body.fields.map((f) => ({ ...f, access: Object.fromEntries(Object.entries(f.access).map(([t, m]) => [teamMap[t]!, m])) })),

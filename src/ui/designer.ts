@@ -158,6 +158,38 @@ export function ownFieldsOf(screenKey: string, body: ScreenBody) {
     .map((f) => ({ screen: screenKey, path: f.path, component: f.component, label: f.label, config: f.config, ...(f.dictionaryKey ? { dictionaryKey: f.dictionaryKey } : {}), schema: schemaAt(body.dataSchema, f.path) ?? { type: 'string' } }));
 }
 
+/**
+ * The screen as used at another step: its own fields (under its nodeId) move under `nodeId`, with
+ * the conditions and expressions that read them (JSON Logic vars). A screen is a template, so one screen can serve
+ * several task steps, each writing its own output. A screen saved without a step ("") is rebased
+ * the same way: its own fields are the ones under "".
+ */
+export function screenForNode<T extends ScreenBody>(screen: T, nodeId: string): T {
+  const from = screen.nodeId ?? '';
+  if (from === nodeId) return screen;
+  const move = (p: string) => (p.startsWith(`${from}.`) ? `${nodeId}.${p.slice(from.length + 1)}` : p);
+  // Only data references move: JSON Logic {"var": "path"} or {"var": ["path", default]}.
+  const ref = (v: unknown): unknown =>
+    typeof v === 'string' ? move(v) : Array.isArray(v) && typeof v[0] === 'string' ? [move(v[0]), ...v.slice(1).map(deep)] : deep(v);
+  const deep = (x: unknown): unknown =>
+    Array.isArray(x) ? x.map(deep)
+      : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === 'var' ? ref(v) : deep(v)])) : x;
+  const props = (screen.dataSchema?.properties ?? {}) as Record<string, unknown>;
+  const { [from]: own, ...rest } = props;
+  return {
+    ...screen,
+    nodeId,
+    dataSchema: { ...screen.dataSchema, properties: own === undefined ? rest : { ...rest, [nodeId]: own } },
+    fields: screen.fields.map((f) => ({
+      ...f,
+      path: move(f.path),
+      ...(f.config ? { config: deep(f.config) as Record<string, unknown> } : {}),
+      ...(f.visibleWhen ? { visibleWhen: deep(f.visibleWhen) as FieldDef['visibleWhen'] } : {}),
+      ...(typeof f.required === 'object' ? { required: deep(f.required) as FieldDef['required'] } : {}),
+    })),
+  };
+}
+
 /** Moves `{ var: "from.x" }` paths in a JSON Logic expression to `{ var: "to.x" }`. */
 function rebaseVars(e: unknown, from: string, to: string): unknown {
   if (Array.isArray(e)) return e.map((x) => rebaseVars(x, from, to));

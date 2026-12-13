@@ -41,7 +41,6 @@ const RULES: Rule[] = [
   [/^service "([^"]+)": connector operation "([^"]+)" does not exist$/, (m) => ({ nodeId: m[1], text: `งานอัตโนมัติ ${m[1]}: ไม่พบคำสั่งเชื่อมต่อ ${m[2]}` })],
   [/^screen "([^"]+)" is bound to "([^"]+)", which is not a task node$/, (m) => ({ nodeId: m[2], text: `หน้าจอ ${m[1]} ผูกกับ ${m[2]} ซึ่งไม่ใช่งานของคน` })],
   [/^screen "([^"]+)" has no published version$/, (m) => ({ text: `หน้าจอ ${m[1]} ยังไม่ได้รับอนุมัติ ส่งหน้าจอเข้ารีวิวก่อน` })],
-  [/^screen "([^"]+)" is for node "([^"]+)", not "([^"]+)"$/, (m) => ({ nodeId: m[3], text: `หน้าจอ ${m[1]} ทำไว้สำหรับขั้นตอน ${m[2]} ไม่ใช่ ${m[3]}` })],
   [/^node "([^"]+)" (mapping|input)(.*)$/, (m) => ({ nodeId: m[1], text: `ขั้นตอน ${m[1]}: ${m[2] === 'input' ? 'ข้อมูลที่ส่งให้ Handler' : 'Data Mapping'}${m[3]}` })],
   [/^projection "([^"]+)": no step produces this path$/, (m) => ({ text: `ข้อมูลที่ใช้ค้นหา/รายงาน ${m[1]}: ไม่มีขั้นตอนใดสร้างข้อมูลนี้` })],
 ];
