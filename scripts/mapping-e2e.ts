@@ -120,6 +120,8 @@ try {
     await projection.getByLabel('customer.phone').check();
     await page.getByRole('button', { name: 'ตรวจความถูกต้อง' }).click();
     await page.locator('.problem-bar.ok', { hasText: 'ไม่พบปัญหา' }).waitFor();
+    // The button saves the draft first and then reports; the live check can show "no problems" before the save has reached the server.
+    await page.getByText('ตรวจแล้ว ผ่านทุกข้อ').waitFor();
     await page.locator('.react-flow__node[data-id="m_request"]').click();
     await rule(2).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, 'mapping-editor.png') });
