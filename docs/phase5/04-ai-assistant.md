@@ -41,6 +41,7 @@
   - Template
   - จำนวน Redaction
 - งบ Token ต่อเดือนตั้งด้วย `AI_MONTHLY_TOKEN_BUDGET` (ค่าเริ่มต้น 2,000,000)
+- โควตาส่วนบุคคล (FR-AI-12) ตั้งด้วย `AI_USER_MONTHLY_TOKEN_BUDGET` (ไม่ตั้ง = ใช้เฉพาะงบรวม) เมื่อผู้ใช้ครบโควตาจะไม่เรียก Provider และขึ้นสถานะ "ครบโควตา" แผง AI แสดงยอดของตนเอง
 - `design.ai_proposals` เก็บคำขอหลัง Redact, Change Set และผลตรวจ
 - Audit บันทึก `ai.propose` และ `ai.apply`
 

@@ -229,7 +229,18 @@ test('when the AI is unavailable or over budget, manual editing goes on (AT-24)'
   assert.equal(over.status, 'budget_exceeded');
   assert.equal(provider.calls.length, calls, 'no provider call over budget');
 
+  // Per-person quota: dana is at her own limit even though the shared budget has room.
+  const danaUsed = await tight.usedThisMonth(dana.principal.userId);
+  assert.ok(danaUsed > 0);
+  const personal = new AiAssistant(db, artifacts, null, { provider, monthlyTokenBudget: 10_000_000, userMonthlyTokenBudget: danaUsed });
+  const callsBefore = provider.calls.length;
+  const capped = await personal.propose(dana.principal, draft.id, 'เปลี่ยนชื่อขั้นตอนอนุมัติเป็น อนุมัติขั้นสุดท้าย');
+  assert.equal(capped.status, 'budget_exceeded');
+  assert.match(capped.problems[0]!, /ส่วนตัว/);
+  assert.equal(provider.calls.length, callsBefore, 'no provider call over the personal quota');
+  assert.equal((await personal.status(dana.principal)).userBudget!.used, danaUsed);
+
   const list = (await call('dana', 'GET', `/api/versions/${draft.id}/ai/proposals`)).body;
-  assert.deepEqual(list.map((x: any) => x.status), ['budget_exceeded', 'discarded', 'unavailable', 'invalid']);
+  assert.deepEqual(list.map((x: any) => x.status), ['budget_exceeded', 'budget_exceeded', 'discarded', 'unavailable', 'invalid']);
   assert.equal(list[0].createdBy, 'dana');
 });

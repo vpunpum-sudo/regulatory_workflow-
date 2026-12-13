@@ -10,7 +10,7 @@ import { ImpactView, type Impact } from './Reviews';
  * goes to someone else for review. When the AI is off or unavailable, editing by hand goes on.
  */
 
-interface Status { provider: string; enabled: boolean; budget: { used: number; limit: number } }
+interface Status { provider: string; enabled: boolean; budget: { used: number; limit: number }; userBudget?: { used: number; limit: number } | null }
 interface Proposal {
   id: string; status: string; template: string; provider: string; attempts: number; request: string; createdAt: string; createdBy: string;
   summary?: string; review: string[]; assumptions: string[]; questions: string[]; problems: string[];
@@ -73,7 +73,7 @@ export function AiPanel({ versionId, kind, editable, dirty, onApplied }: {
       <h3>{tr('ผู้ช่วย AI', 'AI assistant')}</h3>
       <p className="muted">
         {tr('AI เสนอการเปลี่ยนแปลงเป็น Change Set ระบบตรวจก่อนแสดง และคุณเป็นผู้ตัดสินใจนำไปใช้ AI ส่งขออนุมัติหรือเผยแพร่เองไม่ได้', 'The AI proposes changes as a change set. The system checks it before showing it, and you decide whether to apply it. The AI cannot submit for approval or publish by itself.')}
-        {status && <> · Provider <code>{status.provider}</code> · {tr('ใช้ไป', 'Used')} {status.budget.used.toLocaleString()} / {status.budget.limit.toLocaleString()} {tr('token เดือนนี้', 'tokens this month')}</>}
+        {status && <> · Provider <code>{status.provider}</code> · {tr('ใช้ไป', 'Used')} {status.budget.used.toLocaleString()} / {status.budget.limit.toLocaleString()} {tr('token เดือนนี้', 'tokens this month')}{status.userBudget && <> · {tr('ของคุณ', 'yours')} {status.userBudget.used.toLocaleString()} / {status.userBudget.limit.toLocaleString()}</>}</>}
       </p>
       {off && <p className="warn bar">{tr('ผู้ช่วย AI ปิดอยู่ในสภาพแวดล้อมนี้ แก้ไขด้วยตนเองได้ตามปกติ', 'The AI assistant is off in this environment. You can still edit by hand as usual.')}</p>}
       {editable && !off && (
