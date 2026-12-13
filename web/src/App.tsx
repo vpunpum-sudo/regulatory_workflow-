@@ -20,6 +20,10 @@ const LABELS = {
   overview: 'ภาพรวม', inbox: 'งานของฉัน', builder: 'ออกแบบ Workflow', data: 'ข้อมูลกลาง', integrations: 'การเชื่อมต่อ', reviews: 'รออนุมัติ',
   access: 'สิทธิ์ผู้ใช้', audit: 'Audit Log', ops: 'ติดตามงาน', migrations: 'ย้ายงาน',
 } as const;
+const LABELS_EN: Record<keyof typeof LABELS, string> = {
+  overview: 'Overview', inbox: 'My tasks', builder: 'Workflow designer', data: 'Shared data', integrations: 'Integrations', reviews: 'Approvals',
+  access: 'User access', audit: 'Audit log', ops: 'Monitoring', migrations: 'Migrations',
+};
 
 interface Me { username: string; roles: string[]; teams: string[] }
 
@@ -105,17 +109,18 @@ export function App() {
   };
   const items: NavItem[] = (Object.keys(LABELS) as (keyof typeof LABELS)[])
     .filter((k) => show[k])
-    .map((k) => ({ page: k, label: LABELS[k], icon: NAV_ICONS[k], count: k === 'inbox' ? counts.inbox : k === 'reviews' ? counts.reviews : undefined }));
+    .map((k) => ({ page: k, label: (locale === 'en' ? LABELS_EN : LABELS)[k], icon: NAV_ICONS[k], count: k === 'inbox' ? counts.inbox : k === 'reviews' ? counts.reviews : undefined }));
   return (
     <Shell
       page={page}
       items={items}
-      title={LABELS[page as keyof typeof LABELS] ?? 'Workflow Platform'}
+      title={(locale === 'en' ? LABELS_EN : LABELS)[page as keyof typeof LABELS] ?? 'Workflow Platform'}
+      locale={locale}
       user={me?.username ?? ''}
       teams={me?.teams ?? []}
       onSignOut={() => userManager.signoutRedirect()}
       languageSwitch={
-        <span className="segmented" role="group" aria-label="ภาษาของหน้าจองาน">
+        <span className="segmented" role="group" aria-label="ภาษาของเมนูและหน้าจองาน" title={locale === 'en' ? 'Language of the menu, overview and task screens' : 'ภาษาของเมนู หน้าภาพรวม และหน้าจองาน'}>
           <button className={locale === 'th' ? 'active' : ''} onClick={() => setLocale('th')}>ไทย</button>
           <button className={locale === 'en' ? 'active' : ''} onClick={() => setLocale('en')}>EN</button>
         </span>
@@ -123,7 +128,7 @@ export function App() {
     >
       {error && <p className="error pad">{error}</p>}
       <main>
-        {page === 'overview' && <Overview name={me?.username ?? ''} canReview={!!can('change_approver')} canOps={!!can('process_owner')} />}
+        {page === 'overview' && <Overview locale={locale} name={me?.username ?? ''} canReview={!!can('change_approver')} canOps={!!can('process_owner')} />}
         {page === 'inbox' && <Inbox />}
         {page === 'builder' && <Builder versionId={hash.split('/')[2]} />}
         {page === 'reviews' && <Reviews />}

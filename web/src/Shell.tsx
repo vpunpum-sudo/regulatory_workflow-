@@ -42,6 +42,7 @@ export function useNavCounts(page: string, opts: { enabled: boolean; reviews: bo
 
 export function Shell(props: {
   page: string;
+  locale?: 'th' | 'en';
   items: NavItem[];
   title: string;
   user: string;
@@ -59,10 +60,18 @@ export function Shell(props: {
     try { localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0'); } catch { /* ignore */ }
   };
   const CollapseIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  const en = props.locale === 'en';
+  const T = {
+    items: en ? 'items' : 'รายการ',
+    collapse: en ? 'Collapse menu' : 'ย่อเมนู',
+    expand: en ? 'Expand menu' : 'ขยายเมนู',
+    signOut: en ? 'Sign out' : 'ออกจากระบบ',
+    menu: en ? 'Main menu' : 'เมนูหลัก',
+  };
 
   return (
     <div className={`shell app${collapsed ? ' collapsed' : ''}`}>
-      <aside className="sidebar" aria-label="เมนูหลัก">
+      <aside className="sidebar" aria-label={T.menu}>
         <a className="brand" href="#/overview">
           <span className="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M5 6h6v5H5zM13 13h6v5h-6zM8 11v4h5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>
@@ -81,13 +90,13 @@ export function Shell(props: {
               <Icon aria-hidden="true" />
               <span className="nav-label">{label}</span>
               {count ? <span className="nav-count" aria-hidden="true">{count > 99 ? '99+' : count}</span> : null}
-              {count ? <span className="sr-only">, {count} รายการ</span> : null}
+              {count ? <span className="sr-only">, {count} {T.items}</span> : null}
             </a>
           ))}
         </nav>
-        <button type="button" className="collapse" onClick={toggle} aria-label={collapsed ? 'ขยายเมนู' : 'ย่อเมนู'} title={collapsed ? 'ขยายเมนู' : 'ย่อเมนู'}>
+        <button type="button" className="collapse" onClick={toggle} aria-label={collapsed ? T.expand : T.collapse} title={collapsed ? T.expand : T.collapse}>
           <CollapseIcon aria-hidden="true" />
-          <span className="nav-label">ย่อเมนู</span>
+          <span className="nav-label">{T.collapse}</span>
         </button>
       </aside>
       <div className="app-main">
@@ -103,7 +112,7 @@ export function Shell(props: {
                 {props.teams.length > 0 && <span className="user-teams">{props.teams.join(', ')}</span>}
               </span>
             </span>
-            <button type="button" className="icon-btn" onClick={props.onSignOut} aria-label="ออกจากระบบ" title="ออกจากระบบ">
+            <button type="button" className="icon-btn" onClick={props.onSignOut} aria-label={T.signOut} title={T.signOut}>
               <LogOut aria-hidden="true" />
             </button>
           </div>
