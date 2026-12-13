@@ -448,9 +448,9 @@ function Editor({ versionId }: { versionId: string }) {
   const shownNodes = useMemo(() => nodes.map((n) => (badNodes.has(n.id) ? { ...n, className: `${n.className ?? ''} has-problem` } : n)), [nodes, badNodes]);
   const shownEdges = useMemo(() => edges.map((e) => ({
     ...e,
-    label: e.data ? edgeLabel(e.data.edge, fields) : e.label,
+    label: e.data ? edgeLabel(e.data.edge, fields, tr) : e.label,
     ...(badEdges.has(e.id) ? { className: 'has-problem' } : {}),
-  })), [edges, badEdges, fields]);
+  })), [edges, badEdges, fields, tr('th', 'en')]);
   // Swimlane view: drawn from the workflow itself, nothing about it is saved.
   const noteKey = JSON.stringify(body.notes ?? {});
   const lanes = useMemo(() => layoutSwimlanes(body.graph.nodes, body.graph.edges, new Set(Object.keys(body.notes ?? {}))), [checkKey, noteKey]);
@@ -478,7 +478,7 @@ function Editor({ versionId }: { versionId: string }) {
     });
     const extra = [...lanes.notes].map(([id, p]) => noteNode(id, p.x, p.y));
     return [...bg, ...shapes, ...extra];
-  }, [view, shownNodes, lanes, dragPos, teams, answers, fields, noteKey]);
+  }, [view, shownNodes, lanes, dragPos, teams, answers, fields, noteKey, tr('th', 'en')]);
   const laneEdges = useMemo((): FlowEdge[] => {
     if (view !== 'lanes') return shownEdges;
     return shownEdges.map((e) => {
@@ -757,7 +757,7 @@ function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 
     case 'exclusive': {
       // The question is the condition of the "ใช่" way, so Yes/No on the arrows reads naturally.
       const yes = edges.find((e) => e.from === n.id && answers.get(e.id) === 'yes');
-      const q = yes?.condition !== undefined ? conditionText(yes.condition, fields) : null;
+      const q = yes?.condition !== undefined ? conditionText(yes.condition, fields, tr) : null;
       return { ...base, title: own ?? (q ? `${q} ?` : tr('ตัดสินใจ', 'Decision')) };
     }
     default: return { ...base, title: own ?? n.id };
