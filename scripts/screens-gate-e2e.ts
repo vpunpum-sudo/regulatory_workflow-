@@ -224,6 +224,8 @@ try {
   };
 
   const alice = await signIn('alice');
+  // The inbox lists workflows to start behind its 'New work item' button.
+  { const nw = alice.page.getByRole('button', { name: '+ สร้างงานใหม่' }); if ((await nw.getAttribute('aria-expanded')) !== 'true') await nw.click(); }
   await alice.page.getByRole('button', { name: '+ Scenario C: งานติดตั้งสาย' }).click();
   await open(alice.page, 'a_request');
   await alice.page.fill('[name="a_request.customer.name"]', 'ก');

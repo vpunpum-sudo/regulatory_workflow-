@@ -202,6 +202,8 @@ try {
   // ------------------------------------------------ Scenario A: A → B → C
   {
     const alice = await signIn('alice');
+    // The inbox lists workflows to start behind its 'New work item' button.
+    { const nw = alice.page.getByRole('button', { name: '+ สร้างงานใหม่' }); if ((await nw.getAttribute('aria-expanded')) !== 'true') await nw.click(); }
     await alice.page.getByRole('button', { name: '+ Scenario A: คำขอจัดซื้อ' }).click();
     await doTask(alice.page, 'scenario_a', 'a_request', { 'a_request.subject': 'ขอซื้อเครื่องมือวัด', 'a_request.detail': 'ข้อมูลสังเคราะห์', 'a_request.amount_thb': '45000', 'a_request.needed_by': '2026-12-31' }, 'ส่งให้ทีม B',
       { 'ใบเสนอราคา (PDF/รูปภาพ)': ['scenarios/files/samples/quote.pdf', 'scenarios/files/samples/site-photo.png'] }, async () => {
@@ -249,6 +251,8 @@ try {
   // ------------------------------------------------ Scenario B: A ∥ D → C
   {
     const alice = await signIn('alice');
+    // The inbox lists workflows to start behind its 'New work item' button.
+    { const nw = alice.page.getByRole('button', { name: '+ สร้างงานใหม่' }); if ((await nw.getAttribute('aria-expanded')) !== 'true') await nw.click(); }
     await alice.page.getByRole('button', { name: '+ Scenario B: ขอใช้บริการ (คู่ขนาน)' }).click();
     const dave = await signIn('dave');
     await doTask(dave.page, 'scenario_b', 'd_survey', { 'd_survey.distance_m': '350', 'd_survey.obstacles': 'ต้องข้ามถนน' }, 'ส่งผลสำรวจ', {}, async () => {
