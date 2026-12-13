@@ -32,7 +32,7 @@ export interface Composition {
 }
 
 export function composeApi(db: Db, o: {
-  verifier: TokenVerifier; store: ObjectStore; keyring: Keyring | null; provider: AiProvider; monthlyTokenBudget?: number;
+  verifier: TokenVerifier; store: ObjectStore; keyring: Keyring | null; provider: AiProvider; monthlyTokenBudget?: number; userMonthlyTokenBudget?: number;
   rateLimit?: ApiDeps['rateLimit'];
 }): Composition {
   const backend = new PgExecutionBackend(db);
@@ -44,7 +44,7 @@ export function composeApi(db: Db, o: {
   const screens = new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id), (ds) => data.options(ds));
   const inbox = new TaskInbox(db, backend, screens);
   const simulation = new SimulationService(db, artifacts, new Simulator(db, registry));
-  const assistant = new AiAssistant(db, artifacts, simulation, { provider: o.provider, monthlyTokenBudget: o.monthlyTokenBudget ?? 2_000_000 });
+  const assistant = new AiAssistant(db, artifacts, simulation, { provider: o.provider, monthlyTokenBudget: o.monthlyTokenBudget ?? 2_000_000, userMonthlyTokenBudget: o.userMonthlyTokenBudget });
   const components = new ComponentService(db, registry, artifacts, simulation);
   return {
     components,

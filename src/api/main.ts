@@ -7,6 +7,7 @@
  *   AI_PROVIDER   off (default) | recorded (Golden Set recordings, nothing leaves the machine)
  *                 | anthropic (real model: needs credentials and the owner's approval)
  *   AI_MONTHLY_TOKEN_BUDGET   default 2000000
+ *   AI_USER_MONTHLY_TOKEN_BUDGET   tokens per person per month (unset = no per-person limit)
  *   RATE_LIMIT_PER_MINUTE     requests per signed-in user per minute, default 600
  *   API_METRICS_PORT  default 9465 (0 = any free port): /metrics, /health, /ready on 127.0.0.1 (internal port, not the public API)
  *   LOG_REQUESTS  off to silence the one-line JSON access log (default on)
@@ -30,6 +31,7 @@ const { deps, components } = composeApi(db, {
   store,
   provider: await providerFromEnv(process.env.AI_PROVIDER),
   monthlyTokenBudget: Number(process.env.AI_MONTHLY_TOKEN_BUDGET ?? 2_000_000),
+  userMonthlyTokenBudget: process.env.AI_USER_MONTHLY_TOKEN_BUDGET ? Number(process.env.AI_USER_MONTHLY_TOKEN_BUDGET) : undefined,
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
   rateLimit: process.env.RATE_LIMIT_PER_MINUTE ? { perUser: Number(process.env.RATE_LIMIT_PER_MINUTE) } : undefined,
 });

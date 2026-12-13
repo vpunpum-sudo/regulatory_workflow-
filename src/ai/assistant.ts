@@ -56,6 +56,8 @@ export interface AssistantOptions {
   provider: AiProvider;
   /** Tokens (input + output) allowed per calendar month across the environment. */
   monthlyTokenBudget: number;
+  /** Tokens one person may use per calendar month (FR-AI-12). Unset = only the shared budget applies. */
+  userMonthlyTokenBudget?: number;
   /** Provider calls per proposal, the first answer included (default 3). */
   maxAttempts?: number;
   maxTokensPerCall?: number;
@@ -152,9 +154,12 @@ export class AiAssistant {
     return this.opts.provider.name;
   }
 
-  async usedThisMonth(): Promise<number> {
-    const r = await this.db.query<{ used: string }>(
-      `SELECT COALESCE(sum(input_tokens + output_tokens), 0) AS used FROM design.ai_usage WHERE created_at >= date_trunc('month', now())`);
+  async usedThisMonth(userId?: string): Promise<number> {
+    const r = userId
+      ? await this.db.query<{ used: string }>(
+        `SELECT COALESCE(sum(input_tokens + output_tokens), 0) AS used FROM design.ai_usage WHERE created_at >= date_trunc('month', now()) AND actor = $1`, [userId])
+      : await this.db.query<{ used: string }>(
+        `SELECT COALESCE(sum(input_tokens + output_tokens), 0) AS used FROM design.ai_usage WHERE created_at >= date_trunc('month', now())`);
     return Number(r.rows[0]!.used);
   }
 
@@ -165,6 +170,7 @@ export class AiAssistant {
       enabled: this.opts.provider.name !== 'off',
       templates: CURRENT_TEMPLATE,
       budget: { used: await this.usedThisMonth(), limit: this.opts.monthlyTokenBudget },
+      userBudget: this.opts.userMonthlyTokenBudget === undefined ? null : { used: await this.usedThisMonth(p.userId), limit: this.opts.userMonthlyTokenBudget },
     };
   }
 
@@ -185,9 +191,14 @@ export class AiAssistant {
 
     const limit = this.opts.monthlyTokenBudget;
     const used = await this.usedThisMonth();
+    const userLimit = this.opts.userMonthlyTokenBudget;
+    const userUsed = userLimit === undefined ? 0 : await this.usedThisMonth(p.userId);
     if (used >= limit) {
       status = 'budget_exceeded';
       result.problems = [`ใช้ AI ครบโควตาเดือนนี้แล้ว (${used} จาก ${limit} token) แก้ไขด้วยตนเองได้ตามปกติ`];
+    } else if (userLimit !== undefined && userUsed >= userLimit) {
+      status = 'budget_exceeded';
+      result.problems = [`คุณใช้โควตา AI ส่วนตัวของเดือนนี้ครบแล้ว (${userUsed} จาก ${userLimit} token) แก้ไขด้วยตนเองได้ตามปกติ`];
     } else {
       ({ status, changeSet } = await this.loop(v, template, red.text, result, usage, (n) => (attempts = n)));
     }
