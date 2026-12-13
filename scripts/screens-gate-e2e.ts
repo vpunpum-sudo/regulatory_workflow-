@@ -245,7 +245,14 @@ try {
   await bob.page.getByText('13.756300, 100.501800').waitFor();
   await bob.page.fill('[name="b_design.route_length_m"]', '420');
   await bob.page.selectOption('[name="b_design.cable_type"]', 'FO-24');
-  assert.equal(await bob.page.locator('[name="b_design.permit_no"]').count(), 0, 'the permit number is hidden while no permit is needed');
+  const permitNo = bob.page.locator('.wf-cell[data-path="b_design.permit_no"]');
+  assert.equal(await permitNo.isVisible(), false, 'the permit number is hidden while no permit is needed');
+  await bob.page.getByLabel('ต้องขออนุญาต').check();
+  await permitNo.waitFor({ state: 'visible' });
+  await bob.page.fill('[name="b_design.permit_no"]', 'P-DRAFT');
+  await bob.page.getByLabel('ต้องขออนุญาต').uncheck();
+  await permitNo.waitFor({ state: 'hidden' });
+  step('the permit number appears as soon as a permit is ticked, and hides again (its value is not sent)');
   await submit(bob.page, 'b_design', 'ส่งให้ทีม C');
   step('bob (team B) saw the location from team A and designed the route');
 
