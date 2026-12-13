@@ -21,6 +21,25 @@ import type { IncidentAction, WorkflowGraph } from '../runtime/types.js';
 
 type Row = Record<string, any>;
 
+/**
+ * The workflow drawn for one item: its steps and paths (names, teams and shapes only, no mappings or
+ * expressions), which steps are finished, which it is at now, and which paths it took.
+ */
+export function flowOf(graph: WorkflowGraph, active: string[], history: Array<{ type: string; nodeId: string | null; data: Record<string, unknown> }>) {
+  const taken = history.filter((e) => e.type === 'edge.taken');
+  const now = new Set(active);
+  return {
+    nodes: graph.nodes.map((n) => {
+      const x = n as { id: string; type: string; label?: string; assignee?: string; outcome?: string; durationMs?: number };
+      return { id: x.id, type: x.type, label: x.label, assignee: x.assignee, outcome: x.outcome, durationMs: x.durationMs };
+    }),
+    edges: graph.edges.map((e, i) => ({ id: e.id ?? `e${i}`, from: e.from, to: e.to, condition: e.condition, default: e.default, return: e.return })),
+    active,
+    done: [...new Set(taken.flatMap((e) => [e.nodeId, e.data?.to].filter((x): x is string => typeof x === 'string')))].filter((id) => !now.has(id)),
+    taken: [...new Set(taken.flatMap((e) => (typeof e.data?.edge === 'string' ? [e.data.edge] : [])))],
+  };
+}
+
 export interface Scope {
   /** null: every workflow (platform admin). */
   keys: string[] | null;
@@ -175,6 +194,7 @@ export class OpsService {
       // Ids, types and who did it; no business data (that stays behind the task screens' field rules).
       timeline: history.map((e) => ({ type: e.type, nodeId: e.nodeId, label: label(e.nodeId), actor: e.actor, at: e.at, reason: (e.data as Row)?.reason ?? null })),
       incidents: await this.backend.listIncidents(id),
+      flow: flowOf(graph, inst.activeNodes, history),
     };
   }
 
