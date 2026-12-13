@@ -27,11 +27,13 @@ export function AccessAdmin() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [changes, setChanges] = useState(0);
+  const [selfApproval, setSelfApproval] = useState<boolean | null>(null);
 
   const load = async () => {
     try {
       setRows(await api<Row[]>('GET', '/api/admin/access'));
       setTeams(await api<AdminTeam[]>('GET', '/api/admin/teams'));
+      setSelfApproval((await api<{ allowSelfApproval: boolean }>('GET', '/api/admin/settings')).allowSelfApproval);
       setError(null);
     } catch (e) { setError((e as Error).message); }
   };
@@ -47,6 +49,14 @@ export function AccessAdmin() {
       <p className="muted small">เฉพาะอีเมลในรายชื่อนี้ (และผู้ดูแลระบบเริ่มต้น) เท่านั้นที่เข้าระบบได้ แม้จะมีบัญชีกลางแล้วก็ตาม การเปลี่ยนแปลงมีผลทันทีและถูกบันทึกใน Audit Log</p>
       {error && <p className="error" role="alert">{error}</p>}
       {saved && <p className="ok" role="status">{saved}</p>}
+      <div className="card">
+        <label className="chip-check">
+          <input type="checkbox" checked={selfApproval ?? false} disabled={selfApproval === null}
+            onChange={(e) => { const on = e.target.checked; void run(on ? 'อนุญาตให้อนุมัติคำขอของตัวเองแล้ว' : 'ต้องให้ผู้อื่นอนุมัติแล้ว', () => api('PUT', '/api/admin/settings', { allowSelfApproval: on })); }} />
+          {' '}ผู้อนุมัติอนุมัติคำขอเปลี่ยนแปลงของตัวเองได้
+        </label>
+        <p className="muted small">เมื่อเปิด ผู้ที่มีบทบาทผู้อนุมัติการเปลี่ยนแปลงจะอนุมัติงานที่ตัวเองส่งได้ ทุกครั้งที่อนุมัติตัวเองจะถูกบันทึกใน Audit Log ว่า “อนุมัติตัวเอง” ปิดเพื่อบังคับให้คนอื่นอนุมัติ (Separation of Duties)</p>
+      </div>
       <form className="card row" onSubmit={(e) => { e.preventDefault(); void run(`อนุญาต ${email} แล้ว`, async () => { await api('POST', '/api/admin/access', { email, note: note || undefined }); setEmail(''); setNote(''); }); }}>
         <input type="email" required aria-label="อีเมลที่จะอนุญาต" placeholder="อีเมลที่จะอนุญาต" value={email} onChange={(e) => setEmail(e.target.value)} />
         <input aria-label="หมายเหตุ" placeholder="หมายเหตุ (ไม่บังคับ)" value={note} onChange={(e) => setNote(e.target.value)} />

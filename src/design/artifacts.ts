@@ -264,7 +264,8 @@ export class ArtifactService {
   }
 
   /**
-   * Review by someone other than the requester. Reject sends the version back as rejected.
+   * Review by someone other than the requester (or by the requester when the platform allows
+   * self-approval; then audited as selfApproved). Reject sends the version back as rejected.
    * Approve publishes: screens become usable; workflows get a release and a runtime definition.
    */
   async review(p: Principal, changeRequestId: string, decision: 'approve' | 'reject', comment?: string): Promise<{ releaseId?: string; definitionId?: string }> {
@@ -326,7 +327,7 @@ export class ArtifactService {
           );
         }
       }
-      await audit(tx, p, 'change.publish', v.kind, changeRequestId, { versionId: v.id, releaseId, definitionId });
+      await audit(tx, p, 'change.publish', v.kind, changeRequestId, { versionId: v.id, releaseId, definitionId, ...(cr.rows[0]!.requested_by === p.userId ? { selfApproved: true } : {}) });
       return { releaseId, definitionId };
     });
   }

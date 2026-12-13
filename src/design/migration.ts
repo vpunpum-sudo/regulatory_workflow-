@@ -153,7 +153,7 @@ export class MigrationService {
       if (!r.rowCount) throw new ConflictError('plan was decided in the meantime');
       await tx.query(
         `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, $3, 'migration_plan', $4, 'info', $5)`,
-        [p.userId, p.subject, `migration.${decision}`, id, { comment }]);
+        [p.userId, p.subject, `migration.${decision}`, id, { comment, ...(author.rows[0]!.created_by === p.userId ? { selfApproved: true } : {}) }]);
     });
     return this.get(id);
   }

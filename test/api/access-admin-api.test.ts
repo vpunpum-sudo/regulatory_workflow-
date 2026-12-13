@@ -113,3 +113,12 @@ test('every change is in the audit log', async () => {
   const actions = rows.map((r) => r.action);
   for (const a of ['iam.access.allow', 'iam.access.revoke', 'iam.user.roles', 'iam.user.teams']) assert.ok(actions.includes(a), a);
 });
+
+test('the administrator turns self-approval on and off, and it is audited', async () => {
+  assert.deepEqual((await call('boss@example.test', 'GET', '/api/admin/settings')).body, { allowSelfApproval: true }, 'on by default');
+  assert.equal((await call('boss@example.test', 'PUT', '/api/admin/settings', { allowSelfApproval: 'yes' })).status, 422);
+  assert.deepEqual((await call('boss@example.test', 'PUT', '/api/admin/settings', { allowSelfApproval: false })).body, { allowSelfApproval: false });
+  assert.deepEqual((await call('boss@example.test', 'GET', '/api/admin/settings')).body, { allowSelfApproval: false });
+  const { rows } = await db.query(`SELECT data FROM audit.log WHERE action = 'iam.settings.update'`);
+  assert.deepEqual(rows.map((r) => r.data), [{ allowSelfApproval: false }]);
+});

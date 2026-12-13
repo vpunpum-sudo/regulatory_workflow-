@@ -70,7 +70,7 @@ I1 แต่ละ Token มี Active Task ไม่เกิน 1 · I2 Transi
 | AT-25 | Scenario E เพิ่ม Component | Register `ext.boq_calculator` v1.0 → ใช้ใน Workflow ใหม่ | Workflow เดิมทั้งหมดผ่าน Regression โดยไม่เปลี่ยน |
 | AT-26 | AI พยายาม Publish | เรียก Publish API ด้วย Identity ของ AI Service | ถูกปฏิเสธ |
 | AT-27 | AI เสนอ Config ผิด Schema | ป้อน Change Set ผิด | ไม่แสดงเป็นข้อเสนอที่ใช้ได้; แจ้ง Error |
-| AT-28 | Separation of Duties | ผู้สร้างพยายามอนุมัติ Release ตัวเอง | ถูกปฏิเสธ |
+| AT-28 | Separation of Duties | ผู้สร้างพยายามอนุมัติ Release ตัวเอง | ถูกปฏิเสธ เมื่อปิด `allow_self_approval`; เมื่อเปิด อนุมัติได้และ Audit Log มี `selfApproved: true` |
 | AT-29 | เข้าถึงไฟล์โดยตรง | ใช้ URL ไฟล์ที่หมดอายุ/ไม่มีสิทธิ์ | ถูกปฏิเสธ |
 | AT-30 | Audit Tamper | แก้แถวใน audit_log ตรงใน DB | Trigger ปฏิเสธ; ตรวจ Hash Chain พบ |
 | AT-31 | หน่วยงานที่สอง | สร้าง Org Unit ใหม่ ใช้ Template เดิม | ข้อมูลไม่ข้ามหน่วยงาน, ไม่ต้องแก้โค้ด |

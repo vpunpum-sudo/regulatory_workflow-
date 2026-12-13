@@ -39,7 +39,13 @@ export interface Decision {
 
 const PRIVILEGED = new Set<Action>(['workflow.publish', 'task.reassign', 'iam.manage', 'audit.read', 'integration.manage', 'integration.admin', 'ops.manage']);
 
-export function decide(p: Principal, action: Action, r: Resource): Decision {
+/** Platform settings that change a decision (iam.platform_settings, migration 023). */
+export interface PolicySettings {
+  /** A change approver may approve a change they submitted themselves. Audited as selfApproved. */
+  allowSelfApproval?: boolean;
+}
+
+export function decide(p: Principal, action: Action, r: Resource, settings: PolicySettings = {}): Decision {
   const has = (role: Parameters<Principal['roles']['has']>[0]) => p.roles.has(role);
   // The AI Service identity proposes; it never changes or publishes anything, whatever else it holds.
   if (has('ai_service') && action !== 'workflow.read') return { allow: false, reason: 'ai_service identity may only read' };
@@ -55,7 +61,11 @@ export function decide(p: Principal, action: Action, r: Resource): Decision {
       return has('workflow_designer') ? { allow: true, reason: 'workflow_designer' } : { allow: false, reason: 'needs workflow_designer' };
     case 'workflow.publish':
       if (!has('change_approver')) return { allow: false, reason: 'needs change_approver' };
-      if (r.authorUserId && r.authorUserId === p.userId) return { allow: false, reason: 'separation of duties: author cannot approve own change' };
+      if (r.authorUserId && r.authorUserId === p.userId) {
+        return settings.allowSelfApproval
+          ? { allow: true, reason: 'change_approver, self-approval allowed by platform setting' }
+          : { allow: false, reason: 'separation of duties: author cannot approve own change' };
+      }
       return { allow: true, reason: 'change_approver, not the author' };
     case 'task.read':
     case 'task.claim':
@@ -110,12 +120,14 @@ export class Policy {
 
   /** Decide and audit. Returns the decision; use `enforce` to throw on deny. */
   async check(p: Principal, action: Action, r: Resource): Promise<Decision> {
-    const d = decide(p, action, r);
+    const selfApproval = action === 'workflow.publish' && !!r.authorUserId && r.authorUserId === p.userId;
+    const d = decide(p, action, r, selfApproval ? { allowSelfApproval: await selfApprovalAllowed(this.db) } : {});
+    const selfApproved = selfApproval && d.allow;
     if (!d.allow || PRIVILEGED.has(action)) {
       await this.db.query(
         `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, reason, data)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [p.userId, p.subject, action, r.type, r.id ?? null, d.allow ? 'allow' : 'deny', d.reason, { team: r.team ?? null, ...(r.orgUnit ? { orgUnit: r.orgUnit } : {}) }],
+        [p.userId, p.subject, action, r.type, r.id ?? null, d.allow ? 'allow' : 'deny', d.reason, { team: r.team ?? null, ...(r.orgUnit ? { orgUnit: r.orgUnit } : {}), ...(selfApproved ? { selfApproved: true } : {}) }],
       );
     }
     return d;
@@ -125,6 +137,20 @@ export class Policy {
     const d = await this.check(p, action, r);
     if (!d.allow) throw new ForbiddenError(`${action} on ${r.type}${r.id ? ` ${r.id}` : ''} denied: ${d.reason}`);
   }
+}
+
+/** Whether a change approver may approve their own change (platform setting, default on). */
+export async function selfApprovalAllowed(db: Db): Promise<boolean> {
+  const { rows } = await db.query<{ allowed: boolean }>('SELECT iam.self_approval_allowed() AS allowed');
+  return rows[0]?.allowed === true;
+}
+
+export async function setSelfApprovalAllowed(db: Db, by: string, allowed: boolean): Promise<void> {
+  await db.query(
+    `INSERT INTO iam.platform_settings (key, value, updated_by, updated_at) VALUES ('allow_self_approval', $1, $2, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [JSON.stringify(allowed), by],
+  );
 }
 
 export class ForbiddenError extends Error {

@@ -4,7 +4,7 @@ import type { Db } from '../../src/db/pool.js';
 import { ArtifactService, checksum, type ScreenBody, type WorkflowBody } from '../../src/design/artifacts.js';
 import { ConflictError, ValidationError } from '../../src/engine/errors.js';
 import { Directory, type Principal } from '../../src/iam/directory.js';
-import { ForbiddenError } from '../../src/iam/policy.js';
+import { ForbiddenError, selfApprovalAllowed, setSelfApprovalAllowed } from '../../src/iam/policy.js';
 import { PgExecutionBackend } from '../../src/runtime/pg-backend.js';
 import { ComponentRegistry } from '../../src/ui/registry.js';
 import { SubmissionRejected, TaskScreenService } from '../../src/ui/task-screens.js';
@@ -62,7 +62,10 @@ describe('Artifact lifecycle', () => {
     await svc.releaseLock(people.dino!, v.id);
   });
 
-  test('the author cannot approve their own change (policy and database)', async () => {
+  test('the author cannot approve their own change when self-approval is off (policy and database)', async () => {
+    // Self-approval is a platform setting, on by default (migration 023). Off: AT-28 applies.
+    assert.equal(await selfApprovalAllowed(db), true, 'on by default');
+    await setSelfApprovalAllowed(db, people.erin!.userId, false);
     // "both" is designer and approver: may submit, may not approve what they submitted.
     const cr = await svc.submit(people.both!, screenVersion, 'หน้าจอออกแบบ v1');
     await assert.rejects(svc.review(people.both!, cr, 'approve'), /separation of duties/);
@@ -74,6 +77,25 @@ describe('Artifact lifecycle', () => {
     await svc.review(people.erin!, cr, 'approve', 'ok');
     assert.equal((await svc.get(screenVersion)).status, 'published');
     await assert.rejects(svc.review(people.erin!, cr, 'approve'), ConflictError);
+  });
+
+  test('with self-approval on, an approver may approve their own change and it is audited as such', async () => {
+    await setSelfApprovalAllowed(db, people.erin!.userId, true);
+    const v = await svc.create(people.both!, 'screen', 'scr_self', 'อนุมัติตัวเอง', 'platform', screenBody(designScreen));
+    await svc.releaseLock(people.both!, v.id);
+    const cr = await svc.submit(people.both!, v.id, 'อนุมัติตัวเอง v1');
+    await svc.review(people.both!, cr, 'approve');
+    assert.equal((await svc.get(v.id)).status, 'published');
+    const log = await db.query<{ action: string; decision: string; data: { selfApproved?: boolean } }>(
+      `SELECT action, decision, data FROM audit.log WHERE resource_id = $1 AND action IN ('workflow.publish', 'change.publish') ORDER BY id`, [cr]);
+    assert.deepEqual(log.rows.map((r) => [r.action, r.decision, r.data.selfApproved]), [
+      ['workflow.publish', 'allow', true], ['change.publish', 'info', true],
+    ]);
+    // A designer without the approver role still cannot publish, setting or not.
+    const d = await svc.create(people.dana!, 'screen', 'scr_self2', 'x', 'platform', screenBody(designScreen));
+    await svc.releaseLock(people.dana!, d.id);
+    await assert.rejects(svc.review(people.dana!, await svc.submit(people.dana!, d.id, 'x'), 'approve'), /needs change_approver/);
+    await setSelfApprovalAllowed(db, people.erin!.userId, false);
   });
 
   test('published versions are immutable in the database', async () => {

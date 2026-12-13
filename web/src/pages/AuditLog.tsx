@@ -62,7 +62,7 @@ export function AuditLog() {
             <tr key={r.id}>
               <td>{r.id}</td><td>{fmt(r.at)}</td><td>{r.actor}</td><td className="mono">{r.action}</td>
               <td className="mono">{r.resourceType}{r.resourceId ? ` ${r.resourceId.slice(0, 12)}` : ''}</td>
-              <td><span className={`badge ${r.decision === 'deny' ? 'warn' : r.decision === 'allow' ? 'published' : ''}`}>{DECISION_TH[r.decision]}</span></td><td>{r.reason ?? ''}</td><td className={r.sealed ? 'ok' : 'muted'} title={r.sealed ? 'ผนึกแล้ว' : 'รอผนึก'}>{r.sealed ? '✓' : '…'}</td>
+              <td><span className={`badge ${r.decision === 'deny' ? 'warn' : r.decision === 'allow' ? 'published' : ''}`}>{DECISION_TH[r.decision]}</span>{(r.data as { selfApproved?: boolean } | null)?.selfApproved ? <> <span className="badge warn">อนุมัติตัวเอง</span></> : null}</td><td>{r.reason ?? ''}</td><td className={r.sealed ? 'ok' : 'muted'} title={r.sealed ? 'ผนึกแล้ว' : 'รอผนึก'}>{r.sealed ? '✓' : '…'}</td>
             </tr>
           ))}
         </tbody>
