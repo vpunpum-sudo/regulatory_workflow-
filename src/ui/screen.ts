@@ -130,6 +130,8 @@ export function computedValue(f: Pick<FieldDef, 'config'>, data: Record<string, 
   return typeof v === 'number' && typeof d === 'number' ? Number(v.toFixed(d)) : v;
 }
 const isComputed = (f: FieldDef) => f.component === 'core.computed';
+/** Display-only components: shown from other data, never written by a user. */
+const isDisplay = (f: FieldDef) => isComputed(f) || f.component === 'core.chart';
 
 function isRequired(f: FieldDef, data: Record<string, unknown>) {
   return f.required === true || (typeof f.required === 'object' && evaluate(f.required, data));
@@ -146,6 +148,11 @@ export function project(screen: ScreenDefinition, role: string, data: Record<str
   // paths already on screen; the browser then shows it as soon as the condition holds.
   const live = (f: FieldDef) => f.visibleWhen !== undefined && sourcesOf(f.visibleWhen).every((s) => shownNow.some((o) => o !== f && covers(o.path, s)));
   const visible = allowed.filter((f) => isVisible(f, data) || live(f));
+  // A chart shows a table only when that table is on screen for this role (it never reveals more).
+  const chartRows = (f: FieldDef) => {
+    const source = f.config?.source;
+    return typeof source === 'string' && shownNow.some((o) => o !== f && o.component === 'core.table' && o.path === source) ? getPath(data, source) : undefined;
+  };
   const layouts = Object.fromEntries(DEVICES.map((d) => [d, layoutFor(visible, d)])) as Record<Device, Array<Cell & { col: number }>>;
   return {
     key: screen.key,
@@ -158,9 +165,9 @@ export function project(screen: ScreenDefinition, role: string, data: Record<str
         component: f.component,
         label: f.label,
         config: f.config ?? {},
-        mode: accessOf(f, role) === 'edit' && !isComputed(f) ? 'edit' : 'read',
-        required: accessOf(f, role) === 'edit' && !isComputed(f) && isRequired(f, data),
-        value: hidden ? undefined : isComputed(f) ? computedValue(f, data) : getPath(data, f.path),
+        mode: accessOf(f, role) === 'edit' && !isDisplay(f) ? 'edit' : 'read',
+        required: accessOf(f, role) === 'edit' && !isDisplay(f) && isRequired(f, data),
+        value: hidden ? undefined : isComputed(f) ? computedValue(f, data) : f.component === 'core.chart' ? chartRows(f) : getPath(data, f.path),
         layout: { desktop: layouts.desktop[i]!, tablet: layouts.tablet[i]!, mobile: layouts.mobile[i]! },
         ...(live(f) ? { visibleWhen: f.visibleWhen } : {}),
         ...(hidden ? { hidden: true } : {}),
@@ -206,7 +213,7 @@ export function applySubmission(
 
   const data = structuredClone(current);
   for (const [f, v] of writes) {
-    if (accessOf(f, role) !== 'edit' || isComputed(f)) {
+    if (accessOf(f, role) !== 'edit' || isDisplay(f)) {
       errors.push({ path: f.path, code: 'forbidden', message: `role "${role}" may not change "${f.path}"` });
       continue;
     }
@@ -223,7 +230,7 @@ export function applySubmission(
     }
   }
   for (const f of screen.fields) {
-    if (accessOf(f, role) === 'edit' && isVisible(f, data) && isRequired(f, data) && isEmpty(getPath(data, f.path))) {
+    if (accessOf(f, role) === 'edit' && !isDisplay(f) && isVisible(f, data) && isRequired(f, data) && isEmpty(getPath(data, f.path))) {
       errors.push({ path: f.path, code: 'required', message: `"${f.label.th}" is required` });
     }
   }

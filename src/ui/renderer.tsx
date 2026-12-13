@@ -20,6 +20,12 @@ export const screenCss = `
 @container (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell { grid-column: var(--t-col) / span var(--t-span); } }
 @container (min-width: ${BREAKPOINTS.desktop}px) { .wf-cell { grid-column: var(--d-col) / span var(--d-span); } }
 .wf-cell[hidden] { display: none; }
+.wf-chart { display: flex; flex-direction: column; gap: 6px; }
+.wf-bar { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto; gap: 8px; align-items: center; font-size: 14px; }
+.wf-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-bar-track { background: rgba(127,127,127,.15); border-radius: 4px; height: 14px; overflow: hidden; }
+.wf-bar-fill { display: block; height: 100%; background: #2f6fde; border-radius: 4px; }
+.wf-bar-value { font-variant-numeric: tabular-nums; }
 .wf-table-search { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
 .wf-table-search input { flex: 1; max-width: 320px; }
 .wf-cell label { font-size: 14px; color: #333; }
@@ -253,6 +259,44 @@ function TableControl({ f }: { f: Field }) {
   );
 }
 
+/** Bars of a chart: rows grouped by the category column, values summed, in first-seen order. */
+export function chartBars(rows: unknown, category: string, value: string): Array<{ label: string; total: number }> {
+  const out = new Map<string, number>();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || typeof r !== 'object') continue;
+    const row = r as Record<string, unknown>;
+    const v = row[value];
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    const label = row[category] === undefined || row[category] === null || row[category] === '' ? '—' : String(row[category]);
+    out.set(label, (out.get(label) ?? 0) + v);
+  }
+  return [...out].map(([label, total]) => ({ label, total }));
+}
+
+function ChartControl({ f }: { f: Field }) {
+  const { locale, live } = useContext(Ctx);
+  const source = f.config.source as string;
+  // While the table on this screen is edited, the chart follows it.
+  const rows = live && getPath(live, source) !== undefined ? getPath(live, source) : f.value;
+  const bars = chartBars(rows, f.config.category as string, f.config.value as string);
+  const unit = typeof f.config.unit === 'string' && f.config.unit ? ` ${f.config.unit}` : '';
+  if (!bars.length) return <div className="ro na" id={`f-${f.path}`} data-path={f.path}>{TEXT[locale].noRows}</div>;
+  const max = Math.max(...bars.map((b) => Math.abs(b.total)), 1);
+  const fmt = (n: number) => n.toLocaleString(locale === 'th' ? 'th-TH' : 'en-GB', { maximumFractionDigits: 2 });
+  return (
+    <div className="wf-chart" id={`f-${f.path}`} data-path={f.path} role="img"
+      aria-label={`${labelOf(f.label, locale)}: ${bars.map((b) => `${b.label} ${fmt(b.total)}${unit}`).join(', ')}`}>
+      {bars.map((b) => (
+        <div className="wf-bar" key={b.label}>
+          <span className="wf-bar-label">{b.label}</span>
+          <span className="wf-bar-track"><span className="wf-bar-fill" style={{ width: `${(Math.abs(b.total) / max) * 100}%` }} /></span>
+          <span className="wf-bar-value">{fmt(b.total)}{unit}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ComputedControl({ f }: { f: Field }) {
   const { live } = useContext(Ctx);
   const v = live ? computedValue(f, live) : f.value;
@@ -289,6 +333,7 @@ function Control({ f }: { f: Field }): ReactElement {
   if (f.component === 'eng.map_draw') return <MapDrawControl f={f} />;
   if (f.component === 'core.table') return <TableControl f={f} />;
   if (f.component === 'core.computed') return <ComputedControl f={f} />;
+  if (f.component === 'core.chart') return <ChartControl f={f} />;
   if (f.component === 'ext.boq_calculator') return <BoqControl f={f} />;
   const options = (f.config.options as Option[] | undefined) ?? [];
   if (f.mode === 'read') {
@@ -360,7 +405,7 @@ function DateTimeInput({ f }: { f: Field }) {
 /** Values on screen: what the server sent, with the user's edits on top (conditions read this). */
 function onScreen(projection: ScreenProjection, edits: Record<string, unknown>): Record<string, unknown> {
   const d: Record<string, unknown> = {};
-  for (const f of projection.fields) if (f.component !== 'core.computed' && f.value !== undefined) setPath(d, f.path, f.value);
+  for (const f of projection.fields) if (f.component !== 'core.computed' && f.component !== 'core.chart' && f.value !== undefined) setPath(d, f.path, f.value);
   for (const f of projection.fields) if (f.mode === 'edit') setPath(d, f.path, getPath(edits, f.path));
   return d;
 }
@@ -453,7 +498,7 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
   const base = () => onScreen(projection, {});
   const [live, setLive] = useState<Record<string, unknown> | null>(null);
   // Computed fields and live conditions both follow the values as the user types.
-  const hasComputed = projection.fields.some((f) => f.component === 'core.computed' || f.visibleWhen !== undefined);
+  const hasComputed = projection.fields.some((f) => f.component === 'core.computed' || f.component === 'core.chart' || f.visibleWhen !== undefined);
   const update = (form: HTMLFormElement) => {
     if (!hasComputed) return;
     // After React has committed the change (tables and maps write their hidden inputs on render).
