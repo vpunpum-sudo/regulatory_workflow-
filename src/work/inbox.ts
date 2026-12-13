@@ -1,7 +1,7 @@
 import { withTransaction, type Db } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import type { Principal } from '../iam/directory.js';
-import { Policy, type Action } from '../iam/policy.js';
+import { Policy, decide, type Action } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected, type TaskScreenService } from '../ui/task-screens.js';
 import type { ScreenProjection } from '../ui/types.js';
@@ -79,6 +79,27 @@ export class TaskInbox {
     if (!p.roles.has('task_worker')) return [];
     const { rows } = await this.db.query<TaskRow>(`${OPEN} WHERE o.team_key = ANY($1) ${ORDER}`, [[...p.teams]]);
     return rows.map(toItem);
+  }
+
+  /**
+   * A new work item belongs to whoever started it: record the creator and claim the first open
+   * task(s) for them, so the item appears under "my work" with no separate claim step. A first task
+   * that goes to a team the creator is not in stays in that team's queue.
+   */
+  async claimOnStart(p: Principal, instanceId: string): Promise<string[]> {
+    await this.db.query(
+      'INSERT INTO work.instance_creators (instance_id, user_id) VALUES ($1, $2) ON CONFLICT (instance_id) DO NOTHING', [instanceId, p.userId]);
+    const { rows } = await this.db.query<TaskRow>(`${OPEN} WHERE o.instance_id = $1 AND o.claimed_by IS NULL`, [instanceId]);
+    const claimed: string[] = [];
+    for (const t of rows) {
+      const d = decide(p, 'task.claim', { type: 'task', id: t.id, team: t.team_key, assigneeUserId: null });
+      if (!d.allow) continue;
+      const r = await this.db.query('INSERT INTO work.claims (task_id, user_id) VALUES ($1, $2) ON CONFLICT (task_id) DO NOTHING', [t.id, p.userId]);
+      if (!r.rowCount) continue;
+      await this.audit(p, 'task.claim', t.id, { team: t.team_key, auto: 'creator' });
+      claimed.push(t.id);
+    }
+    return claimed;
   }
 
   async claim(p: Principal, taskId: string): Promise<void> {

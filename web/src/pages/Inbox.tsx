@@ -50,9 +50,10 @@ export function Inbox() {
   const mineToStart = all.filter((w) => w.startTeams.some((t) => teams.includes(t)));
   const otherToStart = all.filter((w) => !mineToStart.includes(w));
   const start = (key: string) => act(async () => {
-    await api('POST', `/api/workflows/${key}/instances`, { input: {}, idempotencyKey: crypto.randomUUID() });
+    const r = await api<{ claimedTaskIds: string[] }>('POST', `/api/workflows/${key}/instances`, { input: {}, idempotencyKey: crypto.randomUUID() });
     setPicking(false);
-    setView('team');
+    // The creator holds the first task already, so it is waiting under "my work".
+    setView(r.claimedTaskIds?.length ? 'mine' : 'team');
   });
   const startButton = (w: (typeof all)[number]) => (
     <li key={w.key}>
