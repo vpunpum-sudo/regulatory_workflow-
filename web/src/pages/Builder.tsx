@@ -743,7 +743,7 @@ const fmtDuration = (ms: number, tr: (th: string, en: string) => string) => {
 };
 
 /** What a step shows in the swimlane view: its shape, a short title, and a hint for automatic steps. */
-function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 'yes' | 'no'>, fields: Map<string, FieldInfo>, tr: (th: string, en: string) => string): ShapeData {
+export function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 'yes' | 'no'>, fields: Map<string, FieldInfo>, tr: (th: string, en: string) => string): ShapeData {
   const own = (n as { label?: string }).label;
   const base = { shape: shapeOf(n.type), kind: n.type };
   switch (n.type) {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { FlowProgress, type FlowView } from './FlowProgress';
 import { dateLocale, useLocale, useT } from '../locale';
 
 /**
@@ -31,6 +32,7 @@ interface InstanceView {
   at: Array<{ nodeId: string; label: string }>;
   tasks: Array<{ id: string; label: string; status: string; sla: string; dueAt: string | null; team: string | null; claimedBy: string | null; createdAt: string; completedBy: string | null }>;
   timeline: Array<{ type: string; label: string | null; actor: string; at: string; reason: string | null }>;
+  flow: FlowView;
 }
 
 const SLA: Record<string, [string, string]> = { ok: ['ปกติ', 'On track'], warning: ['ใกล้ครบกำหนด', 'Due soon'], breached: ['เกิน SLA', 'SLA breached'] };
@@ -205,6 +207,10 @@ export function Operations() {
               <button disabled={!instReason.trim()} onClick={() => act(inst.id, 'cancel')}>{tr('ยกเลิกงาน', 'Cancel item')}</button>
             </div>
           )}
+          <FlowProgress flow={inst.flow} />
+          <p className="small muted flow-legend">
+            <span className="chip done">✓ {tr('ผ่านแล้ว', 'Done')}</span> <span className="chip now">{tr('อยู่ที่นี่', 'Here now')}</span> <span>{tr('เส้นเขียว = ทางที่งานนี้เดินผ่าน', 'Green line = the path this item took')}</span>
+          </p>
           <table aria-label={tr('ขั้นตอนของงาน', 'Steps of the item')} className="small">
             <thead><tr><th>{tr('ขั้นตอน', 'Step')}</th><th>{tr('ทีม', 'Team')}</th><th>{tr('ผู้รับ', 'Assignee')}</th><th>{tr('สถานะ', 'Status')}</th><th>SLA</th><th>{tr('กำหนด', 'Due')}</th></tr></thead>
             <tbody>{inst.tasks.map((t) => (

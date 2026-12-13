@@ -285,3 +285,13 @@ test('an item shows what it is about: business key, else the first values filled
   assert.equal(title(bare.id), null);
   assert.equal((await call('root', 'GET', `/api/ops/instances/${plain.id}`)).body.title, 'ACME Ltd · Somchai');
 });
+
+test('an item comes with its flow: finished steps, where it is now, and the paths taken', async () => {
+  const inst = await backend.start(payDef, {}, 'alice');
+  const v = (await call('root', 'GET', `/api/ops/instances/${inst.id}`)).body;
+  assert.deepEqual(v.flow.active, ['request']);
+  assert.deepEqual(v.flow.done, ['start']);
+  assert.deepEqual(v.flow.taken, ['e1']);
+  assert.deepEqual(v.flow.nodes.map((n: { id: string }) => n.id), ['start', 'request', 'pay', 'end']);
+  assert.equal(v.flow.nodes.find((n: { id: string }) => n.id === 'pay').mapping, undefined, 'no mappings in the picture');
+});
