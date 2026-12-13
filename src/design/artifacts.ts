@@ -9,6 +9,7 @@ import type { WorkflowGraph } from '../runtime/types.js';
 import type { ComponentRegistry } from '../ui/registry.js';
 import { validateScreen } from '../ui/screen.js';
 import { ALL_TEAMS } from '../ui/types.js';
+import { KEY_PATTERN, keyCandidates } from './keys.js';
 import { sharedDataProblems } from '../data/checks.js';
 import type { DataType } from '../data/checks.js';
 import type { DataService } from '../data/service.js';
@@ -88,22 +89,33 @@ export class ArtifactService {
     this.policy = new Policy(db);
   }
 
-  /** Creates an artifact with version 1 as a draft, locked by its creator. */
-  async create(p: Principal, kind: ArtifactKind, key: string, name: string, ownerTeam: string, body: WorkflowBody | ScreenBody): Promise<VersionView> {
-    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, team: ownerTeam, orgUnit: await this.teamOrg(ownerTeam) });
+  /**
+   * Creates an artifact with version 1 as a draft, locked by its creator. Without a key one is made
+   * from the name (see keys.ts); the key actually used is on the returned version.
+   */
+  async create(p: Principal, kind: ArtifactKind, key: string | null | undefined, name: string, ownerTeam: string, body: WorkflowBody | ScreenBody): Promise<VersionView> {
+    const given = key?.trim() || null;
+    if (given && !KEY_PATTERN.test(given)) throw new ValidationError('key must start with a lower-case letter and use only a-z, 0-9 and _ (at most 63 characters)');
+    const candidates = given ? [given] : keyCandidates(kind, name);
+    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: candidates[0], team: ownerTeam, orgUnit: await this.teamOrg(ownerTeam) });
     return withTransaction(this.db, async (tx) => {
       const team = await tx.query<{ id: string; org_unit_id: string; active: boolean }>('SELECT id, org_unit_id, active FROM iam.teams WHERE key = $1', [ownerTeam]);
       if (!team.rowCount) throw new ValidationError(`unknown team "${ownerTeam}"`);
       if (!team.rows[0]!.active) throw new ValidationError(`team "${ownerTeam}" is deactivated`);
-      const a = await tx.query<{ id: string }>(
-        `INSERT INTO design.artifacts (kind, key, name, owner_team_id, org_unit_id, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, key) DO NOTHING RETURNING id`,
-        [kind, key, name, team.rows[0]!.id, team.rows[0]!.org_unit_id, p.userId],
-      );
-      if (!a.rowCount) throw new ConflictError(`${kind} "${key}" already exists`);
-      const v = await this.insertVersion(tx, a.rows[0]!.id, 1, body, null, p.userId);
-      await this.lock(tx, a.rows[0]!.id, p.userId);
-      await audit(tx, p, 'artifact.create', kind, v.id, { key, version: 1 });
+      let artifactId: string | undefined;
+      let used = candidates[0]!;
+      for (const c of candidates) {
+        const a = await tx.query<{ id: string }>(
+          `INSERT INTO design.artifacts (kind, key, name, owner_team_id, org_unit_id, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, key) DO NOTHING RETURNING id`,
+          [kind, c, name, team.rows[0]!.id, team.rows[0]!.org_unit_id, p.userId],
+        );
+        if (a.rowCount) { artifactId = a.rows[0]!.id; used = c; break; }
+      }
+      if (!artifactId) throw new ConflictError(given ? `${kind} "${given}" already exists` : `could not find a free key for ${kind} "${name}"; type one`);
+      const v = await this.insertVersion(tx, artifactId, 1, body, null, p.userId);
+      await this.lock(tx, artifactId, p.userId);
+      await audit(tx, p, 'artifact.create', kind, v.id, { key: used, version: 1, ...(given ? {} : { keyGenerated: true }) });
       return v;
     });
   }
@@ -503,8 +515,9 @@ export class ArtifactService {
    * are replaced through `teamMap`; every team the workflow routes to must be mapped to a team of
    * the target unit. The copies go through review like any change; the source is not touched.
    */
-  async copyWorkflow(p: Principal, input: { from: string; key: string; name: string; ownerTeam: string; teamMap: Record<string, string>; screenPrefix?: string }): Promise<CopyResult> {
-    const { from, key, name, ownerTeam, teamMap } = input;
+  async copyWorkflow(p: Principal, input: { from: string; key?: string | null; name: string; ownerTeam: string; teamMap: Record<string, string>; screenPrefix?: string }): Promise<CopyResult> {
+    const { from, name, ownerTeam, teamMap } = input;
+    const key = input.key?.trim() || await this.freeKey('workflow', name);
     const prefix = input.screenPrefix ?? key;
     if (!/^[a-z][a-z0-9_]{0,40}$/.test(prefix)) throw new ValidationError('screenPrefix must be lower-case letters, digits or _ (at most 41)');
     await this.policy.enforce(p, 'workflow.read', { type: 'workflow', id: from });
@@ -559,6 +572,16 @@ export class ArtifactService {
     const wf = await this.create(p, 'workflow', key, name, ownerTeam, { ...body, graph, ...(body.screens ? { screens } : {}) });
     await audit(this.db, p, 'artifact.copy', 'workflow', wf.id, { from, fromVersion, key, orgUnit: target, teamMap, screens: copied.map((c) => c.key) });
     return { workflow: { key, versionId: wf.id }, screens: copied };
+  }
+
+  /** The first generated key for `name` that no artifact of this kind has yet. */
+  private async freeKey(kind: ArtifactKind, name: string): Promise<string> {
+    const candidates = keyCandidates(kind, name);
+    const taken = await this.db.query<{ key: string }>('SELECT key FROM design.artifacts WHERE kind = $1 AND key = ANY($2)', [kind, candidates]);
+    const set = new Set(taken.rows.map((r) => r.key));
+    const free = candidates.find((c) => !set.has(c));
+    if (!free) throw new ConflictError(`could not find a free key for ${kind} "${name}"; type one`);
+    return free;
   }
 
   /** Teams a workflow and its screens name: what a copy must map (AT-31). */
