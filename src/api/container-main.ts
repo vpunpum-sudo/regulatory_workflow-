@@ -12,10 +12,13 @@
  *   BOOTSTRAP_ADMINS                      comma-separated e-mail addresses of the first administrators
  *   INTEGRATION_KEK                       key-encryption key for connector secrets (optional)
  *   WORKER_IDLE_MS                        how often the engine looks for work when idle (default 500 ms)
+ *   MIGRATE_ON_START                      apply pending db/migrations before serving (default on; set 0 to run
+ *                                         `npm run migrate` by hand). A deploy then never serves code ahead of its schema.
  * It refuses to start without the settings of its sign-in mode, so it can never serve unauthenticated.
  */
 import type { IncomingHttpHeaders } from 'node:http';
 import { createPool } from '../db/pool.js';
+import { migrate } from '../db/migrate.js';
 import { OidcVerifier } from '../iam/oidc.js';
 import { AccessVerifier, accessToken } from '../iam/access.js';
 import { S3Store } from '../files/s3.js';
@@ -51,6 +54,11 @@ const verifier = authMode === 'oidc'
 
 if (authMode === 'oidc') need('BOOTSTRAP_ADMINS'); // otherwise nobody could ever be let in
 const db = createPool(need('DATABASE_URL'));
+if (process.env.MIGRATE_ON_START !== '0') {
+  // Forward-only and idempotent; an advisory lock serializes two instances starting together.
+  const applied = await migrate(db);
+  log({ msg: applied.length ? `migrations applied: ${applied.join(', ')}` : 'migrations up to date' });
+}
 const store = S3Store.fromEnv();
 const keyring = Keyring.fromEnv();
 const { deps, components } = composeApi(db, {
