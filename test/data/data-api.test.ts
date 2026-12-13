@@ -80,8 +80,16 @@ test('Data Dictionary: designers of the owner team change entries; others read o
   assert.deepEqual(list.map((f: any) => [f.key, f.dataType, f.classification, f.ownerTeam]), [
     ['customer.phone', 'string', 'personal', 'platform'], ['site.location', 'geojson-point', 'internal', 'team_gis'],
   ]);
+  // Each change keeps a version: what it was, who changed it, and which properties moved.
+  assert.equal((await call('dana', 'PUT', '/api/data/fields/customer.phone', { ...phone, labelTh: 'โทรศัพท์ลูกค้า', classification: 'confidential' })).status, 200);
+  const history = (await call('erin', 'GET', '/api/data/fields/customer.phone/history')).body;
+  assert.deepEqual(history.map((h: any) => [h.version, h.changedBy, h.changed.sort()]), [[2, 'dana', ['classification', 'labelTh']], [1, 'dana', []]]);
+  assert.equal(history[1].field.labelTh, phone.labelTh, 'version 1 still shows the old label');
+  assert.equal((await call('bob', 'GET', '/api/data/fields/customer.phone/history')).status, 403);
+  assert.equal((await call('erin', 'GET', '/api/data/fields/nope/history')).status, 404);
+  await assert.rejects(db.query(`UPDATE design.data_dictionary_field_versions SET changed = '{}'`), /append-only/);
   const audit = await db.query(`SELECT action FROM audit.log WHERE resource_type = 'data_dictionary' AND decision = 'info' ORDER BY id`);
-  assert.deepEqual(audit.rows.map((r) => r.action), ['data.field.create', 'data.field.create']);
+  assert.deepEqual(audit.rows.map((r) => r.action), ['data.field.create', 'data.field.create', 'data.field.update']);
 });
 
 test('Reference Data: records change from a date and keep their history', async () => {
