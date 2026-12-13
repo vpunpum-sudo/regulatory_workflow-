@@ -1,0 +1,66 @@
+/* Tables, cards and lists across pages (UX step 4). */
+
+/* Page sections: the first heading is the section title, with room around it. */
+.pad > h2:first-child { margin: 4px 0 6px; font-size: 22px; }
+.pad > h2:first-child + p.muted { margin-top: 0; max-width: 80ch; }
+.pad > h2:not(:first-child), .pad > h3 { margin: 28px 0 10px; font-size: 17px; font-weight: 600; }
+.card h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+.card > form.row, form.card.row { gap: 10px; }
+form.card.row, .card.row { padding: 14px 16px; }
+.filter-bar { gap: 10px; }
+.filter-bar input { flex: 1 1 160px; }
+
+/* Tables inside a card sit flat on it. */
+.card table { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.card table th { background: transparent; padding-left: 0; }
+.card table td { padding-left: 0; }
+
+/* Empty rows. */
+td[colspan].muted { text-align: center; padding: 28px 14px; color: var(--ink-3); }
+
+/* Numbers line up. */
+td { font-variant-numeric: tabular-nums; }
+table.small th, table.small td { font-size: 13px; }
+
+/* Role and team pickers: toggle chips instead of a long column of checkboxes. */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; max-width: 420px; }
+label.chip-check {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 12px 4px 8px; border-radius: 999px; border: 1px solid var(--line-strong);
+  background: var(--surface); color: var(--ink-2); font-size: 12.5px; cursor: pointer; user-select: none;
+  transition: background .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease);
+}
+label.chip-check:hover { border-color: var(--ink-3); color: var(--ink); }
+label.chip-check input { width: 14px; height: 14px; margin: 0; }
+label.chip-check:has(input:checked) { background: var(--accent-soft); border-color: transparent; color: var(--ink); font-weight: 500; }
+label.chip-check:has(input:focus-visible) { box-shadow: var(--focus); }
+
+/* Operations: the per-workflow numbers as soft chips. */
+.ops-grid { gap: 16px; }
+.stats { gap: 6px; }
+.stats > span { padding: 4px 10px; border-radius: 999px; background: var(--surface-2); font-size: 13px; color: var(--ink-2); }
+.stats > span b { color: var(--ink); margin-left: 2px; }
+.stats > span.late { background: var(--bad-soft); color: var(--bad); }
+.stats > span.late b { color: var(--bad); }
+.stats > span.warn-text { background: var(--warn-soft); color: var(--warn); }
+details > summary { cursor: pointer; font-weight: 500; padding: 6px 0; }
+
+/* Inbox list: each task reads like a small card row; SLA flags as pills. */
+.inbox .list li { padding: 14px 18px; }
+.inbox .list li > div:first-child, .inbox .list li strong { font-weight: 600; }
+.inbox .list li b.late, .inbox .list li b.warn-text {
+  display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 1.7;
+}
+.inbox .list li b.late { background: var(--bad-soft); color: var(--bad); }
+.inbox .list li b.warn-text { background: var(--warn-soft); color: var(--warn); }
+.inbox .list li.late { color: inherit; box-shadow: inset 3px 0 0 var(--bad); }
+.inbox .list li.sel.late { box-shadow: inset 3px 0 0 var(--bad); }
+.inbox .detail > * { max-width: 980px; }
+.start-new { padding: 10px 14px; }
+
+/* Wide tables scroll sideways instead of squashing on narrow screens. */
+@media (max-width: 1000px) {
+  .pad > table, section.pad > table { display: block; overflow-x: auto; white-space: nowrap; }
+  .pad > table td .chips { white-space: normal; min-width: 260px; }
+}
+td button, .row button { white-space: nowrap; }
