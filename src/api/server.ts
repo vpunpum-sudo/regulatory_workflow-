@@ -7,7 +7,7 @@ import { Directory, type Principal } from '../iam/directory.js';
 import { AccessAdmin } from '../iam/access-admin.js';
 import { TeamAdmin } from '../iam/team-admin.js';
 import { AuthenticationError, bearerToken, type TokenVerifier } from '../iam/oidc.js';
-import { ForbiddenError, Policy } from '../iam/policy.js';
+import { ForbiddenError, Policy, selfApprovalAllowed, setSelfApprovalAllowed } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected } from '../ui/task-screens.js';
 import { ownFieldsOf } from '../ui/designer.js';
@@ -170,6 +170,18 @@ export function createApi(deps: ApiDeps): ApiServer {
     cache.clear();
     await auditInfo(p, 'iam.access.revoke', 'access', email, {});
     return { email };
+  });
+  // Platform settings (platform admin). allowSelfApproval: an approver may approve their own change.
+  route('GET', '/api/admin/settings', async ({ p }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'settings' });
+    return { allowSelfApproval: await selfApprovalAllowed(deps.db) };
+  });
+  route('PUT', '/api/admin/settings', async ({ p, body }) => {
+    await policy.enforce(p, 'iam.manage', { type: 'settings', id: 'allow_self_approval' });
+    if (typeof body?.allowSelfApproval !== 'boolean') throw new ValidationError('allowSelfApproval must be true or false');
+    await setSelfApprovalAllowed(deps.db, p.userId, body.allowSelfApproval);
+    await auditInfo(p, 'iam.settings.update', 'settings', 'allow_self_approval', { allowSelfApproval: body.allowSelfApproval });
+    return { allowSelfApproval: body.allowSelfApproval };
   });
   route('PUT', '/api/admin/users/:id/roles', async ({ p, params, body }) => {
     await policy.enforce(p, 'iam.manage', { type: 'user', id: params.id });

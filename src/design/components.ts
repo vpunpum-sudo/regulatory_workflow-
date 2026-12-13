@@ -116,7 +116,7 @@ export class ComponentService {
         [id, decision === 'approve' ? 'published' : 'rejected', p.userId, note ?? null]);
       await tx.query(
         `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, $3, 'component', $4, 'info', $5)`,
-        [p.userId, p.subject, `component.${decision}`, id, { key: row.key, version: row.version }]);
+        [p.userId, p.subject, `component.${decision}`, id, { key: row.key, version: row.version, ...(submitter.rows[0]!.submitted_by === p.userId ? { selfApproved: true } : {}) }]);
     });
     if (decision === 'reject') return { component: (await this.byId(id))! };
     this.registry.register(row.manifest);

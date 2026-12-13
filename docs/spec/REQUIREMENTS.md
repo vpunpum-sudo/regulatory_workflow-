@@ -10,7 +10,7 @@
 | Platform Admin | ตั้งค่าระบบ, Org Unit, Connector กลาง, Component Registry | [อนุมัติ] |
 | Workflow Designer (ผู้สร้าง) | สร้าง/แก้ Draft Workflow, UI, Mapping | [อนุมัติ] |
 | Reviewer (ผู้ตรวจสอบ) | ตรวจ Draft, ผล Validation/Simulation/Impact | [อนุมัติ] |
-| Approver (ผู้อนุมัติ Publish) | อนุมัติ Publish/Rollback | [อนุมัติ] ต้องไม่ใช่คนเดียวกับผู้สร้างใน Version เดียวกัน (Separation of Duties) [เพิ่ม] |
+| Approver (ผู้อนุมัติ Publish) | อนุมัติ Publish/Rollback | [อนุมัติ] ต้องไม่ใช่คนเดียวกับผู้สร้างใน Version เดียวกัน (Separation of Duties) [เพิ่ม] · [เปลี่ยน 13 ธ.ค. 2569] ผู้ดูแลระบบเปิดให้อนุมัติงานตัวเองได้ (ค่าตั้งต้น: เปิด ตามที่เจ้าของระบบขอ) ทุกครั้งบันทึกใน Audit Log ว่า “อนุมัติตัวเอง” ปิดเมื่อใดกลับไปบังคับ SoD |
 | Process Owner | เจ้าของกระบวนการของหน่วยงาน, ดู Dashboard, จัดการ Exception | [ข้อเสนอ] |
 | Team Lead | จัดคิว มอบหมาย โอนงานในทีม | [ข้อเสนอ] |
 | End User | ทำงานในกล่องที่ได้รับมอบหมาย | [อนุมัติ] |
@@ -208,7 +208,7 @@ Authentication (SSO/OIDC + MFA ผ่าน IdP), RBAC, Team-based, Workflow, Ta
 | G5 | Inbound API ให้ระบบอื่นเริ่มงาน | Scenario C ต้องรับ/ส่งกับระบบภายนอก | FR-ENG-16 |
 | G6 | การย้าย Config ข้าม Environment | Environment Separation ต้องมีวิธี Promote | FR-VER-09 |
 | G7 | Admin แก้ Instance ที่ติดปัญหา | งานจริงจะมีกรณีข้อมูลผิด | FR-ENG-15 |
-| G8 | Separation of Duties ใน Publish | Brief ระบุแยกบทบาท แต่ไม่ระบุว่าคนเดียวทำหลายบทบาทได้หรือไม่ | ห้ามอนุมัติงานตัวเอง |
+| G8 | Separation of Duties ใน Publish | Brief ระบุแยกบทบาท แต่ไม่ระบุว่าคนเดียวทำหลายบทบาทได้หรือไม่ | ห้ามอนุมัติงานตัวเอง → [เปลี่ยน 13 ธ.ค. 2569] เป็นค่าตั้งระบบ `allow_self_approval` (เปิดไว้) อนุมัติตัวเองได้และบันทึก Audit |
 | G9 | การค้นหาและรายงานข้ามงาน | ข้อมูลเป็น Dynamic Schema ค้นหายาก | Reporting Projection (FR-DM-11) |
 | G10 | Master/Reference Data | "ลดการกรอกซ้ำ" ต้องมีข้อมูลกลาง | FR-DM-10 |
 | G11 | PDPA / ข้อมูลส่วนบุคคล | กฎหมายไทย | Field Classification + Masking |

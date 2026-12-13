@@ -168,9 +168,11 @@ test('a proposal is checked, shows impact and regression, and never touches the 
   assert.equal(cr.status, 200, JSON.stringify(cr.body));
   const src = await db.query('SELECT source FROM design.change_requests WHERE id = $1', [cr.body.changeRequestId]);
   assert.equal(src.rows[0].source, 'ai');
-  // Segregation of duties still holds: the person who applied it cannot approve it.
+  // With self-approval turned off (platform setting), the person who applied it cannot approve it.
+  await db.query(`UPDATE iam.platform_settings SET value = 'false' WHERE key = 'allow_self_approval'`);
   assert.equal((await call('sam', 'POST', `/api/change-requests/${cr.body.changeRequestId}/review`, { decision: 'approve' })).status, 403);
   assert.equal((await call('erin', 'POST', `/api/change-requests/${cr.body.changeRequestId}/review`, { decision: 'approve' })).status, 200);
+  await db.query(`UPDATE iam.platform_settings SET value = 'true' WHERE key = 'allow_self_approval'`);
 
   const audit = await db.query(`SELECT action FROM audit.log WHERE action LIKE 'ai.%' ORDER BY id`);
   assert.deepEqual(audit.rows.map((r) => r.action), ['ai.propose', 'ai.apply']);
