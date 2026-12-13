@@ -7,6 +7,7 @@ import { AccessAdmin } from './pages/AccessAdmin';
 import { Builder } from './pages/Builder';
 import { Integrations } from './pages/Integrations';
 import { Inbox } from './pages/Inbox';
+import { Overview } from './pages/Overview';
 import { Reviews } from './pages/Reviews';
 import { Migrations } from './pages/Migrations';
 import { Operations } from './pages/Operations';
@@ -16,7 +17,7 @@ import { useLocale } from './locale';
 import { NAV_ICONS, Shell, useNavCounts, type NavItem } from './Shell';
 
 const LABELS = {
-  inbox: 'งานของฉัน', builder: 'ออกแบบ Workflow', data: 'ข้อมูลกลาง', integrations: 'การเชื่อมต่อ', reviews: 'รออนุมัติ',
+  overview: 'ภาพรวม', inbox: 'งานของฉัน', builder: 'ออกแบบ Workflow', data: 'ข้อมูลกลาง', integrations: 'การเชื่อมต่อ', reviews: 'รออนุมัติ',
   access: 'สิทธิ์ผู้ใช้', audit: 'Audit Log', ops: 'ติดตามงาน', migrations: 'ย้ายงาน',
 } as const;
 
@@ -40,7 +41,7 @@ export function App() {
   const [cred, setCred] = useState({ email: '', password: '' });
   const hash = useHash();
   const [locale, setLocale] = useLocale();
-  const page = hash.split('/')[1] ?? 'inbox';
+  const page = hash.split('/')[1] || 'inbox';
   const counts = useNavCounts(page, { enabled: !!me, reviews: !!me && (me.roles.includes('change_approver') || me.roles.includes('platform_admin')) });
 
   useEffect(() => {
@@ -91,6 +92,7 @@ export function App() {
 
   const can = (r: string) => me?.roles.includes(r) || me?.roles.includes('platform_admin');
   const show = {
+    overview: true,
     inbox: true,
     builder: !!can('workflow_designer'),
     data: !!(can('workflow_designer') || can('change_approver')),
@@ -121,6 +123,7 @@ export function App() {
     >
       {error && <p className="error pad">{error}</p>}
       <main>
+        {page === 'overview' && <Overview name={me?.username ?? ''} canReview={!!can('change_approver')} canOps={!!can('process_owner')} />}
         {page === 'inbox' && <Inbox />}
         {page === 'builder' && <Builder versionId={hash.split('/')[2]} />}
         {page === 'reviews' && <Reviews />}
