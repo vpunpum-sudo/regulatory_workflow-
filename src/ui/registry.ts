@@ -155,6 +155,11 @@ export const coreComponents: ComponentManifest[] = [
     configSchema: { type: 'object', properties: { calendar: { enum: ['buddhist', 'gregorian'] }, min: { type: 'string', format: 'date' }, max: { type: 'string', format: 'date' } }, additionalProperties: false },
     validation: { rules: ['required', 'date.iso'] },
     examples: { config: { calendar: 'buddhist' }, valid: ['2026-12-31', '2027-01-01'], invalid: ['31/12/2569', '2026-13-01', 20261231] } }),
+  // Date and time of day, stored as ISO 8601 with the Thai offset (+07:00), shown in Thai time.
+  core({ key: 'core.datetime', version: '1.0.0', name: { th: 'วันที่และเวลา', en: 'Date and time' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: { calendar: { enum: ['buddhist', 'gregorian'] } }, additionalProperties: false },
+    validation: { rules: ['required', 'datetime.iso'] },
+    examples: { config: { calendar: 'buddhist' }, valid: ['2026-12-31T09:30:00+07:00', '2027-01-01T00:00:00Z'], invalid: ['2026-12-31', '31/12/2569 09:30', '2026-12-31T25:00:00+07:00', 20261231] } }),
   // 1.1.0: options may come from a Reference Dataset (config.reference) instead of a fixed list.
   core({ key: 'core.select', version: '1.1.0', name: { th: 'ตัวเลือก', en: 'Dropdown' }, category: 'basic', binds: ['string'],
     configSchema: { type: 'object', properties: { options: optionsSchema, reference: referenceSchema }, anyOf: optionsOrReference, additionalProperties: false },

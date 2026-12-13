@@ -68,7 +68,7 @@
 | เรื่อง | ผลกระทบ | เสนอทำเมื่อ |
 |---|---|---|
 | Annotation / วาดบนรูปและ PDF (Catalog MVP) | ยังวาดบนเอกสารไม่ได้ | คู่ขนาน Phase 4 |
-| Chart, Search & Filter ในตาราง, Date & Time (เวลา), Document Versioning, Template หน้าจอ | ยังไม่มีใน Palette | คู่ขนาน Phase 4 |
+| Chart, Search & Filter ในตาราง, Document Versioning, Template หน้าจอ | ยังไม่มีใน Palette (Date & Time ทำแล้ว 13 ธ.ค. 2569: `docs/phase3/07-datetime.md`) | คู่ขนาน Phase 4 |
 | ~~เงื่อนไขการแสดงช่องแบบ Live บนฟอร์ม~~ | ทำแล้ว 13 ธ.ค. 2569 (`docs/phase3/06-live-conditions.md`) | — |
 | Bundle แยก + Integrity hash, iframe sandbox ของ Component ภายนอก | Component ทั้งหมดยังเป็น First-party | ระดับ FULL (D15) |
 | Permission Test Matrix เต็ม, Accessibility, Load test | มีเทสต์หลักแล้ว แต่ยังไม่ครบ | Phase 5–6 |

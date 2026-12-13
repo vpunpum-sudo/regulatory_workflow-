@@ -20,6 +20,8 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return { type: 'number', ...num('minimum', config.min), ...num('maximum', config.max) };
     case 'core.date':
       return { type: 'string', format: 'date' };
+    case 'core.datetime':
+      return { type: 'string', format: 'date-time' };
     case 'core.checkbox':
       return { type: 'boolean' };
     case 'core.select':

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ScreenRenderer, checkForm, formatDate } from '../../src/ui/renderer.js';
+import { ScreenRenderer, checkForm, formatDate, formatDateTime, fromThaiLocal, toThaiLocal } from '../../src/ui/renderer.js';
 import { ComponentRegistry } from '../../src/ui/registry.js';
 import { applySubmission, project, validateScreen } from '../../src/ui/screen.js';
 import { rebuildSchema, type ScreenBody } from '../../src/ui/designer.js';
@@ -66,4 +66,29 @@ test('renderer: Buddhist-era dates, radio options, table rows, computed value, l
   const shown = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(screen, 'team_a', {}), registry, errors }));
   assert.match(shown, /wf-invalid/);
   assert.match(shown, /role="alert">ต้องกรอก</);
+});
+
+test('date and time: stored with the Thai offset, shown in Thai time, checked by the server', () => {
+  assert.equal(fromThaiLocal('2026-12-31T09:30'), '2026-12-31T09:30:00+07:00');
+  assert.equal(fromThaiLocal(''), '');
+  assert.equal(toThaiLocal('2026-12-31T02:30:00Z'), '2026-12-31T09:30');
+  assert.equal(toThaiLocal(fromThaiLocal('2027-01-01T00:05')), '2027-01-01T00:05');
+  assert.equal(formatDateTime('2026-12-31T09:30:00+07:00'), '31 ธันวาคม 2569 เวลา 09:30 น.');
+  assert.equal(formatDateTime('2026-12-31T20:00:00Z', 'gregorian'), '1 มกราคม 2027 เวลา 03:00 น.');
+  assert.equal(formatDateTime('2026-12-31'), '—');
+
+  const b: ScreenBody = {
+    nodeId: 'v', dataSchema: {},
+    fields: [{ path: 'v.at', component: 'core.datetime', label: { th: 'วันเวลานัดสำรวจ', en: 'Survey appointment' }, config: { calendar: 'buddhist' }, access: { team_a: 'edit', team_b: 'read' }, required: true, layout: d }],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }],
+  };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_v', version: 1 };
+  validateScreen(s, registry);
+  assert.ok(applySubmission(s, 'team_a', {}, { v: { at: '2026-12-31T09:30:00+07:00' } }).ok);
+  assert.deepEqual(applySubmission(s, 'team_a', {}, { v: { at: '2026-12-31' } }).errors.map((e) => e.code), ['invalid']);
+  const read = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_b', { v: { at: '2026-12-31T09:30:00+07:00' } }), registry }));
+  assert.match(read, /31 ธันวาคม 2569 เวลา 09:30 น\./);
+  const edit = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_a', { v: { at: '2026-12-31T09:30:00+07:00' } }), registry }));
+  assert.match(edit, /type="datetime-local"[^>]*value="2026-12-31T09:30"/);
+  assert.match(edit, /type="hidden" name="v.at" value="2026-12-31T09:30:00\+07:00"/);
 });
