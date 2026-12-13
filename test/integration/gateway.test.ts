@@ -362,3 +362,15 @@ test('AT-32: no secret value in any API response or stored row', async () => {
     assert.equal(hit.rowCount, 0, `${s}.${t} holds a secret in clear text`);
   }
 });
+
+test('import-openapi returns a draft that can be saved as a mock connector, and saves nothing itself', async () => {
+  const spec = { openapi: '3.0.0', info: { title: 'Demo' }, servers: [{ url: 'https://demo.example.org' }], paths: { '/ping': { get: { operationId: 'ping', responses: { 200: { content: { 'application/json': { example: { ok: true } } } } } } } } };
+  const before = (await call('dana', 'GET', '/api/integration/connectors')).body.length;
+  const r = await call('dana', 'POST', '/api/integration/connectors/import-openapi', { spec });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.problems, []);
+  assert.equal((await call('dana', 'GET', '/api/integration/connectors')).body.length, before);
+  assert.equal((await call('dana', 'POST', '/api/integration/connectors/import-openapi', { spec: { swagger: '2.0' } })).status, 422);
+  assert.equal((await call('dana', 'PUT', '/api/integration/connectors/demo_import', { name: 'Demo', ownerTeam: 'platform', config: r.body.config })).status, 200);
+  assert.equal((await gateway.call('demo_import', 'ping', {})).status, 200);
+});

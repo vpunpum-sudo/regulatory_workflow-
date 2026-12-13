@@ -276,3 +276,15 @@ test('the AI suggests simulation cases as drafts: validated, run in the sandbox,
   // A person keeps one by saving it through the normal case API.
   assert.equal((await call('dana', 'PUT', '/api/workflows/purchase/sim-cases', { case: r.body.cases[0].body })).status, 200);
 });
+
+test('text inside the draft is redacted before it reaches the model', async () => {
+  const d = (await db.query(`SELECT v.id, v.row_version FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id WHERE a.key = 'purchase' AND v.status = 'draft'`)).rows[0];
+  const cur = (await call('dana', 'GET', `/api/versions/${d.id}`)).body;
+  const nodes = cur.body.graph.nodes.map((n: any) => (n.id === 'c_approve' ? { ...n, label: 'อนุมัติ แจ้ง somchai@example.com' } : n));
+  assert.equal((await call('dana', 'PUT', `/api/versions/${d.id}`, { body: { ...cur.body, graph: { ...cur.body.graph, nodes } }, rowVersion: cur.rowVersion })).status, 200);
+  const calls = provider.calls.length;
+  await call('dana', 'POST', `/api/versions/${d.id}/ai/proposals`, { request: 'เปลี่ยนชื่อขั้นตอนอนุมัติเป็น อนุมัติขั้นสุดท้าย' });
+  const sent = provider.calls.slice(calls).map((c) => c.prompt).join('\n');
+  assert.ok(sent.includes('<current_graph>') && sent.includes('[EMAIL]'));
+  assert.ok(!sent.includes('somchai@example.com'));
+});

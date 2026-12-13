@@ -5,6 +5,7 @@
  * - only platform admins change the allow-list;
  * - a secret value goes in and never comes out: lists show `••••` and the expiry date.
  */
+import { draftFromOpenApi, type OpenApiDraft } from './openapi.js';
 import { withTransaction, type Db, type Tx } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import type { Principal } from '../iam/directory.js';
@@ -33,6 +34,13 @@ export class IntegrationService {
       `SELECT c.key, c.name, t.key AS owner_team, c.config, c.row_version, c.updated_at
          FROM integ.connectors c JOIN iam.teams t ON t.id = c.owner_team_id ORDER BY c.key`);
     return rows.map((r) => ({ key: r.key, name: r.name, ownerTeam: r.owner_team, config: r.config, rowVersion: r.row_version, updatedAt: r.updated_at }));
+  }
+
+  /** FR-AI-04: turns an OpenAPI 3 document into a draft connector (mock mode). Nothing is saved or called. */
+  async draftFromOpenApi(p: Principal, spec: unknown): Promise<OpenApiDraft> {
+    await this.policy.enforce(p, 'integration.read', { type: 'connector' });
+    if (typeof spec === 'string' ? spec.length > 2_000_000 : JSON.stringify(spec ?? null).length > 2_000_000) throw new ValidationError('the document is larger than 2 MB');
+    try { return draftFromOpenApi(spec); } catch (err) { throw new ValidationError((err as Error).message); }
   }
 
   /** `connector.operation` names that exist, for design-time checks of service steps. */
