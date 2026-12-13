@@ -156,6 +156,30 @@ const TEXT = {
   en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
 };
 
+/** Thailand has one offset all year (no daylight saving), so local Thai time is UTC+7. */
+const TH_OFFSET_MS = 7 * 3600_000;
+
+/** Date and time in Thai time, with the Buddhist year unless the calendar is gregorian. */
+export function formatDateTime(iso: unknown, calendar: unknown = 'buddhist', locale: Locale = 'th'): string {
+  const d = typeof iso === 'string' ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime()) || !/^\d{4}-\d{2}-\d{2}T/.test(iso as string)) return '—';
+  const tag = calendar === 'gregorian' ? (locale === 'th' ? 'th-TH-u-ca-gregory' : 'en-GB') : (locale === 'th' ? 'th-TH-u-ca-buddhist' : 'en-GB-u-ca-buddhist');
+  const text = d.toLocaleString(tag, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Bangkok' });
+  return locale === 'th' ? `${text} น.` : text;
+}
+
+/** Stored value -> what a datetime-local input shows (Thai wall-clock time, minutes). */
+export function toThaiLocal(iso: unknown): string {
+  const d = typeof iso === 'string' ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  return new Date(d.getTime() + TH_OFFSET_MS).toISOString().slice(0, 16);
+}
+
+/** datetime-local input value -> stored value with the Thai offset. */
+export function fromThaiLocal(v: string): string {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? `${v}:00+07:00` : '';
+}
+
 /** Thai date with the Buddhist year (th-TH uses the Buddhist calendar), or the Gregorian date. */
 export function formatDate(iso: unknown, calendar: unknown = 'buddhist', locale: Locale = 'th'): string {
   if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '—';
@@ -248,6 +272,7 @@ function Control({ f }: { f: Field }): ReactElement {
   const options = (f.config.options as Option[] | undefined) ?? [];
   if (f.mode === 'read') {
     const text = f.component === 'core.date' ? formatDate(f.value, f.config.calendar, locale)
+      : f.component === 'core.datetime' ? formatDateTime(f.value, f.config.calendar, locale)
       : f.component === 'core.select' || f.component === 'core.radio' ? (options.find((o) => o.value === f.value)?.label ?? show(f.value))
         : f.component === 'core.checkbox' ? (f.value === true ? '✓' : f.value === false ? '✗' : '—')
           : f.component === 'core.number' && typeof f.value === 'number' ? `${f.value.toLocaleString('th-TH')}${f.config.unit ? ` ${f.config.unit}` : ''}`
@@ -260,6 +285,8 @@ function Control({ f }: { f: Field }): ReactElement {
         min={f.config.min as number | undefined} max={f.config.max as number | undefined} step={(f.config.step as number | undefined) ?? 'any'} />;
     case 'core.date':
       return <DateInput f={f} />;
+    case 'core.datetime':
+      return <DateTimeInput f={f} />;
     case 'core.checkbox':
       return <input id={id} name={f.path} type="checkbox" defaultChecked={Boolean(f.value)} />;
     case 'core.select':
@@ -292,6 +319,19 @@ function DateInput({ f }: { f: Field }) {
       <input id={`f-${f.path}`} name={f.path} type="date" value={v} onChange={(e) => setV(e.target.value)} required={f.required}
         min={f.config.min as string | undefined} max={f.config.max as string | undefined} />
       {v && <span className="na" data-testid="date-text">{formatDate(v, f.config.calendar, locale)}</span>}
+    </div>
+  );
+}
+
+function DateTimeInput({ f }: { f: Field }) {
+  const { locale } = useContext(Ctx);
+  const [v, setV] = useState(toThaiLocal(f.value));
+  const stored = fromThaiLocal(v);
+  return (
+    <div className="wf-date">
+      <input id={`f-${f.path}`} type="datetime-local" value={v} onChange={(e) => setV(e.target.value)} required={f.required} />
+      <input type="hidden" name={f.path} value={stored} />
+      {stored && <span className="na" data-testid="datetime-text">{formatDateTime(stored, f.config.calendar, locale)}</span>}
     </div>
   );
 }
