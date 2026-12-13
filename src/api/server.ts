@@ -234,6 +234,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       format: opt(body, 'format'), classification: str(body, 'classification') as never, ownerTeam: str(body, 'ownerTeam'), description: opt(body, 'description'),
     }));
     route('GET', '/api/data/fields/:key/history', async ({ p, params }) => data.fieldHistory(p, decodeURIComponent(params.key!)));
+    route('GET', '/api/data/fields/:key/usage', async ({ p, params, query }) => data.fieldUsage(p, decodeURIComponent(params.key!), query.get('dataType') ?? undefined));
     route('GET', '/api/data/datasets', async ({ p }) => data.datasets(p));
     route('POST', '/api/data/datasets', async ({ p, body }) => data.createDataset(p, {
       key: str(body, 'key'), name: str(body, 'name'), recordSchema: obj(body, 'recordSchema'), labelField: opt(body, 'labelField') ?? 'name',

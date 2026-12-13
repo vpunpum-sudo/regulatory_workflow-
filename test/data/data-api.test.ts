@@ -118,6 +118,23 @@ test('Reference Data: records change from a date and keep their history', async 
   assert.deepEqual([...(await data.options(['districts'], '2027-03-01')).get('districts')!], [{ value: 'BKK-02', label: 'ดุสิต (ใหม่)' }, { value: 'BKK-01', label: 'พระนคร' }]);
 });
 
+test('Data Dictionary: usage report shows what a type change would break (dry run)', async () => {
+  const body: ScreenBody = {
+    nodeId: 'a_request', dataSchema: {},
+    fields: [{ path: 'a_request.phone', component: 'core.text', dictionaryKey: 'customer.phone', label: { th: 'เบอร์โทร' }, access: { team_b: 'edit' }, layout: { desktop: { span: 6 } } }],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_b'] }],
+  };
+  const r = await call('dana', 'POST', '/api/artifacts', { kind: 'screen', key: 'scr_usage', name: 'usage', ownerTeam: 'platform', body: { ...body, dataSchema: rebuildSchema(body) } });
+  assert.equal(r.status, 200);
+  const same = (await call('erin', 'GET', '/api/data/fields/customer.phone/usage')).body;
+  assert.deepEqual(same.screens.map((s: any) => [s.screen, s.path, s.holds, s.ok]), [['scr_usage', 'a_request.phone', 'string', true]]);
+  const asNumber = (await call('erin', 'GET', '/api/data/fields/customer.phone/usage?dataType=number')).body;
+  assert.deepEqual(asNumber.screens.map((s: any) => s.ok), [false], 'a string field would no longer match a number entry');
+  assert.equal((await call('erin', 'GET', '/api/data/fields/customer.phone/usage?dataType=text')).status, 422);
+  assert.equal((await call('bob', 'GET', '/api/data/fields/customer.phone/usage')).status, 403);
+  assert.equal((await call('erin', 'GET', '/api/data/fields/nope/usage')).status, 404);
+});
+
 test('screens: dictionary links must match the data type; dropdowns take current reference records', async () => {
   const body: ScreenBody = {
     nodeId: 'a_request',

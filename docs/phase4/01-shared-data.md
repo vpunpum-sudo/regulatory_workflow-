@@ -34,6 +34,7 @@
 | GET | `/api/data/fields` | พจนานุกรมทั้งหมด |
 | PUT | `/api/data/fields/:key` | สร้าง/แก้ (ทีมเจ้าของ) |
 | GET | `/api/data/fields/:key/history` | ทุกเวอร์ชันของรายการ (ใหม่สุดก่อน): ค่าในเวอร์ชันนั้น ใครแก้ เมื่อไร และช่องที่เปลี่ยน |
+| GET | `/api/data/fields/:key/usage?dataType=…` | ใช้ที่ไหนบ้าง (หน้าจอที่ผูกรายการ, Mapping ที่เขียนค่านี้) และถ้าเปลี่ยนเป็น `dataType` หน้าจอช่องไหนจะไม่ตรงชนิด (dry-run ไม่แก้อะไร) |
 | GET | `/api/data/datasets` | ชุดข้อมูลอ้างอิง |
 | POST | `/api/data/datasets` | สร้าง (record schema ต้องมีช่องชื่อที่ใช้แสดง) |
 | GET | `/api/data/datasets/:key/records?on=YYYY-MM-DD` หรือ `?all=true` | รายการ ณ วันที่ หรือทุกฉบับ |
