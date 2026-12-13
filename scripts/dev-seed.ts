@@ -71,6 +71,44 @@ try {
     }
     console.log('seed: data dictionary (4 entries) and reference dataset districts');
   }
+  // More sample shared data (additive; each key is added only if missing, so it is safe on a database that already has data).
+  {
+    const data = new DataService(db);
+    const steward = (await dir.signIn({ subject: 'seed:data', username: 'seed.data', email: null, name: 'Seed data', groups: ['/org/platform'], roles: ['workflow_designer'] })).principal;
+    const have = new Set((await db.query<{ key: string }>(`SELECT key FROM design.data_dictionary_fields`)).rows.map((r) => r.key));
+    const more: Array<[string, string, string, DataType, Classification, string]> = [
+      ['request.title', 'หัวข้อคำขอ', 'Request title', 'string', 'internal', '(ตัวอย่าง) หัวข้อสั้น ๆ ของคำขอ'],
+      ['request.type', 'ประเภทคำขอ', 'Request type', 'string', 'internal', '(ตัวอย่าง) เลือกจากชุดข้อมูลอ้างอิง request_types'],
+      ['request.priority', 'ความเร่งด่วน', 'Priority', 'string', 'internal', '(ตัวอย่าง) เลือกจากชุดข้อมูลอ้างอิง priorities'],
+      ['request.due_date', 'วันที่ต้องการให้เสร็จ', 'Due date', 'date', 'internal', '(ตัวอย่าง) กำหนดเสร็จที่ผู้ขอต้องการ'],
+      ['request.description', 'รายละเอียดคำขอ', 'Description', 'string', 'internal', '(ตัวอย่าง) คำอธิบายข้อความยาว'],
+      ['request.attachment', 'ไฟล์แนบ', 'Attachment', 'string', 'internal', '(ตัวอย่าง) ชื่อไฟล์เอกสารประกอบ'],
+      ['requester.name', 'ชื่อผู้ขอ', 'Requester name', 'string', 'personal', '(ตัวอย่าง) ชื่อผู้ยื่นคำขอ'],
+      ['requester.email', 'อีเมลผู้ขอ', 'Requester email', 'string', 'personal', '(ตัวอย่าง) อีเมลติดต่อ'],
+      ['site.district', 'เขต', 'District', 'string', 'public', '(ตัวอย่าง) เลือกจากชุดข้อมูลอ้างอิง districts'],
+      ['review.decision', 'ผลการพิจารณา', 'Decision', 'string', 'internal', '(ตัวอย่าง) อนุมัติ / ไม่อนุมัติ / ขอข้อมูลเพิ่ม'],
+      ['review.comment', 'ความเห็นผู้พิจารณา', 'Reviewer comment', 'string', 'internal', '(ตัวอย่าง) เหตุผลประกอบการพิจารณา'],
+    ];
+    let added = 0;
+    for (const [key, labelTh, labelEn, dataType, classification, description] of more) {
+      if (have.has(key)) continue;
+      await data.putField(steward, { key, labelTh, labelEn, dataType, format: null, classification, ownerTeam: 'platform', description });
+      added++;
+    }
+    const sets = new Set([...(await db.query<{ key: string }>(`SELECT key FROM design.reference_datasets`)).rows.map((r) => r.key)]);
+    const nameSchema = { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false };
+    const refs: Array<[string, string, Array<[string, string]>]> = [
+      ['request_types', 'ประเภทคำขอ (ตัวอย่าง)', [['NEW', 'ขอใหม่'], ['CHANGE', 'ขอเปลี่ยนแปลง'], ['CANCEL', 'ขอยกเลิก']]],
+      ['priorities', 'ความเร่งด่วน (ตัวอย่าง)', [['LOW', 'ปกติ'], ['HIGH', 'ด่วน'], ['URGENT', 'ด่วนมาก']]],
+      ['decisions', 'ผลการพิจารณา (ตัวอย่าง)', [['APPROVE', 'อนุมัติ'], ['REJECT', 'ไม่อนุมัติ'], ['MORE_INFO', 'ขอข้อมูลเพิ่ม']]],
+    ];
+    for (const [key, name, rows] of refs) {
+      if (sets.has(key)) continue;
+      await data.createDataset(steward, { key, name, labelField: 'name', classification: 'public', ownerTeam: 'platform', recordSchema: nameSchema });
+      for (const [code, label] of rows) await data.putRecord(steward, key, code, { name: label }, '2026-01-01');
+    }
+    console.log(`seed: sample shared data (${added} dictionary entries added; reference datasets request_types, priorities, decisions if missing)`);
+  }
 } finally {
   await db.end();
 }
