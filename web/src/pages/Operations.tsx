@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { FlowProgress, type FlowView, type StepCounts } from './FlowProgress';
+import { FlowProgress, type FlowView, type StepCounts, type StepTimes } from './FlowProgress';
+import { formatDuration } from '../duration';
 import { dateLocale, useLocale, useT } from '../locale';
 
 /**
@@ -29,14 +30,25 @@ interface Incident {
   resolution: string | null; resolvedBy: string | null; reason: string | null;
 }
 interface IncidentDetail { calls: Array<{ connector: string; operation: string; attempt: number; method: string; url: string; request: unknown; status: number | null; error: string | null; at: string }> }
-interface InstanceRow { id: string; businessKey: string | null; title: string | null; status: string; workflow: string; release: number; startedAt: string; at: string[]; atLabels: string[]; openIncidents: number; sla: string }
+interface InstanceRow { id: string; businessKey: string | null; title: string | null; status: string; workflow: string; release: number; startedAt: string; endedAt: string | null; totalSeconds: number; at: string[]; atLabels: string[]; openIncidents: number; sla: string }
+interface StepTiming { nodeId: string; visits: number; availableAt: string; claimedAt: string | null; completedAt: string | null; waitSeconds: number | null; workSeconds: number | null; seconds: number; open: boolean }
+interface ItemTiming { startedAt: string; endedAt: string | null; totalSeconds: number; finished: boolean; steps: StepTiming[]; slowest: { nodeId: string; seconds: number } | null }
 interface InstanceView {
   id: string; workflow: string; status: string; title: string | null;
   at: Array<{ nodeId: string; label: string }>;
   tasks: Array<{ id: string; label: string; status: string; sla: string; dueAt: string | null; team: string | null; claimedBy: string | null; createdAt: string; completedBy: string | null }>;
   timeline: Array<{ type: string; label: string | null; actor: string; at: string; reason: string | null }>;
   flow: FlowView;
+  timing: ItemTiming;
 }
+
+/** The tabs of the item list: which statuses each one lists. */
+const TABS: Array<{ id: string; status: string; th: string; en: string }> = [
+  { id: 'running', status: 'running,suspended', th: 'กำลังทำ', en: 'In progress' },
+  { id: 'completed', status: 'completed', th: 'เสร็จแล้ว', en: 'Completed' },
+  { id: 'cancelled', status: 'cancelled,failed', th: 'ยกเลิก / ล้มเหลว', en: 'Cancelled / failed' },
+  { id: 'all', status: '', th: 'ทั้งหมด', en: 'All' },
+];
 
 type Waiting = WfStats['waiting'][number];
 
@@ -110,6 +122,45 @@ const SLA: Record<string, [string, string]> = { ok: ['ปกติ', 'On track']
 const STATUS: Record<string, [string, string]> = { running: ['กำลังทำ', 'Running'], suspended: ['พักไว้', 'Suspended'], completed: ['เสร็จ', 'Completed'], cancelled: ['ยกเลิก', 'Cancelled'], failed: ['ล้มเหลว', 'Failed'] };
 const ACTION: Record<string, [string, string]> = { retry: ['ลองใหม่', 'Retried'], skip: ['ข้ามพร้อมค่าที่กรอก', 'Skipped with manual values'], cancel: ['ยกเลิกงาน', 'Cancelled'] };
 
+/** The time each step took, drawn on its box in the flow; the slowest is marked. */
+function stepTimes(inst: InstanceView, tr: (th: string, en: string) => string): StepTimes {
+  const out: StepTimes = new Map();
+  for (const s of inst.timing.steps) out.set(s.nodeId, { text: `${formatDuration(s.seconds, tr)}${s.open ? ' …' : ''}`, slow: inst.timing.slowest?.nodeId === s.nodeId });
+  return out;
+}
+
+/** Summary of one item: total time from the start of the flow, the slowest step, and time per step (wait before it was taken, then work). */
+function ItemTimes({ inst, fmt }: { inst: InstanceView; fmt: (d: string | null) => string }) {
+  const tr = useT();
+  const t = inst.timing;
+  const name = (id: string) => inst.flow.nodes.find((n) => n.id === id)?.label ?? id;
+  const slowest = t.slowest;
+  return (
+    <div data-testid="item-timing">
+      <div className="time-summary" aria-label={tr('สรุปเวลา', 'Time summary')}>
+        <div><span className="small muted">{t.finished ? tr('ใช้เวลารวมทั้งหมด', 'Total time') : tr('ผ่านมาแล้ว (ยังไม่เสร็จ)', 'Elapsed so far (not finished)')}</span><b>{formatDuration(t.totalSeconds, tr)}</b></div>
+        <div><span className="small muted">{tr('เริ่ม', 'Started')}</span><b className="small">{fmt(t.startedAt)}</b></div>
+        <div><span className="small muted">{t.finished ? tr('จบ', 'Ended') : tr('สถานะ', 'Status')}</span><b className="small">{t.finished ? fmt(t.endedAt) : tr('ยังดำเนินอยู่', 'Still running')}</b></div>
+        {slowest && <div><span className="small muted">{tr('ขั้นตอนที่ใช้เวลานานที่สุด', 'Slowest step')}</span><b className="small">{name(slowest.nodeId)} · {formatDuration(slowest.seconds, tr)}</b></div>}
+      </div>
+      {t.steps.length > 0 && (
+        <table aria-label={tr('เวลาต่อขั้นตอนของงานนี้', 'Time per step of this item')} className="small">
+          <thead><tr><th>{tr('ขั้นตอน', 'Step')}</th><th>{tr('เริ่มรอ', 'Available')}</th><th>{tr('รอก่อนมีคนรับ', 'Waiting to be taken')}</th><th>{tr('ลงมือทำ', 'Working')}</th><th>{tr('รวม', 'Total')}</th></tr></thead>
+          <tbody>{t.steps.map((s) => (
+            <tr key={s.nodeId} className={slowest?.nodeId === s.nodeId ? 'slowest' : ''}>
+              <td>{name(s.nodeId)}{s.visits > 1 && <span className="muted"> ×{s.visits}</span>}{s.open && <span className="chip-now"> · {tr('อยู่ที่นี่', 'here now')}</span>}</td>
+              <td>{fmt(s.availableAt)}</td>
+              <td>{s.waitSeconds === null ? (s.open ? tr('ยังไม่มีคนรับ', 'not taken yet') : '—') : formatDuration(s.waitSeconds, tr)}</td>
+              <td>{s.workSeconds === null ? (s.open ? tr('ยังไม่เสร็จ', 'in progress') : '—') : formatDuration(s.workSeconds, tr)}</td>
+              <td><b>{formatDuration(s.seconds, tr)}{s.open ? ' …' : ''}</b></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 export function Operations() {
   const tr = useT();
   const [locale] = useLocale();
@@ -120,6 +171,9 @@ export function Operations() {
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [instances, setInstances] = useState<InstanceRow[]>([]);
+  const [tab, setTab] = useState('running');
+  const [search, setSearch] = useState('');
+  const [list, setList] = useState<InstanceRow[]>([]);
   const [open, setOpen] = useState<Incident | null>(null);
   const [detail, setDetail] = useState<IncidentDetail | null>(null);
   const [inst, setInst] = useState<InstanceView | null>(null);
@@ -140,6 +194,17 @@ export function Operations() {
     } catch (e) { fail(e); }
   };
   useEffect(() => void load(), []);
+  // The item list follows the tab and the search box (after a short pause while typing).
+  const loadList = async (t = tab, q = search) => {
+    try {
+      const status = TABS.find((x) => x.id === t)!.status;
+      setList(await api<InstanceRow[]>('GET', `/api/ops/instances?limit=200${status ? `&status=${status}` : ''}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ''}`));
+    } catch (e) { fail(e); }
+  };
+  useEffect(() => {
+    const h = setTimeout(() => void loadList(tab, search), search ? 300 : 0);
+    return () => clearTimeout(h);
+  }, [tab, search]);
 
   const pick = async (x: Incident) => {
     setOpen(x); setReason(''); setManual('{}'); setDetail(null);
@@ -154,6 +219,7 @@ export function Operations() {
       setMsg({ text: tr(`${ACTION[action]![0]}แล้ว: ${open.label} (${open.workflow})`, `${ACTION[action]![1]}: ${open.label} (${open.workflow})`) });
       setOpen(null);
       await load();
+      await loadList();
     } catch (e) { fail(e); }
   };
   const showInstance = async (id: string) => {
@@ -166,6 +232,7 @@ export function Operations() {
       setMsg({ text: action === 'suspend' ? tr('พักงานแล้ว', 'Suspended') : action === 'resume' ? tr('ให้งานทำต่อแล้ว', 'Resumed') : tr('ยกเลิกงานแล้ว', 'Cancelled') });
       setInstReason('');
       await load();
+      await loadList();
       await showInstance(id);
     } catch (e) { fail(e); }
   };
@@ -251,16 +318,21 @@ export function Operations() {
         </section>
       )}
 
-      <h3>{tr('งานที่กำลังทำ', 'Work in progress')}</h3>
-      <table aria-label={tr('งานที่กำลังทำ', 'Work in progress')}>
-        <thead><tr><th>{tr('งาน', 'Item')}</th><th>Workflow</th><th>{tr('สถานะ', 'Status')}</th><th>{tr('อยู่ที่', 'At')}</th><th>SLA</th><th>{tr('เริ่ม', 'Started')}</th><th /></tr></thead>
+      <h3>{tr('งานทั้งหมด', 'All work')}</h3>
+      <div className="status-tabs" role="tablist" aria-label={tr('สถานะงาน', 'Work status')}>
+        {TABS.map((x) => <button key={x.id} role="tab" aria-selected={tab === x.id} className={tab === x.id ? 'active' : ''} onClick={() => setTab(x.id)}>{tr(x.th, x.en)}</button>)}
+        <input type="search" aria-label={tr('ค้นหางาน', 'Search work')} placeholder={tr('ค้นหา: ชื่องาน รหัส หรือค่าที่กรอก', 'Search: title, id or filled-in value')} value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      <table aria-label={tab === 'running' ? tr('งานที่กำลังทำ', 'Work in progress') : tr('รายการงาน', 'Work list')}>
+        <thead><tr><th>{tr('งาน', 'Item')}</th><th>Workflow</th><th>{tr('สถานะ', 'Status')}</th><th>{tr('อยู่ที่', 'At')}</th><th>SLA</th><th>{tr('เริ่ม', 'Started')}</th><th>{tr('เสร็จ', 'Finished')}</th><th>{tr('ใช้เวลา', 'Duration')}</th><th /></tr></thead>
         <tbody>
-          {instances.length === 0 && <tr><td colSpan={7} className="muted">{tr('ไม่มีงานที่กำลังทำ', 'No work in progress')}</td></tr>}
-          {instances.map((i) => (
+          {list.length === 0 && <tr><td colSpan={9} className="muted">{search.trim() ? tr('ไม่พบงานที่ตรงกับคำค้น', 'No work matches the search') : tab === 'running' ? tr('ไม่มีงานที่กำลังทำ', 'No work in progress') : tr('ไม่มีงานในสถานะนี้', 'No work with this status')}</td></tr>}
+          {list.map((i) => (
             <tr key={i.id}>
               <td><a href="#/ops" onClick={(e) => { e.preventDefault(); void showInstance(i.id); }}>{i.title ?? i.id.slice(0, 8)}</a>{i.title && <div className="small muted mono">{i.id.slice(0, 8)}</div>}</td>
               <td><code>{i.workflow}</code> #{i.release}</td><td>{status(i.status)}</td><td>{i.atLabels.join(', ') || '—'}</td>
               <td className={i.sla === 'breached' ? 'late' : i.sla === 'warning' ? 'warn-text' : ''}>{sla(i.sla)}</td><td>{fmt(i.startedAt)}</td>
+              <td>{fmt(i.endedAt)}</td><td title={i.endedAt ? undefined : tr('นับถึงตอนนี้', 'Counted up to now')}>{formatDuration(i.totalSeconds, tr)}{!i.endedAt && ' …'}</td>
               <td><button onClick={() => showInstance(i.id)}>{tr('ดูเส้นทาง', 'View path')}</button></td>
             </tr>
           ))}
@@ -279,9 +351,10 @@ export function Operations() {
               <button disabled={!instReason.trim()} onClick={() => act(inst.id, 'cancel')}>{tr('ยกเลิกงาน', 'Cancel item')}</button>
             </div>
           )}
-          <FlowProgress flow={inst.flow} />
+          <ItemTimes inst={inst} fmt={fmt} />
+          <FlowProgress flow={inst.flow} times={stepTimes(inst, tr)} height={460} />
           <p className="small muted flow-legend">
-            <span className="chip done">✓ {tr('ผ่านแล้ว', 'Done')}</span> <span className="chip now">{tr('อยู่ที่นี่', 'Here now')}</span> <span>{tr('เส้นเขียว = ทางที่งานนี้เดินผ่าน', 'Green line = the path this item took')}</span>
+            <span className="chip done">✓ {tr('ผ่านแล้ว', 'Done')}</span> <span className="chip now">{tr('อยู่ที่นี่', 'Here now')}</span> <span>{tr('เส้นเขียว = ทางที่งานนี้เดินผ่าน', 'Green line = the path this item took')}</span> <span>⏱ {tr('= เวลาที่ใช้ในขั้นตอนนั้น (แดง = นานที่สุด)', '= time spent at that step (red = the slowest)')}</span>
           </p>
           <table aria-label={tr('ขั้นตอนของงาน', 'Steps of the item')} className="small">
             <thead><tr><th>{tr('ขั้นตอน', 'Step')}</th><th>{tr('ทีม', 'Team')}</th><th>{tr('ผู้รับ', 'Assignee')}</th><th>{tr('สถานะ', 'Status')}</th><th>SLA</th><th>{tr('กำหนด', 'Due')}</th></tr></thead>

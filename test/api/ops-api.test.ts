@@ -309,3 +309,37 @@ test('dashboard shows where running items wait: per step and team, with age and 
   assert.deepEqual(pay.flow.nodes.map((n: { id: string }) => n.id), ['start', 'request', 'pay', 'end']);
   assert.equal(pay.flow.active.length, 0);
 });
+
+test('finished work can be listed and searched, and an item reports how long each step and the whole item took', async () => {
+  failing = false;
+  const done = await backend.start(payDef, {}, 'alice');
+  const [task] = await openTasks(done.id);
+  await db.query(`INSERT INTO work.claims (task_id, user_id) SELECT $1, id FROM iam.users LIMIT 1`, [task!.id]);
+  await backend.completeTask(task!.id, 'alice', {});
+  await drain();
+  const open = await backend.start(payDef, {}, 'alice');
+  await backend.start(payDef, {}, 'alice').then((i) => backend.cancel(i.id, 'test', 'not needed'));
+
+  const ids = async (qs: string) => ((await call('olga', 'GET', `/api/ops/instances?workflow=payment${qs}`)).body as any[]).map((i) => i.id);
+  assert.ok((await ids('&status=completed')).includes(done.id));
+  assert.ok(!(await ids('&status=completed')).includes(open.id), 'a running item is not finished work');
+  assert.deepEqual(await ids(`&status=running&q=${open.id.slice(0, 8)}`), [open.id], 'search by id');
+  assert.deepEqual(await ids(`&status=completed&q=${open.id.slice(0, 8)}`), [], 'search stays inside the chosen status');
+  assert.equal((await ids('&status=completed,cancelled')).length, (await ids('&status=completed')).length + (await ids('&status=cancelled')).length);
+  assert.deepEqual(await ids('&q=%25'), [], 'a % in the search is text, not a wildcard');
+
+  const row = ((await call('olga', 'GET', '/api/ops/instances?workflow=payment&status=completed')).body as any[]).find((i) => i.id === done.id);
+  assert.ok(row.endedAt && row.totalSeconds >= 0);
+
+  const v = (await call('olga', 'GET', `/api/ops/instances/${done.id}`)).body;
+  assert.equal(v.timing.finished, true);
+  assert.equal(v.timing.steps.length, 1);
+  const s = v.timing.steps[0];
+  assert.deepEqual([s.nodeId, s.open, s.visits], ['request', false, 1]);
+  assert.ok(s.claimedAt && s.waitSeconds >= 0 && s.workSeconds >= 0 && s.completedAt);
+  assert.equal(s.seconds, s.waitSeconds + s.workSeconds);
+
+  const r = (await call('olga', 'GET', `/api/ops/instances/${open.id}`)).body;
+  assert.deepEqual([r.timing.finished, r.timing.endedAt, r.timing.steps[0].open, r.timing.steps[0].waitSeconds], [false, null, true, null]);
+  await backend.cancel(open.id, 'test', 'clean up');
+});

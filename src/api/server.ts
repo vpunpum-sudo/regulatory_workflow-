@@ -501,7 +501,7 @@ export function createApi(deps: ApiDeps): ApiServer {
   if (ops) {
     route('GET', '/api/ops/dashboard', async ({ p }) => ops.dashboard(p));
     route('GET', '/api/ops/instances', async ({ p, query }) => ops.instances(p, {
-      workflow: query.get('workflow') ?? undefined, status: query.get('status') ?? undefined, limit: Number(query.get('limit') ?? 50),
+      workflow: query.get('workflow') ?? undefined, status: query.get('status') ?? undefined, q: query.get('q') ?? undefined, limit: Number(query.get('limit') ?? 50),
     }));
     route('GET', '/api/ops/instances/:id', async ({ p, params }) => ops.instance(p, params.id!));
     route('POST', '/api/ops/instances/:id/suspend', async ({ p, params, body }) => ops.suspend(p, params.id!, str(body, 'reason')));
