@@ -17,3 +17,13 @@ export function useLocale(): [Locale, (l: Locale) => void] {
   };
   return [locale, change];
 }
+
+/** t(thai, english): the text for the language chosen with the ไทย/EN toggle. Thai stays the default. */
+export function useT(): (th: string, en: string) => string {
+  const [locale] = useLocale();
+  return (th, en) => (locale === 'en' ? en : th);
+}
+
+export function dateLocale(locale: Locale): string {
+  return locale === 'en' ? 'en-GB' : 'th-TH';
+}
