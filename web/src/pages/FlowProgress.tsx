@@ -23,7 +23,7 @@ export interface FlowView {
 /** Optional per-step numbers (the workflow overview): items waiting, and how many are late. */
 export type StepCounts = Map<string, { count: number; late: number }>;
 
-export function FlowProgress({ flow, counts, height = 420 }: { flow: Pick<FlowView, 'nodes' | 'edges'> & Partial<FlowView>; counts?: StepCounts; height?: number }) {
+export function FlowProgress({ flow, counts, height = 420, onStep, picked }: { flow: Pick<FlowView, 'nodes' | 'edges'> & Partial<FlowView>; counts?: StepCounts; height?: number; onStep?: (nodeId: string) => void; picked?: string | null }) {
   const tr = useT();
   const nodes = flow.nodes as unknown as WorkflowNode[];
   const edges = flow.edges as unknown as WorkflowEdge[];
@@ -45,10 +45,10 @@ export function FlowProgress({ flow, counts, height = 420 }: { flow: Pick<FlowVi
       const c = counts?.get(n.id);
       const data: ShapeData = { ...shapeData(n, edges, answers, new Map(), tr), ...(state ? { state } : {}), ...(c ? { count: c.count, late: c.late } : {}) };
       return { id: n.id, type: 'shape', position: { x: p.x, y: p.y }, width: p.w, height: p.h, data, draggable: false,
-        className: `sl-node${state === 'current' ? ' sl-current' : ''}` };
+        className: `sl-node${state === 'current' ? ' sl-current' : ''}${picked === n.id ? ' selected' : ''}` };
     });
     return [...bg, ...shapes];
-  }, [layout, flow.active, flow.done, counts, tr('th', 'en')]);
+  }, [layout, flow.active, flow.done, counts, picked, tr('th', 'en')]);
 
   const rfEdges = useMemo(() => edges.map((e) => {
     const a = layout.nodes.get(e.from);
@@ -65,6 +65,7 @@ export function FlowProgress({ flow, counts, height = 420 }: { flow: Pick<FlowVi
     <div className="flow-progress" style={{ height }} aria-label={tr('ตำแหน่งของงานใน Flow', 'Where the item is in the flow')}>
       <ReactFlow key={`${layout.height}-${flow.nodes.length}`} className="swimlanes" nodes={rfNodes as never} edges={rfEdges as never} nodeTypes={SWIMLANE_NODE_TYPES}
         connectionMode={ConnectionMode.Loose} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+        onNodeClick={onStep ? (_, n) => { if (!n.id.startsWith('lane:')) onStep(n.id); } : undefined}
         fitView fitViewOptions={{ padding: 0.06, maxZoom: 1 }} minZoom={0.2} proOptions={{ hideAttribution: true }}>
         <Background />
         <Controls showInteractive={false} />

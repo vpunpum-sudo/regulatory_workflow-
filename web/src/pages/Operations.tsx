@@ -47,10 +47,14 @@ function bottleneckOf(w: Waiting[]): Waiting | null {
 }
 
 /** Per step: the numbers of the waiting items, the bottleneck marked, and what to do next. */
-function WaitingByStep({ w }: { w: WfStats }) {
+function WaitingByStep({ w, items, onOpen }: { w: WfStats; items: InstanceRow[]; onOpen: (id: string) => void }) {
   const tr = useT();
+  const [locale] = useLocale();
   const dur = (s: number) => (s < 3600 ? tr(`${Math.max(1, Math.round(s / 60))} นาที`, `${Math.max(1, Math.round(s / 60))} min`) : s < 172800 ? tr(`${(s / 3600).toFixed(1)} ชม.`, `${(s / 3600).toFixed(1)} h`) : tr(`${Math.round(s / 86400)} วัน`, `${Math.round(s / 86400)} d`));
   const [showFlow, setShowFlow] = useState(false);
+  const [step, setStep] = useState<string | null>(null);
+  const here = step ? items.filter((i) => i.workflow === w.key && i.at.includes(step)) : [];
+  const stepLabel = w.waiting.find((x) => x.nodeId === step)?.label ?? w.flow?.nodes.find((n) => n.id === step)?.label ?? step;
   const top = bottleneckOf(w.waiting);
   const total = w.waiting.reduce((n, x) => n + x.count, 0);
   const counts: StepCounts = new Map();
@@ -75,17 +79,27 @@ function WaitingByStep({ w }: { w: WfStats }) {
       <table aria-label={tr(`งานค้างตามขั้นตอน ${w.key}`, `Waiting by step ${w.key}`)} className="small">
         <thead><tr><th>{tr('ขั้นตอน', 'Step')}</th><th>{tr('ทีม', 'Team')}</th><th>{tr('งานค้าง', 'Waiting')}</th><th>{tr('ยังไม่มีผู้รับ', 'Unclaimed')}</th><th>{tr('ใกล้ SLA', 'Near SLA')}</th><th>{tr('เกิน SLA', 'Late')}</th><th>{tr('รอเฉลี่ย', 'Avg wait')}</th><th>{tr('รอนานสุด', 'Longest')}</th></tr></thead>
         <tbody>{w.waiting.map((x) => (
-          <tr key={`${x.nodeId}:${x.team}`} className={x === top ? 'bottleneck' : ''}>
-            <td>{x.label}{x === top && <span className="chip-bn">{tr('คอขวด', 'Bottleneck')}</span>}</td><td>{x.team ?? '—'}</td><td><b>{x.count}</b></td><td>{x.unclaimed}</td>
+          <tr key={`${x.nodeId}:${x.team}`} className={`${x === top ? 'bottleneck' : ''}${step === x.nodeId ? ' picked' : ''}`}>
+            <td><button className="link-plain" onClick={() => setStep(x.nodeId)} title={tr('ดูงานที่อยู่ที่ขั้นตอนนี้', 'Show the items at this step')}>{x.label}</button>{x === top && <span className="chip-bn">{tr('คอขวด', 'Bottleneck')}</span>}</td><td>{x.team ?? '—'}</td><td><b>{x.count}</b></td><td>{x.unclaimed}</td>
             <td className={x.warning ? 'warn-text' : ''}>{x.warning}</td><td className={x.breached ? 'late' : ''}>{x.breached}</td><td>{dur(x.avgWaitSeconds)}</td><td>{dur(x.maxWaitSeconds)}</td>
           </tr>
         ))}</tbody>
       </table>
       {top && <ul className="small advice" aria-label={tr('ควรทำอะไรต่อ', 'What to do next')}>{advice(top).map((t, i) => <li key={i}>{t}</li>)}</ul>}
+      {step && (
+        <section className="card" aria-label={tr('งานที่อยู่ที่ขั้นตอนนี้', 'Items at this step')}>
+          <h4>{tr(`งานที่อยู่ที่ "${stepLabel}"`, `Items at “${stepLabel}”`)} ({here.length}) <button className="link-plain" onClick={() => setStep(null)}>{tr('ปิด', 'Close')}</button></h4>
+          {here.length === 0
+            ? <p className="small muted">{tr('ไม่มีงานที่อยู่ขั้นตอนนี้ในรายการที่โหลดมา', 'No items at this step in the loaded list')}</p>
+            : <ul className="small">{here.map((i) => (
+              <li key={i.id}><a href="#/ops" onClick={(e) => { e.preventDefault(); onOpen(i.id); }}>{i.title ?? i.id.slice(0, 8)}</a> <span className="muted mono">{i.id.slice(0, 8)}</span> · {tr('เริ่ม', 'Started')} {new Date(i.startedAt).toLocaleString(dateLocale(locale), { dateStyle: 'short', timeStyle: 'short' })}{i.sla !== 'ok' && <span className={i.sla === 'breached' ? 'late' : 'warn-text'}> · {tr(i.sla === 'breached' ? 'เกิน SLA' : 'ใกล้ครบ SLA', i.sla === 'breached' ? 'SLA breached' : 'Due soon')}</span>}</li>
+            ))}</ul>}
+        </section>
+      )}
       {w.flow && (
         <details onToggle={(e) => setShowFlow(e.currentTarget.open)}>
           <summary>{tr('ดูบน Flow (ตัวเลข = งานที่รออยู่ ณ กล่องนั้น)', 'See it on the flow (number = items waiting at that box)')}</summary>
-          {showFlow && <FlowProgress flow={w.flow} counts={counts} height={460} />}
+          {showFlow && <FlowProgress flow={w.flow} counts={counts} height={460} onStep={setStep} picked={step} />}
         </details>
       )}
     </div>
@@ -119,9 +133,9 @@ export function Operations() {
       const [d, i, n] = await Promise.all([
         api<Dashboard>('GET', '/api/ops/dashboard'),
         api<Incident[]>('GET', '/api/ops/incidents'),
-        api<InstanceRow[]>('GET', '/api/ops/instances?status=running'),
+        api<InstanceRow[]>('GET', '/api/ops/instances?status=running&limit=200'),
       ]);
-      const s = await api<InstanceRow[]>('GET', '/api/ops/instances?status=suspended');
+      const s = await api<InstanceRow[]>('GET', '/api/ops/instances?status=suspended&limit=200');
       setDash(d); setIncidents(i); setInstances([...s, ...n]);
     } catch (e) { fail(e); }
   };
@@ -174,7 +188,7 @@ export function Operations() {
                 <span className={w.openTasks.breached ? 'late' : ''}>{tr('เกิน SLA', 'SLA breached')} <b>{w.openTasks.breached}</b></span>
                 <span className={w.openIncidents ? 'late' : ''}>{tr('ข้อขัดข้อง', 'Incidents')} <b>{w.openIncidents}</b></span>
               </div>
-              <WaitingByStep w={w} />
+              <WaitingByStep w={w} items={instances} onOpen={showInstance} />
               {w.steps.length > 0 && (
                 <table aria-label={tr(`เวลาต่อขั้นตอน ${w.key}`, `Time per step ${w.key}`)} className="small">
                   <thead><tr><th>{tr('ขั้นตอน', 'Step')}</th><th>{tr('เสร็จแล้ว', 'Done')}</th><th>{tr('เฉลี่ย', 'Average')}</th><th>{tr('นานสุด', 'Longest')}</th></tr></thead>
