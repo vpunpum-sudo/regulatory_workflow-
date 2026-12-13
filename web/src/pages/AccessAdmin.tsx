@@ -74,12 +74,20 @@ export function AccessAdmin() {
               <td>{r.bootstrap ? t('ผู้ดูแลเริ่มต้น', 'Initial admin') : r.allowed && r.active ? t('อนุญาต', 'Allowed') : r.allowed ? t('ถูกปิดใช้งาน', 'Deactivated') : t('ไม่อยู่ในรายชื่อ', 'Not on the list')}</td>
               <td>{fmt(r.lastLogin)}</td>
               <td>
-                <div className="chips">{r.userId ? ROLES.map(([k, th, en]) => (
-                  <label key={k} className="chip-check">
-                    <input type="checkbox" checked={r.roles.includes(k)}
+                <div className="chips">{r.userId ? ROLES.map(([k, th, en]) => {
+                  // Platform admin covers every other role (publishing still needs a second approver), so those boxes
+                  // show as covered. Nothing stored changes: unchecking admin reveals the real individual roles.
+                  const covered = k !== 'platform_admin' && r.roles.includes('platform_admin');
+                  return (
+                  <label key={k} className="chip-check" title={covered ? t('รวมอยู่ในสิทธิ์ผู้ดูแลระบบแล้ว', 'Included in Platform admin') : undefined}>
+                    <input type="checkbox" checked={covered || r.roles.includes(k)} disabled={covered}
                       onChange={() => run(t(`บันทึกบทบาทของ ${r.email} แล้ว`, `Saved roles of ${r.email}`), () => api('PUT', `/api/admin/users/${r.userId}/roles`, { roles: toggle(r.roles, k) }))} /> {t(th, en)}
                   </label>
-                )) : <span className="muted">{t('กำหนดได้หลังเข้าระบบครั้งแรก', 'Can be set after the first sign-in')}</span>}</div>
+                  );
+                }) : <span className="muted">{t('กำหนดได้หลังเข้าระบบครั้งแรก', 'Can be set after the first sign-in')}</span>}</div>
+                {r.userId && r.roles.includes('platform_admin') && (
+                  <p className="muted small">{t('ผู้ดูแลระบบรวมทุกบทบาทอยู่แล้ว จึงไม่ต้องเลือกบทบาทอื่น (การ Publish ยังต้องให้ผู้อนุมัติอีกคน) ยกเลิกติ๊กผู้ดูแลระบบเพื่อกำหนดบทบาทแยกรายตัว', 'Platform admin includes every role, so no other role needs choosing (publishing still needs a second approver). Untick Platform admin to set individual roles.')}</p>
+                )}
               </td>
               <td>
                 <div className="chips">{r.userId ? teams.filter((tm) => tm.active || r.teams.includes(tm.key)).map((tm) => (
