@@ -216,3 +216,6 @@ tr.bottleneck td { background: rgba(217, 54, 62, 0.08); }
 .chip-bn { margin-left: 6px; padding: 0 7px; border-radius: 999px; background: #d9363e; color: #fff; font-size: 11px; }
 .advice { margin: 6px 0 10px; padding-left: 18px; }
 .ops-grid .card.wf-card { grid-column: 1 / -1; }
+details.advanced { display: inline-block; }
+details.advanced > summary { cursor: pointer; font-size: 12px; opacity: 0.75; }
+details.advanced > input { display: block; margin-top: 4px; min-width: 260px; }

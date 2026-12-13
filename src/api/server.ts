@@ -362,7 +362,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       );
       return rows.flatMap((r) => ownFieldsOf(r.key, r.body));
     });
-    route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), str(body, 'key'), str(body, 'name'), str(body, 'ownerTeam'), obj(body, 'body') as never));
+    route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), opt(body, 'key'), str(body, 'name'), str(body, 'ownerTeam'), obj(body, 'body') as never));
     route('GET', '/api/artifacts/workflow/:key/template', async ({ p, params }) => a.templateTeams(p, params.key!));
     route('POST', '/api/artifacts/copy', async ({ p, body }) => {
       const map = obj(body, 'teamMap');
@@ -371,7 +371,7 @@ export function createApi(deps: ApiDeps): ApiServer {
         if (typeof v !== 'string') throw new ValidationError(`teamMap.${k} must be a team key`);
         teamMap[k] = v;
       }
-      return a.copyWorkflow(p, { from: str(body, 'from'), key: str(body, 'key'), name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), teamMap, screenPrefix: opt(body, 'screenPrefix') ?? undefined });
+      return a.copyWorkflow(p, { from: str(body, 'from'), key: opt(body, 'key'), name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), teamMap, screenPrefix: opt(body, 'screenPrefix') ?? undefined });
     });
     route('POST', '/api/artifacts/import', async ({ p, body }) => a.import(p, obj(body, 'file') as unknown as ExportedVersion, str(body, 'ownerTeam')));
     route('POST', '/api/artifacts/:kind/:key/drafts', async ({ p, params }) => a.newDraft(p, kind(params.kind), params.key!));
