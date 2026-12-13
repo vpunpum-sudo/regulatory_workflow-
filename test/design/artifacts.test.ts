@@ -154,8 +154,9 @@ describe('Publishing a workflow with its screens', () => {
 
     const body: WorkflowBody = { graph: engineeringGraph, screens: { a_request: 'scr_request', b_design: 'scr_design', c_approve: 'scr_design' } };
     const wf = await svc.create(people.dana!, 'workflow', 'engineering', 'งานติดตั้ง', 'platform', body);
-    // One screen may serve several steps: no "is for node" problem for c_approve.
-    assert.deepEqual(await svc.validate(wf.id), []);
+    // One screen may serve several steps, but the step's team must be able to act on it.
+    assert.deepEqual(await svc.validate(wf.id), ['screen "scr_design" has no action for team "team_c", the assignee of "c_approve"']);
+    await assert.rejects(svc.submit(people.dana!, wf.id, 'v1'), /has no action for team "team_c"/);
     const fixed = await svc.saveDraft(people.dana!, wf.id, { ...body, screens: { a_request: 'scr_request', b_design: 'scr_design' } }, wf.rowVersion);
     const cr = await svc.submit(people.dana!, fixed.id, 'งานติดตั้ง v1');
     const { releaseId, definitionId } = await svc.review(people.erin!, cr, 'approve');
