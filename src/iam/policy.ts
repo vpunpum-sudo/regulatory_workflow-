@@ -35,6 +35,8 @@ const ORG_SCOPED = new Set<Action>(['data.read', 'workflow.edit', 'workflow.publ
 export interface Decision {
   allow: boolean;
   reason: string;
+  /** Allowed only because the caller is platform_admin without the change_approver role (audited as adminOverride). */
+  adminOverride?: boolean;
 }
 
 const PRIVILEGED = new Set<Action>(['workflow.publish', 'task.reassign', 'iam.manage', 'audit.read', 'integration.manage', 'integration.admin', 'ops.manage']);
@@ -50,6 +52,8 @@ export function decide(p: Principal, action: Action, r: Resource, settings: Poli
   // The AI Service identity proposes; it never changes or publishes anything, whatever else it holds.
   if (has('ai_service') && action !== 'workflow.read') return { allow: false, reason: 'ai_service identity may only read' };
   if (has('platform_admin') && action !== 'workflow.publish') return { allow: true, reason: 'platform_admin' };
+  // Publish is the one action admin does not skip: the author rule below still applies, but an admin needs no change_approver role.
+  const adminPublish = has('platform_admin') && action === 'workflow.publish' && !has('change_approver');
   if (r.orgUnit && ORG_SCOPED.has(action) && !p.orgUnits.has(r.orgUnit) && !has('platform_admin')) {
     return { allow: false, reason: `outside org unit ${r.orgUnit}` };
   }
@@ -60,13 +64,15 @@ export function decide(p: Principal, action: Action, r: Resource, settings: Poli
     case 'workflow.edit':
       return has('workflow_designer') ? { allow: true, reason: 'workflow_designer' } : { allow: false, reason: 'needs workflow_designer' };
     case 'workflow.publish':
-      if (!has('change_approver')) return { allow: false, reason: 'needs change_approver' };
+      if (!has('change_approver') && !adminPublish) return { allow: false, reason: 'needs change_approver' };
       if (r.authorUserId && r.authorUserId === p.userId) {
         return settings.allowSelfApproval
-          ? { allow: true, reason: 'change_approver, self-approval allowed by platform setting' }
+          ? { allow: true, reason: 'change_approver, self-approval allowed by platform setting', adminOverride: adminPublish }
           : { allow: false, reason: 'separation of duties: author cannot approve own change' };
       }
-      return { allow: true, reason: 'change_approver, not the author' };
+      return adminPublish
+        ? { allow: true, reason: 'platform_admin override, not the author', adminOverride: true }
+        : { allow: true, reason: 'change_approver, not the author' };
     case 'task.read':
     case 'task.claim':
     case 'task.complete': {
@@ -128,7 +134,7 @@ export class Policy {
       await this.db.query(
         `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, reason, data)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [p.userId, p.subject, action, r.type, r.id ?? null, d.allow ? 'allow' : 'deny', d.reason, { team: r.team ?? null, ...(r.orgUnit ? { orgUnit: r.orgUnit } : {}), ...(selfApproved ? { selfApproved: true } : {}) }],
+        [p.userId, p.subject, action, r.type, r.id ?? null, d.allow ? 'allow' : 'deny', d.reason, { team: r.team ?? null, ...(r.orgUnit ? { orgUnit: r.orgUnit } : {}), ...(selfApproved ? { selfApproved: true } : {}), ...(d.allow && d.adminOverride ? { adminOverride: true } : {}) }],
       );
     }
     return d;
