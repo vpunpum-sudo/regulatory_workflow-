@@ -13,6 +13,7 @@ import type { Db } from '../../src/db/pool.js';
 import { ArtifactService } from '../../src/design/artifacts.js';
 import { Directory } from '../../src/iam/directory.js';
 import { OidcVerifier } from '../../src/iam/oidc.js';
+import { DataService } from '../../src/data/service.js';
 import { OpsService } from '../../src/ops/service.js';
 import { ManualClock } from '../../src/runtime/clock.js';
 import { PgExecutionBackend, PgExecutionWorker } from '../../src/runtime/pg-backend.js';
@@ -88,7 +89,7 @@ before(async () => {
   }, { id: 'w', leaseMs: 60_000 }, clock);
   const registry = new ComponentRegistry();
   server = createApi({
-    db, backend, artifacts: new ArtifactService(db, backend, registry), ops: new OpsService(db, backend),
+    db, backend, artifacts: new ArtifactService(db, backend, registry), ops: new OpsService(db, backend, new DataService(db)),
     inbox: new TaskInbox(db, backend, new TaskScreenService(backend, registry)),
     verifier: new OidcVerifier({ issuer: ISSUER, audience: 'workflow-api', keys: createLocalJWKSet({ keys: [jwk] }) }),
   });
@@ -271,4 +272,16 @@ test('a loop-guard incident: a person lets the loop go on (retry) and the step o
   assert.equal(t!.nodeId, 'fix');
   await backend.completeTask(t!.id, 'alice', { again: false });
   assert.equal((await backend.getInstance(inst.id)).status, 'completed');
+});
+
+test('an item shows what it is about: business key, else the first values filled in at the start', async () => {
+  const keyed = await backend.start(payDef, { company: 'ACME' }, 'alice', { businessKey: 'REQ-7' });
+  const plain = await backend.start(payDef, { applicant: { name: 'Somchai' }, company: 'ACME Ltd', n: 3 }, 'alice');
+  const bare = await backend.start(payDef, {}, 'alice');
+  const list = (await call('root', 'GET', '/api/ops/instances?workflow=payment&status=running')).body as Array<{ id: string; title: string | null }>;
+  const title = (id: string) => list.find((r) => r.id === id)?.title;
+  assert.equal(title(keyed.id), 'REQ-7');
+  assert.equal(title(plain.id), 'ACME Ltd · Somchai');
+  assert.equal(title(bare.id), null);
+  assert.equal((await call('root', 'GET', `/api/ops/instances/${plain.id}`)).body.title, 'ACME Ltd · Somchai');
 });

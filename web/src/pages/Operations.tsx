@@ -25,9 +25,9 @@ interface Incident {
   resolution: string | null; resolvedBy: string | null; reason: string | null;
 }
 interface IncidentDetail { calls: Array<{ connector: string; operation: string; attempt: number; method: string; url: string; request: unknown; status: number | null; error: string | null; at: string }> }
-interface InstanceRow { id: string; businessKey: string | null; status: string; workflow: string; release: number; startedAt: string; at: string[]; openIncidents: number; sla: string }
+interface InstanceRow { id: string; businessKey: string | null; title: string | null; status: string; workflow: string; release: number; startedAt: string; at: string[]; atLabels: string[]; openIncidents: number; sla: string }
 interface InstanceView {
-  id: string; workflow: string; status: string;
+  id: string; workflow: string; status: string; title: string | null;
   at: Array<{ nodeId: string; label: string }>;
   tasks: Array<{ id: string; label: string; status: string; sla: string; dueAt: string | null; team: string | null; claimedBy: string | null; createdAt: string; completedBy: string | null }>;
   timeline: Array<{ type: string; label: string | null; actor: string; at: string; reason: string | null }>;
@@ -184,8 +184,8 @@ export function Operations() {
           {instances.length === 0 && <tr><td colSpan={7} className="muted">{tr('ไม่มีงานที่กำลังทำ', 'No work in progress')}</td></tr>}
           {instances.map((i) => (
             <tr key={i.id}>
-              <td className="mono"><a href="#/ops" onClick={(e) => { e.preventDefault(); void showInstance(i.id); }}>{i.businessKey ?? i.id.slice(0, 8)}</a></td>
-              <td><code>{i.workflow}</code> #{i.release}</td><td>{status(i.status)}</td><td>{i.at.join(', ') || '—'}</td>
+              <td><a href="#/ops" onClick={(e) => { e.preventDefault(); void showInstance(i.id); }}>{i.title ?? i.id.slice(0, 8)}</a>{i.title && <div className="small muted mono">{i.id.slice(0, 8)}</div>}</td>
+              <td><code>{i.workflow}</code> #{i.release}</td><td>{status(i.status)}</td><td>{i.atLabels.join(', ') || '—'}</td>
               <td className={i.sla === 'breached' ? 'late' : i.sla === 'warning' ? 'warn-text' : ''}>{sla(i.sla)}</td><td>{fmt(i.startedAt)}</td>
               <td><button onClick={() => showInstance(i.id)}>{tr('ดูเส้นทาง', 'View path')}</button></td>
             </tr>
@@ -195,7 +195,7 @@ export function Operations() {
 
       {inst && (
         <section className="card" aria-label={tr('เส้นทางของงาน', 'Path of the item')}>
-          <h3>{tr('งาน', 'Item')} {inst.id.slice(0, 8)} · <code>{inst.workflow}</code> · {status(inst.status)}</h3>
+          <h3>{inst.title ?? `${tr('งาน', 'Item')} ${inst.id.slice(0, 8)}`}{inst.title && <span className="muted mono small"> {inst.id.slice(0, 8)}</span>} · <code>{inst.workflow}</code> · {status(inst.status)}</h3>
           <p>{tr('อยู่ที่', 'At')}: {inst.at.map((a) => a.label).join(', ') || '—'}</p>
           {(inst.status === 'running' || inst.status === 'suspended') && (
             <div className="row">
