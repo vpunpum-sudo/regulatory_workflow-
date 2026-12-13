@@ -26,7 +26,7 @@ async function signIn(username: string) {
   await page.fill('#username', username);
   await page.fill('#password', 'dev-only-password');
   await page.click('#kc-login');
-  await page.waitForURL(/#\/inbox/);
+  await page.waitForURL(/#\/(inbox|overview)/);
   current = page;
   return { ctx, page };
 }

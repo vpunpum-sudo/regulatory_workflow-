@@ -28,7 +28,7 @@ try {
   await page.fill('#username', 'dana');
   await page.fill('#password', 'dev-only-password');
   await page.click('#kc-login');
-  await page.waitForURL(/#\/inbox/);
+  await page.waitForURL(/#\/(inbox|overview)/);
 
   await page.goto(`${WEB}/#/builder`);
   // The key box sits under "advanced" (the second one on the page: workflow first, then screen).

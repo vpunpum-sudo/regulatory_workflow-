@@ -67,7 +67,7 @@ async function signIn(username: string) {
   await page.fill('#username', username);
   await page.fill('#password', 'dev-only-password');
   await page.click('#kc-login');
-  await page.waitForURL(/#\/inbox/);
+  await page.waitForURL(/#\/(inbox|overview)/);
   await page.getByRole('link', { name: 'การเชื่อมต่อ' }).click();
   await page.getByRole('heading', { name: 'การเชื่อมต่อระบบภายนอก' }).waitFor();
   current = page;

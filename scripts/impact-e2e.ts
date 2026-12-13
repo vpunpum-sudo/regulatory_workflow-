@@ -75,7 +75,7 @@ try {
   await page.fill('#username', 'erin');
   await page.fill('#password', 'dev-only-password');
   await page.click('#kc-login');
-  await page.waitForURL(/#\/inbox/);
+  await page.waitForURL(/#\/(inbox|overview)/);
   await page.goto(`${WEB}/#/reviews`);
 
   const d = page.locator('article.card', { hasText: `Scenario D: ส่งจากทีม A ไปทีม C โดยตรง (${SFX})` });
