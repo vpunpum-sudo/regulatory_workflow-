@@ -24,7 +24,7 @@ const NOTE_PREFIX = '__note:';
 /** Lanes and notes are drawn on the diagram but are not steps (step ids start with a-z). */
 const isDecor = (id: string) => id.startsWith('__');
 
-interface ArtifactRow { kind: string; key: string; name: string; owner_team?: string | null; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
+interface ArtifactRow { kind: string; key: string; name: string; owner_team?: string | null; archived?: boolean; ever_published?: boolean; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Team { key: string; name: string; orgUnit: string }
 interface ScreenOption { key: string; name: string; published: boolean }
 
@@ -179,13 +179,35 @@ function ArtifactList() {
   const tr = useT();
   const [rows, setRows] = useState<ArtifactRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const teams = useTeams();
   const [form, setForm] = useState({ key: '', name: '' });
   const [screenForm, setScreenForm] = useState({ key: '', name: '', nodeId: '', team: '' });
   const [shown, setShown] = useState<string | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
-  const load = () => api<ArtifactRow[]>('GET', '/api/artifacts').then(setRows).catch((e) => setMsg(e.message));
+  const [showArchived, setShowArchived] = useState(false);
+  const load = () => api<ArtifactRow[]>('GET', '/api/artifacts?archived=include').then(setRows).catch((e) => setMsg(e.message));
   useEffect(() => void load(), []);
+  const visible = rows.filter((r) => showArchived || !r.archived);
+  const archivedCount = rows.filter((r) => r.archived).length;
+  const kindName = (r: ArtifactRow) => (r.kind === 'workflow' ? 'Workflow' : tr('หน้าจอ', 'screen'));
+  // Archive and delete are for the platform admin and process owners; the server enforces it.
+  const act = async (done: string, fn: () => Promise<unknown>) => {
+    try { await fn(); setMsg(null); setNote(done); await load(); } catch (e) { setNote(null); setMsg((e as Error).message); }
+  };
+  const archive = (r: ArtifactRow, archived: boolean) => {
+    const q = archived
+      ? tr(`เก็บ ${kindName(r)} “${r.name}” (${r.key}) ถาวร? จะไม่แสดงตอนเริ่มงานใหม่และแก้ไขไม่ได้ แต่งานที่กำลังทำอยู่ยังทำต่อได้ตามฉบับที่ใช้งาน และกู้คืนได้ภายหลัง`,
+            `Archive ${kindName(r)} “${r.name}” (${r.key})? It will not be offered for new work and cannot be edited. Work in progress continues on its live version, and you can restore it later.`)
+      : null;
+    if (q && !window.confirm(q)) return;
+    void act(archived ? tr(`เก็บ ${r.key} แล้ว`, `Archived ${r.key}`) : tr(`กู้คืน ${r.key} แล้ว`, `Restored ${r.key}`),
+      () => api('PATCH', `/api/artifacts/${r.kind}/${r.key}`, { archived }));
+  };
+  const remove = (r: ArtifactRow) => {
+    if (!window.confirm(tr(`ลบ ${kindName(r)} “${r.name}” (${r.key}) ทั้งฉบับร่าง? ลบแล้วกู้คืนไม่ได้`, `Delete ${kindName(r)} “${r.name}” (${r.key}) and its drafts? This cannot be undone.`))) return;
+    void act(tr(`ลบ ${r.key} แล้ว`, `Deleted ${r.key}`), () => api('DELETE', `/api/artifacts/${r.kind}/${r.key}`));
+  };
   const workflowNodes = useMemo(() => [...new Set(rows.filter((r) => r.kind === 'workflow').flatMap((r) => r.taskNodes ?? []))].sort(), [rows]);
 
   const create = async () => {
@@ -223,20 +245,28 @@ function ArtifactList() {
     <section className="pad">
       <h2>{tr('Workflow และหน้าจอ', 'Workflows and screens')}</h2>
       {msg && <p className="error">{msg}</p>}
+      {note && <p className="ok">{note}</p>}
+      {archivedCount > 0 && <label className="small"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> {tr(`แสดงที่เก็บถาวร (${archivedCount})`, `Show archived (${archivedCount})`)}</label>}
       <table>
         <thead><tr><th>{tr('ชนิด', 'Type')}</th><th>Key</th><th>{tr('ชื่อ', 'Name')}</th><th>{tr('ฉบับใช้งาน', 'Live version')}</th><th>{tr('ฉบับล่าสุด', 'Latest version')}</th><th /></tr></thead>
         <tbody>
-          {rows.map((r) => {
+          {visible.map((r) => {
             const id = `${r.kind}:${r.key}`;
             return [
-              <tr key={id}>
-                <td>{r.kind === 'workflow' ? 'Workflow' : tr('หน้าจอ', 'Screen')}</td><td><code>{r.key}</code></td><td>{r.name}</td>
+              <tr key={id} className={r.archived ? 'archived' : undefined}>
+                <td>{r.kind === 'workflow' ? 'Workflow' : tr('หน้าจอ', 'Screen')}{r.archived && <span className="chip"> {tr('เก็บถาวร', 'Archived')}</span>}</td><td><code>{r.key}</code></td><td>{r.name}</td>
                 <td>{r.published_version ? `v${r.published_version}` : '—'}</td>
                 <td><a href={`#/builder/${r.latest.id}`}>v{r.latest.version} · {r.latest.status}</a></td>
                 <td className="row">
-                  {r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? tr('แก้ไขต่อ', 'Continue editing') : tr('สร้างฉบับร่างใหม่', 'Create a new draft')}</button>}
+                  {!r.archived && r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? tr('แก้ไขต่อ', 'Continue editing') : tr('สร้างฉบับร่างใหม่', 'Create a new draft')}</button>}
                   <button aria-expanded={shown === id} onClick={() => setShown(shown === id ? null : id)}>{tr('ประวัติ', 'History')}</button>
-                  {r.kind === 'workflow' && r.published_version && <button aria-expanded={copying === r.key} onClick={() => setCopying(copying === r.key ? null : r.key)}>{tr('ใช้เป็นต้นแบบ', 'Use as template')}</button>}
+                  {r.archived
+                    ? <button onClick={() => archive(r, false)}>{tr('กู้คืน', 'Restore')}</button>
+                    : <button onClick={() => archive(r, true)}>{tr('เก็บถาวร', 'Archive')}</button>}
+                  {r.ever_published
+                    ? <button disabled title={tr('เคยอนุมัติใช้งานแล้ว ลบไม่ได้ ใช้ “เก็บถาวร” แทน', 'Already published, so it cannot be deleted. Use Archive instead.')}>{tr('ลบ', 'Delete')}</button>
+                    : <button onClick={() => remove(r)}>{tr('ลบ', 'Delete')}</button>}
+                  {!r.archived && r.kind === 'workflow' && r.published_version && <button aria-expanded={copying === r.key} onClick={() => setCopying(copying === r.key ? null : r.key)}>{tr('ใช้เป็นต้นแบบ', 'Use as template')}</button>}
                 </td>
               </tr>,
               shown === id && <tr key={`${id}:h`}><td colSpan={6}><History row={r} onError={setMsg} /></td></tr>,
@@ -245,7 +275,7 @@ function ArtifactList() {
           })}
         </tbody>
       </table>
-      {rows.length === 0 && <p className="muted">{tr('ยังไม่มี Workflow หรือหน้าจอ เริ่มสร้างได้จากด้านล่าง', 'No workflows or screens yet. Start creating below.')}</p>}
+      {visible.length === 0 && <p className="muted">{tr('ยังไม่มี Workflow หรือหน้าจอ เริ่มสร้างได้จากด้านล่าง', 'No workflows or screens yet. Start creating below.')}</p>}
       <h3>{tr('สร้าง Workflow ใหม่', 'Create a new workflow')}</h3>
       <div className="row">
         <input aria-label={tr('ชื่อ Workflow', 'Workflow name')} placeholder={tr('ชื่อ', 'Name')} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />

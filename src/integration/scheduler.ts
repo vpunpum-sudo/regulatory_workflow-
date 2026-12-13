@@ -95,8 +95,8 @@ export class Scheduler {
         if (r.spec.action === 'start') {
           const rel = await this.db.query<{ runtime_definition_id: string }>(
             `SELECT r.runtime_definition_id FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
-              WHERE a.kind = 'workflow' AND a.key = $1 ORDER BY r.release_no DESC LIMIT 1`, [r.spec.workflow]);
-          if (!rel.rowCount) throw new Error(`workflow "${r.spec.workflow}" has no release`);
+              WHERE a.kind = 'workflow' AND a.archived_at IS NULL AND a.key = $1 ORDER BY r.release_no DESC LIMIT 1`, [r.spec.workflow]);
+          if (!rel.rowCount) throw new Error(`workflow "${r.spec.workflow}" has no release, or it is archived`);
           const inst = await this.backend.start(rel.rows[0]!.runtime_definition_id, input, `schedule:${r.key}`, {
             idempotencyKey: `schedule:${r.key}:${r.next_run_at.toISOString()}`,
           });
