@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ScreenRenderer, checkForm, formatDate, formatDateTime, fromThaiLocal, rowMatches, toThaiLocal } from '../../src/ui/renderer.js';
+import { ScreenRenderer, checkForm, formatDate, chartBars, formatDateTime, fromThaiLocal, rowMatches, toThaiLocal } from '../../src/ui/renderer.js';
 import { ComponentRegistry } from '../../src/ui/registry.js';
 import { applySubmission, project, validateScreen } from '../../src/ui/screen.js';
 import { rebuildSchema, type ScreenBody } from '../../src/ui/designer.js';
@@ -106,4 +106,21 @@ test('table search: every word must match some column; the value keeps every row
   assert.match(html, /type="search"[^>]*placeholder="ค้นหาในตาราง"/);
   assert.ok(html.includes(`name="q.items" value="${JSON.stringify(rows).replace(/"/g, '&quot;')}"`), 'the hidden value keeps every row');
   assert.doesNotMatch(renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(screen, 'team_a', {}), registry })), /type="search"/);
+});
+
+test('bar chart: shows a table that is on screen, grouped and summed, and is never written', () => {
+  assert.deepEqual(chartBars([{ name: 'สาย', price: 1000 }, { name: 'ตู้', price: 500 }, { name: 'สาย', price: 200 }, { name: 'x', price: 'n/a' }], 'name', 'price'),
+    [{ label: 'สาย', total: 1200 }, { label: 'ตู้', total: 500 }]);
+  const chart = { path: 'q.items_chart', component: 'core.chart', label: { th: 'ราคาตามรายการ' }, config: { source: 'q.items', category: 'name', value: 'price', unit: 'บาท' }, access: { team_a: 'read', team_b: 'read', team_c: 'read' } as Record<string, 'read'>, layout: d };
+  const b: ScreenBody = { ...body, fields: [...body.fields, chart] };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_q', version: 3 };
+  validateScreen(s, registry);
+  const data = { q: { items: [{ name: 'สาย', price: 1000 }, { name: 'ตู้', price: 500 }] } };
+  const html = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_b', data), registry }));
+  assert.match(html, /role="img" aria-label="ราคาตามรายการ: สาย 1,000 บาท, ตู้ 500 บาท"/);
+  // team_c may see the chart field but not the table: the chart gets no rows.
+  assert.equal(project(s, 'team_c', data).fields.find((f) => f.path === 'q.items_chart')?.value, undefined);
+  assert.ok(!JSON.stringify(project(s, 'team_c', data)).includes('สาย'));
+  const r = applySubmission(s, 'team_a', {}, { q: { items_chart: [] } });
+  assert.deepEqual(r.errors.filter((e) => e.path === 'q.items_chart').map((e) => e.code), ['forbidden']);
 });
