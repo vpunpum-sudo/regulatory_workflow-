@@ -248,6 +248,8 @@ try {
   // ------------------------------------------------ team A starts the work in the inbox
   {
     const { ctx, page } = await signIn('alice');
+    // The inbox lists workflows to start behind its 'New work item' button.
+    { const nw = page.getByRole('button', { name: '+ สร้างงานใหม่' }); if ((await nw.getAttribute('aria-expanded')) !== 'true') await nw.click(); }
     await page.getByRole('button', { name: '+ Scenario C (Phase 4): ติดตั้งสายพร้อมสำรวจ' }).click();
     await item(page, 'a_request').first().waitFor();
     await openTask(page, 'a_request');

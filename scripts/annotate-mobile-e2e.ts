@@ -87,6 +87,8 @@ try {
 
   // ------------------------------------------------ AT-36: the request on a phone
   let ctx = await signIn('alice', phone);
+  // The inbox lists workflows to start behind its 'New work item' button.
+  { const nw = page.getByRole('button', { name: '+ สร้างงานใหม่' }); if ((await nw.getAttribute('aria-expanded')) !== 'true') await nw.click(); }
   await page.getByRole('button', { name: `+ ${NAME}` }).click();
   await item(WF, 'a_request').first().click();
   await page.getByRole('button', { name: 'รับงาน' }).click();
@@ -110,6 +112,8 @@ try {
   step('AT-36: alice filled and sent Scenario A\'s request on a Pixel 7, with a PDF; nothing wider than the screen');
 
   // A screen with a map: the phone says it needs a tablet or a computer.
+  // The inbox lists workflows to start behind its 'New work item' button.
+  { const nw = page.getByRole('button', { name: '+ สร้างงานใหม่' }); if ((await nw.getAttribute('aria-expanded')) !== 'true') await nw.click(); }
   await page.getByRole('button', { name: '+ งานติดตั้งสาย (Scenario C)' }).click();
   await item('engineering', 'a_request').first().click();
   await page.getByText('ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น').first().waitFor();
