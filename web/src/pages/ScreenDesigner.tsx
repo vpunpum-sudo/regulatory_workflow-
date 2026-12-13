@@ -4,7 +4,7 @@ import { api, ApiError } from '../api';
 import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
 import { ComponentRegistry, type ComponentManifest } from '../../../src/ui/registry';
 import { project } from '../../../src/ui/screen';
-import { moveField, newField, rebuildSchema, renameField, type ScreenBody } from '../../../src/ui/designer';
+import { fromTemplate, moveField, newField, rebuildSchema, renameField, type ScreenBody } from '../../../src/ui/designer';
 import type { Device, FieldAccess, FieldDef } from '../../../src/ui/types';
 
 /**
@@ -30,6 +30,8 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   const [teams, setTeams] = useState<string[]>([]);
   const [dictionary, setDictionary] = useState<DictEntry[]>([]);
   const [datasets, setDatasets] = useState<{ key: string; name: string }[]>([]);
+  const [screens, setScreens] = useState<Array<{ key: string; name: string; latest: { id: string; version: number } | null }>>([]);
+  const [template, setTemplate] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [role, setRole] = useState<string>(ALL);
   const [device, setDevice] = useState<Device>('desktop');
@@ -68,6 +70,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     api<ExternalField[]>('GET', '/api/screen-fields').then(setAvailable).catch(() => setAvailable([]));
     api<DictEntry[]>('GET', '/api/data/fields').then(setDictionary).catch(() => setDictionary([]));
     api<{ key: string; name: string }[]>('GET', '/api/data/datasets').then(setDatasets).catch(() => setDatasets([]));
+    api<Array<{ key: string; name: string; latest: { id: string; version: number } | null }>>('GET', '/api/artifacts?kind=screen').then(setScreens).catch(() => setScreens([]));
     api<ComponentManifest[]>('GET', '/api/components').then((list) => {
       for (const m of list) if (!registry.get(m.key)) registry.register(m);
       setPaletteSize(registry.palette().length);
@@ -131,6 +134,17 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     change({ ...body, fields: [...body.fields, f] });
     setSelected(f.path);
   };
+  // Template (FR-UI-10): copy the fields another screen writes into this screen, as a whole screen or a section.
+  const useTemplate = () => run('ใส่ช่องจากแบบหน้าจอแล้ว', async () => {
+    const src = screens.find((x) => x.key === template)?.latest;
+    if (!src) throw new Error('เลือกแบบหน้าจอก่อน');
+    const source = await api<Version>('GET', `/api/versions/${src.id}`);
+    const r = fromTemplate(body, source.body, ownerRoles.length ? [...new Set(ownerRoles)] : []);
+    if (!r.added.length) throw new Error(r.skipped.length ? 'ช่องในแบบนี้มีอยู่ในหน้าจอแล้วทั้งหมด' : 'แบบนี้ไม่มีช่องของตัวเอง');
+    change(r.body);
+    setSelected(r.added[0]!);
+    if (r.skipped.length) setTimeout(() => setMsg({ text: `ใส่ ${r.added.length} ช่อง · ข้าม ${r.skipped.length} ช่องที่ชื่อซ้ำ: ${r.skipped.join(', ')}` }), 0);
+  });
   const addExternal = (x: ExternalField) => {
     if (body.fields.some((f) => f.path === x.path)) return;
     setExternal((e) => ({ ...e, [x.path]: x.schema }));
@@ -168,6 +182,12 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
               + {c.name.th}{c.compatibility.devices.includes('mobile') ? '' : ' (ไม่รองรับมือถือ)'}
             </button>
           ))}
+          <h4>แบบหน้าจอ (Template)</h4>
+          <select aria-label="แบบหน้าจอ" disabled={!editable} value={template} onChange={(e) => setTemplate(e.target.value)}>
+            <option value="">— เลือกหน้าจอ —</option>
+            {screens.filter((x) => x.key !== v.key && x.latest).map((x) => <option key={x.key} value={x.key}>{x.name} ({x.key})</option>)}
+          </select>
+          <button disabled={!editable || !template} className="small" onClick={useTemplate} title="คัดลอกช่องของหน้าจอนั้นมาไว้ที่ขั้นตอนนี้ แก้ต่อได้">+ ใส่ช่องจากแบบนี้</button>
           <h4>ข้อมูลจากขั้นตอนก่อนหน้า</h4>
           {unused.length === 0 && <p className="muted small">ไม่มี</p>}
           {unused.map((x) => (

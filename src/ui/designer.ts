@@ -175,3 +175,46 @@ export function screenForNode<T extends ScreenBody>(screen: T, nodeId: string): 
     })),
   };
 }
+
+/** Moves `{ var: "from.x" }` paths in a JSON Logic expression to `{ var: "to.x" }`. */
+function rebaseVars(e: unknown, from: string, to: string): unknown {
+  if (Array.isArray(e)) return e.map((x) => rebaseVars(x, from, to));
+  if (!e || typeof e !== 'object') return e;
+  return Object.fromEntries(Object.entries(e).map(([k, v]) => {
+    if (k === 'var') {
+      const move = (p: unknown) => (typeof p === 'string' && (p === from || p.startsWith(`${from}.`)) ? `${to}${p.slice(from.length)}` : p);
+      return [k, Array.isArray(v) ? [move(v[0]), ...v.slice(1)] : move(v)];
+    }
+    return [k, rebaseVars(v, from, to)];
+  }));
+}
+
+/**
+ * Screen / section template (FR-UI-10): copies the own fields of another screen into this one.
+ * Paths, conditions and computed expressions move from the source step to this step; access is
+ * reset to edit for `roles` (the teams of this screen), since teams differ between workflows.
+ * Fields of earlier steps are not copied (they depend on the source workflow), nor fields whose
+ * path is already taken here.
+ */
+export function fromTemplate(target: ScreenBody, source: ScreenBody, roles: string[]): { body: ScreenBody; added: string[]; skipped: string[] } {
+  const added: string[] = [];
+  const skipped: string[] = [];
+  const fields = [...target.fields];
+  const clash = (p: string) => fields.some((f) => f.path === p || f.path.startsWith(`${p}.`) || p.startsWith(`${f.path}.`));
+  for (const f of source.fields) {
+    if (!isOwn(source.nodeId, f.path)) continue;
+    const path = `${target.nodeId}${f.path.slice(source.nodeId.length)}`;
+    if (clash(path)) { skipped.push(path); continue; }
+    const move = <T>(x: T): T => rebaseVars(x, source.nodeId, target.nodeId) as T;
+    fields.push({
+      ...f,
+      path,
+      ...(f.config ? { config: move(f.config) } : {}),
+      ...(f.visibleWhen !== undefined ? { visibleWhen: move(f.visibleWhen) } : {}),
+      ...(typeof f.required === 'object' ? { required: move(f.required) } : {}),
+      access: Object.fromEntries(roles.map((r) => [r, f.component === 'core.computed' ? 'read' as const : 'edit' as const])),
+    });
+    added.push(path);
+  }
+  return { body: { ...target, fields }, added, skipped };
+}

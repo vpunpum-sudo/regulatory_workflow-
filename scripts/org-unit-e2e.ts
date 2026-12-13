@@ -122,6 +122,8 @@ try {
 
   // Work in the north unit.
   ctx = await signIn('nina');
+  // The inbox lists workflows to start behind its 'New work item' button.
+  { const nw = page.getByRole('button', { name: '+ สร้างงานใหม่' }); if ((await nw.getAttribute('aria-expanded')) !== 'true') await nw.click(); }
   const startBtn = page.getByRole('button', { name: `+ ${NAME}` });
   await startBtn.waitFor();
   expect(!(await page.getByRole('button', { name: /^\+ งานติดตั้ง$/ }).count()), 'nina must not see the engineering workflow');
