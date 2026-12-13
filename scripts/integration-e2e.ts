@@ -68,6 +68,8 @@ async function signIn(username: string) {
   await page.fill('#password', 'dev-only-password');
   await page.click('#kc-login');
   await page.waitForURL(/#\/(inbox|overview)/);
+  // The landing page is the overview; these scripts start from the inbox.
+  if (!page.url().includes('#/inbox')) await page.goto(page.url().replace(/#.*$/, '#/inbox'));
   await page.getByRole('link', { name: 'การเชื่อมต่อ' }).click();
   await page.getByRole('heading', { name: 'การเชื่อมต่อระบบภายนอก' }).waitFor();
   current = page;

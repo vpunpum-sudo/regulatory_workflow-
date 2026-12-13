@@ -52,6 +52,8 @@ try {
   await page.fill('#password', 'dev-only-password');
   await page.click('#kc-login');
   await page.waitForURL(/#\/(inbox|overview)/);
+  // The landing page is the overview; these scripts start from the inbox.
+  if (!page.url().includes('#/inbox')) await page.goto(page.url().replace(/#.*$/, '#/inbox'));
   await page.getByRole('link', { name: 'สิทธิ์ผู้ใช้' }).click();
   await page.getByRole('heading', { name: /ทีม/ }).waitFor();
 
