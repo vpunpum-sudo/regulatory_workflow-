@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'oidc-client-ts';
 import { api, ApiError } from './api';
-import { currentUser, supabaseMode, userManager } from './auth';
+import { currentUser, LANDING, supabaseMode, userManager } from './auth';
 import { Login } from './pages/Login';
 import { AccessAdmin } from './pages/AccessAdmin';
 import { Builder } from './pages/Builder';
@@ -28,9 +28,11 @@ const LABELS_EN: Record<keyof typeof LABELS, string> = {
 interface Me { username: string; roles: string[]; teams: string[] }
 
 function useHash(): string {
-  const [hash, setHash] = useState(window.location.hash || '#/inbox');
+  // A bare URL opens the overview; the address bar says so too, so reload and back button agree.
+  if (!window.location.hash || window.location.hash === '#' || window.location.hash === '#/') window.history.replaceState({}, '', `/${LANDING}`);
+  const [hash, setHash] = useState(window.location.hash || LANDING);
   useEffect(() => {
-    const on = () => setHash(window.location.hash || '#/inbox');
+    const on = () => setHash(window.location.hash || LANDING);
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
@@ -44,7 +46,7 @@ export function App() {
   const [denied, setDenied] = useState(false);
   const hash = useHash();
   const [locale, setLocale] = useLocale();
-  const page = hash.split('/')[1] || 'inbox';
+  const page = hash.split('/')[1] || 'overview';
   const counts = useNavCounts(page, { enabled: !!me, reviews: !!me && (me.roles.includes('change_approver') || me.roles.includes('platform_admin')) });
 
   useEffect(() => {
