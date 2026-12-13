@@ -63,11 +63,12 @@
 | 4 | วันที่ พ.ศ., Radio, ตาราง, ช่องคำนวณ, Validation ฝั่ง Client, ไทย/EN | #20 | `04-basic-components.md` |
 | 5 | Component manifest ครบ + Contract tests | #21 | `05-component-contract.md` |
 | 6 | Gate: หน้าจอ A/B/C จาก Designer | PR นี้ | เอกสารนี้ |
+| 7 | ไทย/EN ทั้งระบบ (ทุกหน้า) | #70, #73, #75, #78, #79, #80 | `12-i18n.md` |
 
 ## 4. ยังไม่ได้ทำ / ข้อจำกัด
 | เรื่อง | ผลกระทบ | เสนอทำเมื่อ |
 |---|---|---|
-| Annotation / วาดบนรูปและ PDF (Catalog MVP) | ยังวาดบนเอกสารไม่ได้ | คู่ขนาน Phase 4 |
+| ~~Annotation / วาดบนรูปและ PDF (Catalog MVP)~~ | ทำแล้วใน Phase 6 รายการ 1e (AT-35) | — |
 | Document Versioning | ทำแล้ว 13 ธ.ค. 2569: `docs/phase3/11-file-versions.md` (Date & Time ทำแล้ว 13 ธ.ค. 2569: `docs/phase3/07-datetime.md`; Search & Filter: `08-table-search.md`; Template หน้าจอ: `09-screen-template.md`; Chart: `10-chart.md`) | คู่ขนาน Phase 4 |
 | ~~เงื่อนไขการแสดงช่องแบบ Live บนฟอร์ม~~ | ทำแล้ว 13 ธ.ค. 2569 (`docs/phase3/06-live-conditions.md`) | — |
 | Bundle แยก + Integrity hash, iframe sandbox ของ Component ภายนอก | Component ทั้งหมดยังเป็น First-party | ระดับ FULL (D15) |
