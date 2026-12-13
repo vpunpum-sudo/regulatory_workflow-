@@ -20,6 +20,8 @@ export const screenCss = `
 @container (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell { grid-column: var(--t-col) / span var(--t-span); } }
 @container (min-width: ${BREAKPOINTS.desktop}px) { .wf-cell { grid-column: var(--d-col) / span var(--d-span); } }
 .wf-cell[hidden] { display: none; }
+.wf-table-search { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.wf-table-search input { flex: 1; max-width: 320px; }
 .wf-cell label { font-size: 14px; color: #333; }
 .wf-cell .req { color: #b00020; }
 .wf-cell input, .wf-cell select, .wf-cell textarea { font: inherit; padding: 6px 8px; border: 1px solid #999; border-radius: 4px; }
@@ -152,8 +154,8 @@ const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null
 export const labelOf = (l: { th: string; en?: string }, locale: Locale) => (locale === 'en' && l.en ? l.en : l.th);
 
 const TEXT = {
-  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
-  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
+  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
+  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
 };
 
 /** Thailand has one offset all year (no daylight saving), so local Thai time is UTC+7. */
@@ -191,6 +193,14 @@ export function formatDate(iso: unknown, calendar: unknown = 'buddhist', locale:
 type Option = { value: string; label: string };
 type Column = { key: string; label: string; type?: 'text' | 'number'; min?: number; max?: number };
 
+/** Table search: every word must appear in some column of the row (case and spacing ignored). */
+export function rowMatches(row: Record<string, unknown>, columns: Array<{ key: string }>, query: string): boolean {
+  const words = query.toLocaleLowerCase('th').split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = columns.map((c) => (row[c.key] === undefined || row[c.key] === null ? '' : String(row[c.key]))).join(' ').toLocaleLowerCase('th');
+  return words.every((w) => text.includes(w));
+}
+
 function TableControl({ f }: { f: Field }) {
   const { locale } = useContext(Ctx);
   const t = TEXT[locale];
@@ -198,6 +208,9 @@ function TableControl({ f }: { f: Field }) {
   const max = typeof f.config.maxRows === 'number' ? f.config.maxRows : 500;
   const [rows, setRows] = useState<Array<Record<string, unknown>>>(Array.isArray(f.value) ? (f.value as Array<Record<string, unknown>>) : []);
   const edit = f.mode === 'edit';
+  const [query, setQuery] = useState('');
+  // Search only narrows what is on screen; the field's value is always every row.
+  const visible = rows.map((r, i) => [r, i] as const).filter(([r]) => !f.config.searchable || rowMatches(r, cols, query));
   const set = (i: number, c: Column, raw: string) => setRows((r) => r.map((row, j) => {
     if (j !== i) return row;
     const next = { ...row };
@@ -208,10 +221,17 @@ function TableControl({ f }: { f: Field }) {
   return (
     <div className="wf-table" id={`f-${f.path}`} data-path={f.path}>
       {edit && <input type="hidden" name={f.path} data-kind="json" value={JSON.stringify(rows)} />}
+      {f.config.searchable === true && (
+        <div className="wf-table-search">
+          <input type="search" aria-label={`${t.search}: ${labelOf(f.label, locale)}`} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); /* searching never sends the form */ }} />
+          {query.trim() !== '' && <span className="na" role="status">{t.shown(visible.length, rows.length)}</span>}
+        </div>
+      )}
       <table>
         <thead><tr><th>#</th>{cols.map((c) => <th key={c.key}>{c.label}</th>)}{edit && <th />}</tr></thead>
         <tbody>
-          {rows.map((r, i) => (
+          {visible.map(([r, i]) => (
             <tr key={i}>
               <td>{i + 1}</td>
               {cols.map((c) => (
@@ -225,6 +245,7 @@ function TableControl({ f }: { f: Field }) {
             </tr>
           ))}
           {!rows.length && <tr><td colSpan={cols.length + 2} className="na">{t.noRows}</td></tr>}
+          {rows.length > 0 && !visible.length && <tr><td colSpan={cols.length + 2} className="na">{t.noMatch}</td></tr>}
         </tbody>
       </table>
       {edit && <button type="button" className="wf-link" disabled={rows.length >= max} onClick={() => setRows((x) => [...x, {}])}>{t.addRow}</button>}
