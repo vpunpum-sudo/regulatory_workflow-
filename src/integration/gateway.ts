@@ -8,11 +8,13 @@
  * A service step uses it with handler `integration:<connector>.<operation>`. The worker retries
  * timeouts, network errors, 429 and 5xx; other failures are final (an incident).
  */
+import { randomUUID } from 'node:crypto';
 import { run } from '../data/expression.js';
 import { buildInput, getPath } from '../data/mapping.js';
 import type { Db } from '../db/pool.js';
 import type { HandlerContext, ServiceHandler } from '../runtime/backend.js';
 import type { ConnectorConfig, Fixture, Operation } from './config.js';
+import { sign } from './inbound.js';
 import type { Keyring } from './secrets.js';
 
 export class IntegrationError extends Error {
@@ -182,11 +184,15 @@ export class IntegrationGateway {
     return this.keyring.decrypt(name, { kekId: r.kek_id, wrappedDek: r.wrapped_dek, ciphertext: r.ciphertext });
   }
 
-  private async authHeaders(key: string, c: ConnectorConfig, secrets: string[], signal: AbortSignal): Promise<Record<string, string>> {
+  private async authHeaders(key: string, c: ConnectorConfig, secrets: string[], signal: AbortSignal, bodyText: string, deliveryId?: string): Promise<Record<string, string>> {
     const a = c.auth;
     if (a.type === 'none') return {};
     const value = await this.secret(a.secret);
     secrets.push(value);
+    if (a.type === 'hmac') {
+      const ts = String(Math.floor(this.now() / 1000));
+      return { 'x-timestamp': ts, 'x-signature': sign(value, ts, bodyText), 'x-delivery-id': deliveryId ?? randomUUID() };
+    }
     if (a.type === 'api_key') return { [a.header ?? 'X-API-Key']: value };
     if (a.type === 'basic') {
       const b64 = Buffer.from(value).toString('base64');
@@ -219,16 +225,17 @@ export class IntegrationGateway {
     await this.allowed(req.url);
     const timeoutMs = op.timeoutMs ?? c.timeoutMs ?? 10_000;
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(ctx.signal ? [ctx.signal] : [])]);
+    const bodyText = req.body === undefined ? '' : JSON.stringify(req.body);
     const headers: Record<string, string> = {
       accept: 'application/json',
       ...op.headers,
-      ...(await this.authHeaders(key, c, secrets, signal)),
+      ...(await this.authHeaders(key, c, secrets, signal, bodyText, ctx.idempotencyKey)),
       ...(ctx.idempotencyKey ? { 'idempotency-key': ctx.idempotencyKey } : {}),
       ...(req.body !== undefined ? { 'content-type': 'application/json' } : {}),
     };
     let res: Response;
     try {
-      res = await this.fetch(req.url, { method: op.method, headers, redirect: 'manual', signal, body: req.body === undefined ? undefined : JSON.stringify(req.body) });
+      res = await this.fetch(req.url, { method: op.method, headers, redirect: 'manual', signal, body: req.body === undefined ? undefined : bodyText });
     } catch (err) {
       const name = (err as Error).name;
       throw new IntegrationError(name === 'TimeoutError' || name === 'AbortError' ? `${key}: timed out after ${timeoutMs} ms` : `${key}: ${(err as Error).message}`, true);

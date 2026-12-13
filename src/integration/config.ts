@@ -11,6 +11,8 @@ export type Auth =
   | { type: 'none' }
   | { type: 'api_key'; secret: string; header?: string }
   | { type: 'basic'; secret: string }
+  /** Outbound signed webhook (FR-INT-02): x-signature = HMAC-SHA256(secret, `<x-timestamp>.<body>`), same scheme as inbound webhooks. */
+  | { type: 'hmac'; secret: string }
   | { type: 'oauth2_cc'; secret: string; tokenUrl: string; clientId: string; scope?: string };
 
 export interface Operation {
@@ -75,7 +77,7 @@ const schema = {
       type: 'object',
       required: ['type'],
       properties: {
-        type: { enum: ['none', 'api_key', 'basic', 'oauth2_cc'] },
+        type: { enum: ['none', 'api_key', 'basic', 'oauth2_cc', 'hmac'] },
         secret: { type: 'string', pattern: KEY },
         header: { type: 'string', pattern: '^[A-Za-z0-9-]{1,64}$' },
         tokenUrl: { type: 'string', maxLength: 500 },
@@ -184,7 +186,7 @@ export function connectorProblems(config: unknown): string[] {
       if (op[part]) problems.push(...mappingProblems(`operation "${k}" ${part}`, op[part], { sources: null, input: true }));
     }
     for (const h of Object.keys(op.headers ?? {})) {
-      if (/^(authorization|cookie|x-api-key)$/i.test(h)) problems.push(`operation "${k}": header "${h}" must come from auth, not be written in the config`);
+      if (/^(authorization|cookie|x-api-key|x-signature|x-timestamp|x-delivery-id)$/i.test(h)) problems.push(`operation "${k}": header "${h}" must come from auth, not be written in the config`);
     }
   }
   for (const [k, ev] of Object.entries(c.inbound?.events ?? {})) {

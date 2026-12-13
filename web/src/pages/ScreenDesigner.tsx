@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiPanel } from './AiPanel';
+import { useT } from '../locale';
 import { api, ApiError } from '../api';
 import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
 import { ComponentRegistry, type ComponentManifest } from '../../../src/ui/registry';
@@ -19,10 +20,11 @@ interface ExternalField { screen: string; path: string; component: string; label
 // Core components ship with the app; published extension components (Scenario E) are added from the API.
 const registry = new ComponentRegistry();
 const DEVICE_WIDTH: Record<Device, number> = { desktop: 1240, tablet: 820, mobile: 380 };
-const DEVICE_TH: Record<Device, string> = { desktop: 'คอมพิวเตอร์', tablet: 'แท็บเล็ต', mobile: 'มือถือ' };
+const DEVICE: Record<Device, [string, string]> = { desktop: ['คอมพิวเตอร์', 'Desktop'], tablet: ['แท็บเล็ต', 'Tablet'], mobile: ['มือถือ', 'Mobile'] };
 const ALL = '*';
 
 export function ScreenDesigner({ versionId }: { versionId: string }) {
+  const tr = useT();
   const [v, setV] = useState<Version | null>(null);
   const [body, setBody] = useState<ScreenBody | null>(null);
   const [external, setExternal] = useState<Record<string, Record<string, unknown>>>({});
@@ -110,26 +112,26 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
 
   const run = async (label: string, fn: () => Promise<unknown>) => {
     try { setMsg(null); await fn(); setMsg({ text: label }); }
-    catch (e) { setMsg({ text: e instanceof ApiError && e.status === 409 ? `${e.message} — โหลดใหม่เพื่อดูฉบับล่าสุด` : (e as Error).message, error: true }); }
+    catch (e) { setMsg({ text: e instanceof ApiError && e.status === 409 ? tr(`${e.message} — โหลดใหม่เพื่อดูฉบับล่าสุด`, `${e.message} — reload to see the latest version`) : (e as Error).message, error: true }); }
   };
-  const save = () => run('บันทึกแล้ว', async () => {
+  const save = () => run(tr('บันทึกแล้ว', 'Saved'), async () => {
     const saved = await api<Version>('PUT', `/api/versions/${versionId}`, { body, rowVersion: v!.rowVersion });
     setV({ ...v!, rowVersion: saved.rowVersion, body: body! });
     setDirty(false);
   });
-  const validate = () => run('ตรวจแล้ว', async () => {
+  const validate = () => run(tr('ตรวจแล้ว', 'Validated'), async () => {
     if (dirty) await save();
     setProblems((await api('POST', `/api/versions/${versionId}/validate`)).problems);
   });
-  const submit = () => run('ส่งขออนุมัติแล้ว', async () => {
-    if (dirty) throw new Error('บันทึกก่อนส่ง');
-    const title = window.prompt('ชื่อคำขอเปลี่ยนแปลง', `หน้าจอ ${v!.key} v${v!.version}`);
-    if (!title) throw new Error('ยกเลิกการส่ง');
+  const submit = () => run(tr('ส่งขออนุมัติแล้ว', 'Submitted for approval'), async () => {
+    if (dirty) throw new Error(tr('บันทึกก่อนส่ง', 'Save before submitting'));
+    const title = window.prompt(tr('ชื่อคำขอเปลี่ยนแปลง', 'Title of the change request'), tr(`หน้าจอ ${v!.key} v${v!.version}`, `Screen ${v!.key} v${v!.version}`));
+    if (!title) throw new Error(tr('ยกเลิกการส่ง', 'Submission cancelled'));
     await api('POST', `/api/versions/${versionId}/submit`, { title });
     await load();
   });
 
-  if (!v || !body) return <p className="pad">{msg?.text ?? 'กำลังโหลด…'}</p>;
+  if (!v || !body) return <p className="pad">{msg?.text ?? tr('กำลังโหลด…', 'Loading…')}</p>;
 
   const addComponent = (key: string, name: string) => {
     const f = newField(body, key, name, ownerRoles.length ? [...new Set(ownerRoles)] : []);
@@ -137,15 +139,15 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     setSelected(f.path);
   };
   // Template (FR-UI-10): copy the fields another screen writes into this screen, as a whole screen or a section.
-  const useTemplate = () => run('ใส่ช่องจากแบบหน้าจอแล้ว', async () => {
+  const useTemplate = () => run(tr('ใส่ช่องจากแบบหน้าจอแล้ว', 'Fields added from the template'), async () => {
     const src = screens.find((x) => x.key === template)?.latest;
-    if (!src) throw new Error('เลือกแบบหน้าจอก่อน');
+    if (!src) throw new Error(tr('เลือกแบบหน้าจอก่อน', 'Select a screen template first'));
     const source = await api<Version>('GET', `/api/versions/${src.id}`);
     const r = fromTemplate(body, source.body, ownerRoles.length ? [...new Set(ownerRoles)] : []);
-    if (!r.added.length) throw new Error(r.skipped.length ? 'ช่องในแบบนี้มีอยู่ในหน้าจอแล้วทั้งหมด' : 'แบบนี้ไม่มีช่องของตัวเอง');
+    if (!r.added.length) throw new Error(r.skipped.length ? tr('ช่องในแบบนี้มีอยู่ในหน้าจอแล้วทั้งหมด', 'All fields of this template are already on the screen') : tr('แบบนี้ไม่มีช่องของตัวเอง', 'This template has no fields of its own'));
     change(r.body);
     setSelected(r.added[0]!);
-    if (r.skipped.length) setTimeout(() => setMsg({ text: `ใส่ ${r.added.length} ช่อง · ข้าม ${r.skipped.length} ช่องที่ชื่อซ้ำ: ${r.skipped.join(', ')}` }), 0);
+    if (r.skipped.length) setTimeout(() => setMsg({ text: tr(`ใส่ ${r.added.length} ช่อง · ข้าม ${r.skipped.length} ช่องที่ชื่อซ้ำ: ${r.skipped.join(', ')}`, `Added ${r.added.length} field(s) · skipped ${r.skipped.length} with duplicate names: ${r.skipped.join(', ')}`) }), 0);
   });
   const addExternal = (x: ExternalField) => {
     if (body.fields.some((f) => f.path === x.path)) return;
@@ -164,34 +166,34 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   return (
     <div className="designer">
       <div className="toolbar">
-        <a href="#/builder">← รายการ</a>
-        <strong>หน้าจอ {v.key} v{v.version}</strong>
+        <a href="#/builder">{tr('← รายการ', '← List')}</a>
+        <strong>{tr('หน้าจอ', 'Screen')} {v.key} v{v.version}</strong>
         <span className={`badge ${v.status}`}>{v.status}</span>
-        <span className="muted" title="หน้าจอนี้ใช้ได้กับหลายขั้นตอน ช่องที่กรอกจะถูกเก็บเป็นข้อมูลของขั้นตอนที่ใช้หน้าจอ">ขั้นตอนต้นแบบ: {body.nodeId ? <code>{body.nodeId}</code> : 'ไม่ระบุ'} · ใช้ได้กับหลายขั้นตอน</span>
-        {v.lock && v.lock.username !== me && <span className="badge warn">{v.lock.username} กำลังแก้ไข (อ่านอย่างเดียว)</span>}
+        <span className="muted" title={tr('หน้าจอนี้ใช้ได้กับหลายขั้นตอน ช่องที่กรอกจะถูกเก็บเป็นข้อมูลของขั้นตอนที่ใช้หน้าจอ', 'This screen can serve several steps. Entered values are stored as data of the step that uses the screen.')}>{tr('ขั้นตอนต้นแบบ', 'Template step')}: {body.nodeId ? <code>{body.nodeId}</code> : tr('ไม่ระบุ', 'not set')} · {tr('ใช้ได้กับหลายขั้นตอน', 'serves several steps')}</span>
+        {v.lock && v.lock.username !== me && <span className="badge warn">{v.lock.username} {tr('กำลังแก้ไข (อ่านอย่างเดียว)', 'is editing (read only)')}</span>}
         <span className="spacer" />
-        {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}
-        <button onClick={validate}>ตรวจความถูกต้อง</button>
-        <button aria-pressed={aiOpen} onClick={() => setAiOpen(!aiOpen)}>ผู้ช่วย AI</button>
-        {editable && <button className="primary" onClick={submit}>ส่งขออนุมัติ</button>}
+        {editable && <button onClick={save} disabled={!dirty}>{tr('บันทึก', 'Save')}{dirty ? ' *' : ''}</button>}
+        <button onClick={validate}>{tr('ตรวจความถูกต้อง', 'Validate')}</button>
+        <button aria-pressed={aiOpen} onClick={() => setAiOpen(!aiOpen)}>{tr('ผู้ช่วย AI', 'AI assistant')}</button>
+        {editable && <button className="primary" onClick={submit}>{tr('ส่งขออนุมัติ', 'Submit for approval')}</button>}
       </div>
       {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
       <div className="designer-area">
         <aside className="palette">
           <h4>Component</h4>
           {registry.palette().map((c) => (
-            <button key={c.key} disabled={!editable} onClick={() => addComponent(c.key, c.name.th)} title={c.compatibility.devices.includes('mobile') ? '' : 'ไม่รองรับมือถือ'}>
-              + {c.name.th}{c.compatibility.devices.includes('mobile') ? '' : ' (ไม่รองรับมือถือ)'}
+            <button key={c.key} disabled={!editable} onClick={() => addComponent(c.key, c.name.th)} title={c.compatibility.devices.includes('mobile') ? '' : tr('ไม่รองรับมือถือ', 'Not supported on mobile')}>
+              + {c.name.th}{c.compatibility.devices.includes('mobile') ? '' : tr(' (ไม่รองรับมือถือ)', ' (no mobile)')}
             </button>
           ))}
-          <h4>แบบหน้าจอ (Template)</h4>
-          <select aria-label="แบบหน้าจอ" disabled={!editable} value={template} onChange={(e) => setTemplate(e.target.value)}>
-            <option value="">— เลือกหน้าจอ —</option>
+          <h4>{tr('แบบหน้าจอ (Template)', 'Screen template')}</h4>
+          <select aria-label={tr('แบบหน้าจอ', 'Screen template')} disabled={!editable} value={template} onChange={(e) => setTemplate(e.target.value)}>
+            <option value="">{tr('— เลือกหน้าจอ —', '— Select a screen —')}</option>
             {screens.filter((x) => x.key !== v.key && x.latest).map((x) => <option key={x.key} value={x.key}>{x.name} ({x.key})</option>)}
           </select>
-          <button disabled={!editable || !template} className="small" onClick={useTemplate} title="คัดลอกช่องของหน้าจอนั้นมาไว้ที่ขั้นตอนนี้ แก้ต่อได้">+ ใส่ช่องจากแบบนี้</button>
-          <h4>ข้อมูลจากขั้นตอนก่อนหน้า</h4>
-          {unused.length === 0 && <p className="muted small">ไม่มี</p>}
+          <button disabled={!editable || !template} className="small" onClick={useTemplate} title={tr('คัดลอกช่องของหน้าจอนั้นมาไว้ที่ขั้นตอนนี้ แก้ต่อได้', 'Copy that screen\'s fields into this step. You can keep editing them.')}>{tr('+ ใส่ช่องจากแบบนี้', '+ Add fields from this template')}</button>
+          <h4>{tr('ข้อมูลจากขั้นตอนก่อนหน้า', 'Data from earlier steps')}</h4>
+          {unused.length === 0 && <p className="muted small">{tr('ไม่มี', 'None')}</p>}
           {unused.map((x) => (
             <button key={x.path} disabled={!editable} className="small" onClick={() => addExternal(x)} title={x.screen}>
               + {x.label.th} <span className="muted">({x.path})</span>
@@ -200,20 +202,20 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
         </aside>
         <main className="preview" ref={previewRef}>
           <div className="row">
-            <label>มุมมองของ <select value={role} onChange={(e) => setRole(e.target.value)}>
-              <option value={ALL}>ทุกช่อง (ออกแบบ)</option>
+            <label>{tr('มุมมองของ', 'View as')} <select value={role} onChange={(e) => setRole(e.target.value)}>
+              <option value={ALL}>{tr('ทุกช่อง (ออกแบบ)', 'All fields (design)')}</option>
               {roles.filter((r) => r !== ALL).map((r) => <option key={r} value={r}>{r}</option>)}
             </select></label>
             <span className="segmented">
-              {(Object.keys(DEVICE_WIDTH) as Device[]).map((d) => <button key={d} className={device === d ? 'active' : ''} onClick={() => setDevice(d)}>{DEVICE_TH[d]}</button>)}
+              {(Object.keys(DEVICE_WIDTH) as Device[]).map((d) => <button key={d} className={device === d ? 'active' : ''} onClick={() => setDevice(d)}>{tr(...DEVICE[d])}</button>)}
             </span>
           </div>
           <div className="frame" style={{ width: DEVICE_WIDTH[device], zoom: Math.min(1, avail / DEVICE_WIDTH[device]) }} data-device={device}>
-            {preview && preview.fields.length === 0 && <p className="muted pad">ยังไม่มีช่องที่บทบาทนี้เห็น — เพิ่ม Component จากด้านซ้าย</p>}
+            {preview && preview.fields.length === 0 && <p className="muted pad">{tr('ยังไม่มีช่องที่บทบาทนี้เห็น — เพิ่ม Component จากด้านซ้าย', 'No field is visible to this role yet. Add a component from the left.')}</p>}
             {preview && <ScreenRenderer projection={preview} registry={registry} onSelectField={setSelected} selectedPath={selected ?? undefined} />}
           </div>
           <details>
-            <summary>ข้อมูลตัวอย่างสำหรับ Preview (JSON)</summary>
+            <summary>{tr('ข้อมูลตัวอย่างสำหรับ Preview (JSON)', 'Sample data for the preview (JSON)')}</summary>
             <textarea rows={6} value={sample} onChange={(e) => setSample(e.target.value)} />
           </details>
         </main>
@@ -221,7 +223,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
           {field ? (
             <FieldPanel key={field.path} f={field} body={body} roles={roles} disabled={!editable} dictionary={dictionary} datasets={datasets}
               onPatch={patchField}
-              onRename={(name) => { const next = renameField(body, field.path, name); if (!next) { setMsg({ text: 'ชื่อช่องต้องเป็น a-z 0-9 _ และไม่ซ้ำ', error: true }); return; } change(next); setSelected(`${body.nodeId}.${name}`); }}
+              onRename={(name) => { const next = renameField(body, field.path, name); if (!next) { setMsg({ text: tr('ชื่อช่องต้องเป็น a-z 0-9 _ และไม่ซ้ำ', 'A field name may only use a-z 0-9 _ and must be unique'), error: true }); return; } change(next); setSelected(`${body.nodeId}.${name}`); }}
               onMove={(by) => change(moveField(body, field.path, by))}
               onDelete={() => { change({ ...body, fields: body.fields.filter((f) => f.path !== field.path) }); setSelected(null); }}
               onClose={() => setSelected(null)} />
@@ -230,7 +232,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
           )}
           {problems && (
             <div className={problems.length ? 'problems' : 'ok'}>
-              <h4>{problems.length ? `พบ ${problems.length} ปัญหา` : 'ไม่พบปัญหา'}</h4>
+              <h4>{problems.length ? tr(`พบ ${problems.length} ปัญหา`, `${problems.length} problem(s) found`) : tr('ไม่พบปัญหา', 'No problems found')}</h4>
               <ul>{problems.map((p) => <li key={p}>{p}</li>)}</ul>
             </div>
           )}
@@ -250,6 +252,7 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, o
   f: FieldDef; body: ScreenBody; roles: string[]; disabled: boolean; dictionary: DictEntry[]; datasets: { key: string; name: string }[];
   onPatch: (p: Partial<FieldDef>) => void; onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onDelete: () => void; onClose: () => void;
 }) {
+  const tr = useT();
   const own = f.path.startsWith(`${body.nodeId}.`);
   const [name, setName] = useState(f.path.slice(body.nodeId.length + 1));
   const manifest = registry.get(f.component);
@@ -267,37 +270,37 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, o
 
   return (
     <div>
-      <div className="row"><h4>{manifest?.name.th ?? f.component}</h4><span className="spacer" /><button className="small" onClick={onClose}>ปิด</button></div>
+      <div className="row"><h4>{manifest?.name.th ?? f.component}</h4><span className="spacer" /><button className="small" onClick={onClose}>{tr('ปิด', 'Close')}</button></div>
       {own ? (
-        <Field label={`ชื่อช่อง (${body.nodeId}.…)`}>
+        <Field label={tr(`ชื่อช่อง (${body.nodeId}.…)`, `Field name (${body.nodeId}.…)`)}>
           <input disabled={disabled} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => onRename(name.trim())} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
         </Field>
-      ) : <p className="muted small">ข้อมูลจากขั้นตอนก่อนหน้า: <code>{f.path}</code></p>}
-      <Field label="ข้อมูลในพจนานุกรม">
+      ) : <p className="muted small">{tr('ข้อมูลจากขั้นตอนก่อนหน้า:', 'Data from an earlier step:')} <code>{f.path}</code></p>}
+      <Field label={tr('ข้อมูลในพจนานุกรม', 'Data dictionary entry')}>
         <select disabled={disabled} value={f.dictionaryKey ?? ''} onChange={(e) => {
           const d = dictionary.find((x) => x.key === e.target.value);
           // Linking fills an empty or default label from the dictionary.
           const label = d && (!f.label.th || f.label.th === manifest?.name.th) ? { th: d.labelTh, ...(d.labelEn ? { en: d.labelEn } : {}) } : f.label;
           onPatch({ dictionaryKey: d?.key, label });
         }}>
-          <option value="">— ไม่ผูก —</option>
+          <option value="">{tr('— ไม่ผูก —', '— Not linked —')}</option>
           {dictionary.map((d) => <option key={d.key} value={d.key}>{d.key} · {d.labelTh} ({d.dataType})</option>)}
         </select>
       </Field>
       {(() => { const d = dictionary.find((x) => x.key === f.dictionaryKey); return d && (d.classification === 'personal' || d.classification === 'confidential')
-        ? <p className="badge warn">{d.classification === 'personal' ? 'ข้อมูลส่วนบุคคล' : 'ข้อมูลลับ'}: ให้สิทธิ์เฉพาะทีมที่จำเป็น</p> : null; })()}
-      <Field label="ป้ายชื่อ (ไทย)"><input disabled={disabled} value={f.label.th} onChange={(e) => onPatch({ label: { ...f.label, th: e.target.value } })} /></Field>
-      <Field label="ป้ายชื่อ (อังกฤษ)"><input disabled={disabled} value={f.label.en ?? ''} onChange={(e) => onPatch({ label: { ...f.label, en: e.target.value || undefined } })} /></Field>
+        ? <p className="badge warn">{d.classification === 'personal' ? tr('ข้อมูลส่วนบุคคล', 'Personal data') : tr('ข้อมูลลับ', 'Confidential data')}: {tr('ให้สิทธิ์เฉพาะทีมที่จำเป็น', 'grant access only to the teams that need it')}</p> : null; })()}
+      <Field label={tr('ป้ายชื่อ (ไทย)', 'Label (Thai)')}><input disabled={disabled} value={f.label.th} onChange={(e) => onPatch({ label: { ...f.label, th: e.target.value } })} /></Field>
+      <Field label={tr('ป้ายชื่อ (อังกฤษ)', 'Label (English)')}><input disabled={disabled} value={f.label.en ?? ''} onChange={(e) => onPatch({ label: { ...f.label, en: e.target.value || undefined } })} /></Field>
 
       {Object.entries(props).map(([k, s]) => {
         if (k === 'reference') return (
-          <Field key={k} label="ตัวเลือกจากข้อมูลอ้างอิง">
+          <Field key={k} label={tr('ตัวเลือกจากข้อมูลอ้างอิง', 'Options from reference data')}>
             <select disabled={disabled} value={(config.reference as string) ?? ''} onChange={(e) => {
               const next: Record<string, unknown> = { ...config, reference: e.target.value || undefined };
               if (e.target.value) delete next.options; else { delete next.reference; next.options = [{ value: 'option_1', label: 'ตัวเลือก 1' }]; }
               onPatch({ config: next });
             }}>
-              <option value="">— กำหนดเอง —</option>
+              <option value="">{tr('— กำหนดเอง —', '— Custom —')}</option>
               {datasets.map((d) => <option key={d.key} value={d.key}>{d.name} ({d.key})</option>)}
             </select>
           </Field>
@@ -316,100 +319,103 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, o
             ))}</span>
           </Field>
         );
-        if (s.type === 'array') return <Field key={k} label={`${k} (คั่นด้วย ,)`}><input disabled={disabled} value={((config[k] as string[]) ?? []).join(', ')} onChange={(e) => setConfig(k, e.target.value ? e.target.value.split(',').map((x) => x.trim()).filter(Boolean) : undefined)} /></Field>;
+        if (s.type === 'array') return <Field key={k} label={tr(`${k} (คั่นด้วย ,)`, `${k} (separated by ,)`)}><input disabled={disabled} value={((config[k] as string[]) ?? []).join(', ')} onChange={(e) => setConfig(k, e.target.value ? e.target.value.split(',').map((x) => x.trim()).filter(Boolean) : undefined)} /></Field>;
         return <Field key={k} label={k}><input disabled={disabled} value={(config[k] as string) ?? ''} onChange={(e) => setConfig(k, e.target.value || undefined)} /></Field>;
       })}
 
-      {own && <Field label="ต้องกรอก"><input type="checkbox" disabled={disabled} checked={f.required === true} onChange={(e) => onPatch({ required: e.target.checked || undefined })} /></Field>}
-      <Field label='แสดงเมื่อ (JSON Logic) เช่น {"==":[{"var":"x.y"},true]}'>
+      {own && <Field label={tr('ต้องกรอก', 'Required')}><input type="checkbox" disabled={disabled} checked={f.required === true} onChange={(e) => onPatch({ required: e.target.checked || undefined })} /></Field>}
+      <Field label={tr('แสดงเมื่อ (JSON Logic) เช่น {"==":[{"var":"x.y"},true]}', 'Show when (JSON Logic), e.g. {"==":[{"var":"x.y"},true]}')}>
         <textarea rows={2} disabled={disabled} value={cond} onChange={(e) => setCond(e.target.value)}
-          onBlur={() => { if (!cond.trim()) { setCondErr(null); onPatch({ visibleWhen: undefined }); return; } try { onPatch({ visibleWhen: JSON.parse(cond) }); setCondErr(null); } catch { setCondErr('JSON ไม่ถูกต้อง'); } }} />
+          onBlur={() => { if (!cond.trim()) { setCondErr(null); onPatch({ visibleWhen: undefined }); return; } try { onPatch({ visibleWhen: JSON.parse(cond) }); setCondErr(null); } catch { setCondErr(tr('JSON ไม่ถูกต้อง', 'Invalid JSON')); } }} />
       </Field>
       {condErr && <p className="error">{condErr}</p>}
 
-      <h4>สิทธิ์ต่อทีม</h4>
+      <h4>{tr('สิทธิ์ต่อทีม', 'Permissions per team')}</h4>
       <table className="access">
         <tbody>
           {roles.map((r) => (
-            <tr key={r}><td>{r === ALL ? 'ทุกทีม' : r}</td><td>
-              <select aria-label={`สิทธิ์ ${r}`} disabled={disabled} value={f.access[r] ?? 'hidden'} onChange={(e) => {
+            <tr key={r}><td>{r === ALL ? tr('ทุกทีม', 'All teams') : r}</td><td>
+              <select aria-label={tr(`สิทธิ์ ${r}`, `Access ${r}`)} disabled={disabled} value={f.access[r] ?? 'hidden'} onChange={(e) => {
                 const access = { ...f.access };
                 if (e.target.value === 'hidden') delete access[r]; else access[r] = e.target.value as FieldAccess;
                 onPatch({ access });
               }}>
-                {own && <option value="edit">แก้ไขได้</option>}
-                <option value="read">อ่านอย่างเดียว</option>
-                <option value="hidden">ซ่อน</option>
+                {own && <option value="edit">{tr('แก้ไขได้', 'Editable')}</option>}
+                <option value="read">{tr('อ่านอย่างเดียว', 'Read only')}</option>
+                <option value="hidden">{tr('ซ่อน', 'Hidden')}</option>
               </select>
             </td></tr>
           ))}
         </tbody>
       </table>
 
-      <h4>ขนาดช่อง (จาก 12 คอลัมน์)</h4>
+      <h4>{tr('ขนาดช่อง (จาก 12 คอลัมน์)', 'Field width (out of 12 columns)')}</h4>
       {(['desktop', 'tablet', 'mobile'] as Device[]).map((d) => (
-        <Field key={d} label={DEVICE_TH[d]}><input type="number" min={1} max={12} disabled={disabled} value={span(d)} onChange={(e) => setSpan(d, Number(e.target.value))} /></Field>
+        <Field key={d} label={tr(...DEVICE[d])}><input type="number" min={1} max={12} disabled={disabled} value={span(d)} onChange={(e) => setSpan(d, Number(e.target.value))} /></Field>
       ))}
       <div className="row">
-        <button disabled={disabled} onClick={() => onMove(-1)}>↑ เลื่อนขึ้น</button>
-        <button disabled={disabled} onClick={() => onMove(1)}>↓ เลื่อนลง</button>
+        <button disabled={disabled} onClick={() => onMove(-1)}>{tr('↑ เลื่อนขึ้น', '↑ Move up')}</button>
+        <button disabled={disabled} onClick={() => onMove(1)}>{tr('↓ เลื่อนลง', '↓ Move down')}</button>
         <span className="spacer" />
-        <button disabled={disabled} className="danger" onClick={onDelete}>ลบช่อง</button>
+        <button disabled={disabled} className="danger" onClick={onDelete}>{tr('ลบช่อง', 'Delete field')}</button>
       </div>
     </div>
   );
 }
 
 function JsonConfig({ name, value, disabled, onChange }: { name: string; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
+  const tr = useT();
   const [text, setText] = useState(value === undefined ? '' : JSON.stringify(value, null, 1));
   const [bad, setBad] = useState(false);
-  const hint = name === 'expression' ? ' (JSON Logic เช่น {"*":[{"var":"q.price"},1.07]})' : name === 'columns' ? ' (เช่น [{"key":"item","label":"รายการ","type":"text"}])' : ' (JSON)';
+  const hint = name === 'expression' ? tr(' (JSON Logic เช่น {"*":[{"var":"q.price"},1.07]})', ' (JSON Logic, e.g. {"*":[{"var":"q.price"},1.07]})') : name === 'columns' ? tr(' (เช่น [{"key":"item","label":"รายการ","type":"text"}])', ' (e.g. [{"key":"item","label":"Item","type":"text"}])') : ' (JSON)';
   return (
     <Field label={`${name}${hint}`}>
       <textarea rows={4} disabled={disabled} value={text} onChange={(e) => setText(e.target.value)}
         onBlur={() => { if (!text.trim()) { setBad(false); onChange(undefined); return; } try { onChange(JSON.parse(text)); setBad(false); } catch { setBad(true); } }} />
-      {bad && <span className="error">JSON ไม่ถูกต้อง</span>}
+      {bad && <span className="error">{tr('JSON ไม่ถูกต้อง', 'Invalid JSON')}</span>}
     </Field>
   );
 }
 
 function OptionsEditor({ options, disabled, onChange }: { options: Array<{ value: string; label: string }>; disabled: boolean; onChange: (o: Array<{ value: string; label: string }>) => void }) {
+  const tr = useT();
   const set = (i: number, k: 'value' | 'label', val: string) => onChange(options.map((o, j) => (j === i ? { ...o, [k]: val } : o)));
   return (
     <div className="options">
-      <span>ตัวเลือก (ค่า / ข้อความ)</span>
+      <span>{tr('ตัวเลือก (ค่า / ข้อความ)', 'Options (value / text)')}</span>
       {options.map((o, i) => (
         <div className="row" key={i}>
-          <input aria-label={`ค่าตัวเลือก ${i + 1}`} disabled={disabled} value={o.value} onChange={(e) => set(i, 'value', e.target.value)} />
-          <input aria-label={`ข้อความตัวเลือก ${i + 1}`} disabled={disabled} value={o.label} onChange={(e) => set(i, 'label', e.target.value)} />
-          <button disabled={disabled} className="small" onClick={() => onChange(options.filter((_, j) => j !== i))}>ลบ</button>
+          <input aria-label={tr(`ค่าตัวเลือก ${i + 1}`, `Option value ${i + 1}`)} disabled={disabled} value={o.value} onChange={(e) => set(i, 'value', e.target.value)} />
+          <input aria-label={tr(`ข้อความตัวเลือก ${i + 1}`, `Option text ${i + 1}`)} disabled={disabled} value={o.label} onChange={(e) => set(i, 'label', e.target.value)} />
+          <button disabled={disabled} className="small" onClick={() => onChange(options.filter((_, j) => j !== i))}>{tr('ลบ', 'Delete')}</button>
         </div>
       ))}
-      <button disabled={disabled} className="small" onClick={() => onChange([...options, { value: `option_${options.length + 1}`, label: `ตัวเลือก ${options.length + 1}` }])}>+ เพิ่มตัวเลือก</button>
+      <button disabled={disabled} className="small" onClick={() => onChange([...options, { value: `option_${options.length + 1}`, label: `ตัวเลือก ${options.length + 1}` }])}>{tr('+ เพิ่มตัวเลือก', '+ Add option')}</button>
     </div>
   );
 }
 
 function ScreenPanel({ body, roles, disabled, onChange }: { body: ScreenBody; roles: string[]; disabled: boolean; onChange: (b: ScreenBody) => void }) {
+  const tr = useT();
   const setAction = (i: number, patch: Partial<ScreenBody['actions'][number]>) =>
     onChange({ ...body, actions: body.actions.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
   return (
     <div>
-      <h4>ปุ่มของหน้าจอ</h4>
-      <p className="muted small">“ทุกทีม” = ทีมที่ทำขั้นตอนนี้ (ตั้งที่ขั้นตอนใน Workflow) หรือเลือกจำกัดเฉพาะทีม · คลิกช่องในหน้าจอเพื่อแก้คุณสมบัติ</p>
+      <h4>{tr('ปุ่มของหน้าจอ', 'Screen buttons')}</h4>
+      <p className="muted small">{tr('“ทุกทีม” = ทีมที่ทำขั้นตอนนี้ (ตั้งที่ขั้นตอนใน Workflow) หรือเลือกจำกัดเฉพาะทีม · คลิกช่องในหน้าจอเพื่อแก้คุณสมบัติ', '“All teams” = the team doing this step (set on the step in the workflow), or pick one team to restrict. Click a field on the screen to edit its properties.')}</p>
       {body.actions.map((a, i) => (
         <div key={a.id} className="action">
-          <Field label="ข้อความบนปุ่ม"><input disabled={disabled} value={a.label.th} onChange={(e) => setAction(i, { label: { ...a.label, th: e.target.value } })} /></Field>
-          <Field label="ทีมที่กดได้">
-            <select aria-label="ทีมที่กดได้" disabled={disabled} value={a.roles[0] ?? ''} onChange={(e) => setAction(i, { roles: e.target.value ? [e.target.value] : [] })}>
+          <Field label={tr('ข้อความบนปุ่ม', 'Button text')}><input disabled={disabled} value={a.label.th} onChange={(e) => setAction(i, { label: { ...a.label, th: e.target.value } })} /></Field>
+          <Field label={tr('ทีมที่กดได้', 'Teams who can press it')}>
+            <select aria-label={tr('ทีมที่กดได้', 'Teams who can press it')} disabled={disabled} value={a.roles[0] ?? ''} onChange={(e) => setAction(i, { roles: e.target.value ? [e.target.value] : [] })}>
               <option value="">—</option>
-              {roles.map((r) => <option key={r} value={r}>{r === ALL ? 'ทุกทีม' : r}</option>)}
+              {roles.map((r) => <option key={r} value={r}>{r === ALL ? tr('ทุกทีม', 'All teams') : r}</option>)}
             </select>
           </Field>
-          <button disabled={disabled || body.actions.length < 2} className="small" onClick={() => onChange({ ...body, actions: body.actions.filter((_, j) => j !== i) })}>ลบปุ่ม</button>
+          <button disabled={disabled || body.actions.length < 2} className="small" onClick={() => onChange({ ...body, actions: body.actions.filter((_, j) => j !== i) })}>{tr('ลบปุ่ม', 'Delete button')}</button>
         </div>
       ))}
-      <button disabled={disabled} onClick={() => onChange({ ...body, actions: [...body.actions, { id: `action_${body.actions.length + 1}`, label: { th: 'ส่งงาน' }, roles: [ALL] }] })}>+ เพิ่มปุ่ม</button>
+      <button disabled={disabled} onClick={() => onChange({ ...body, actions: [...body.actions, { id: `action_${body.actions.length + 1}`, label: { th: 'ส่งงาน' }, roles: [ALL] }] })}>{tr('+ เพิ่มปุ่ม', '+ Add button')}</button>
     </div>
   );
 }
