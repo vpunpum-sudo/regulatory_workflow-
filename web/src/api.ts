@@ -1,4 +1,5 @@
 import { userManager } from './auth';
+import { MUTATED_EVENT } from './live';
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly fields?: Array<{ path: string; code: string; message: string }>) {
@@ -29,6 +30,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, failure(res, data), data.fields);
+  if (method !== 'GET') window.dispatchEvent(new Event(MUTATED_EVENT));
   return data as T;
 }
 
