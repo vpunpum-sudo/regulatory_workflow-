@@ -7,7 +7,7 @@
 - **IdP เป็นแหล่งความจริงของกลุ่มและ Role**: ทุกครั้งที่ Login ระบบสร้างผู้ใช้อัตโนมัติ (JIT) และ Sync ทีม/Role ใหม่ทั้งหมด ออกจากทีมใน IdP = ออกจากทีมในระบบทันทีที่ Login ครั้งถัดไป
 - **IdP สร้างโครงสร้างองค์กรเองไม่ได้**: กลุ่ม `/org/<team>` ที่ไม่มีทีมในระบบจะถูกรายงานใน Audit ไม่ถูกสร้าง
 - **Policy ศูนย์กลาง, Deny by default**: ทุก Endpoint ถาม `Policy` ที่เดียว; บันทึก Audit ทุกครั้งที่ปฏิเสธ และทุกครั้งที่อนุญาต Action สิทธิ์สูง
-- **Separation of Duties**: ผู้สร้าง Change อนุมัติ/Publish ของตัวเองไม่ได้ — แม้เป็น `platform_admin`
+- **Separation of Duties**: ผู้สร้าง Change อนุมัติ/Publish ของตัวเองไม่ได้ — ตามค่าตั้ง self-approval แม้เป็น `platform_admin`
 - **Audit Log Append-only**: ห้าม UPDATE/DELETE/TRUNCATE ที่ระดับฐานข้อมูล
 
 ## สิ่งที่สร้าง
@@ -24,7 +24,7 @@
 | `task_worker` | อ่าน/รับ/ส่ง Task ของทีมตัวเอง; Task ที่คนอื่นรับไปแล้ว อ่านได้แต่ส่งไม่ได้ |
 | `workflow_designer` | อ่านและแก้ Workflow (Draft) |
 | `change_approver` | อนุมัติ/Publish Change ที่ **ไม่ใช่** ของตัวเอง |
-| `platform_admin` | จัดการผู้ใช้, มอบหมาย Task ใหม่, อ่าน Audit — ยกเว้น Publish (ต้องผ่าน SoD) |
+| `platform_admin` | จัดการผู้ใช้, มอบหมาย Task ใหม่, อ่าน Audit — รวม Publish โดยไม่ต้องมี change_approver (บันทึก adminOverride); กฎผู้ขอ≠ผู้อนุมัติยังใช้ |
 
 ## ผลทดสอบ
 - Token ที่ Audience ผิด, Issuer ผิด, หมดอายุ, Key อื่น, ถูกแก้ Payload, และ `alg: none` ถูกปฏิเสธทั้งหมด

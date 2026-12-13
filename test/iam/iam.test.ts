@@ -129,7 +129,7 @@ describe('Permission matrix (deny by default)', () => {
     [designer, 'workflow.publish', { type: 'workflow' }, false],
     [approver, 'workflow.publish', { type: 'workflow', authorUserId: 'dana' }, true],
     [approver, 'workflow.publish', { type: 'workflow', authorUserId: 'erin' }, false],
-    [admin, 'workflow.publish', { type: 'workflow', authorUserId: 'dana' }, false],
+    [admin, 'workflow.publish', { type: 'workflow', authorUserId: 'dana' }, true],
     [admin, 'iam.manage', { type: 'user' }, true],
     [admin, 'task.reassign', { type: 'task', team: 'team_a' }, true],
     [worker, 'task.reassign', { type: 'task', team: 'team_b' }, false],
