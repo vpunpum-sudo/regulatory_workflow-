@@ -56,8 +56,9 @@ export class OpsService {
   async scope(p: Principal): Promise<Scope> {
     if (p.roles.has('platform_admin') && !p.roles.has('ai_service')) return { keys: null };
     const { rows } = await this.db.query(
-      `SELECT a.key, t.key AS team FROM design.artifacts a JOIN iam.teams t ON t.id = a.owner_team_id WHERE a.kind = 'workflow' ORDER BY a.key`);
-    const keys = rows.filter((r) => decide(p, 'ops.read', { type: 'workflow', id: r.key, team: r.team }).allow).map((r) => r.key as string);
+      `SELECT a.key, t.key AS team, o.key AS org FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = 'workflow' ORDER BY a.key`);
+    const keys = rows.filter((r) => decide(p, 'ops.read', { type: 'workflow', id: r.key, team: r.team, orgUnit: r.org }).allow).map((r) => r.key as string);
     if (!keys.length) await this.policy.enforce(p, 'ops.read', { type: 'workflow' }); // audited deny with the reason
     return { keys };
   }
@@ -291,11 +292,12 @@ export class OpsService {
 
   private async authorize(p: Principal, action: 'ops.read' | 'ops.manage', instanceId: string) {
     const { rows } = await this.db.query(
-      `SELECT d.key, d.graph, t.key AS team FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
+      `SELECT d.key, d.graph, t.key AS team, o.key AS org FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
          LEFT JOIN design.artifacts a ON a.kind = 'workflow' AND a.key = d.key LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         LEFT JOIN iam.org_units o ON o.id = a.org_unit_id
         WHERE i.id = $1`, [instanceId]);
     if (!rows[0]) throw new NotFoundError(`instance ${instanceId} not found`);
-    await this.policy.enforce(p, action, { type: 'workflow', id: rows[0].key, team: rows[0].team ?? undefined });
+    await this.policy.enforce(p, action, { type: 'workflow', id: rows[0].key, team: rows[0].team ?? undefined, orgUnit: rows[0].org ?? undefined });
     return { key: rows[0].key as string, graph: rows[0].graph as WorkflowGraph };
   }
 

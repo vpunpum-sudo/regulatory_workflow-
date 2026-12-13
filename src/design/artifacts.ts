@@ -93,22 +93,20 @@ export class ArtifactService {
    * Creates an artifact with version 1 as a draft, locked by its creator. Without a key one is made
    * from the name (see keys.ts); the key actually used is on the returned version.
    */
-  async create(p: Principal, kind: ArtifactKind, key: string | null | undefined, name: string, ownerTeam: string, body: WorkflowBody | ScreenBody): Promise<VersionView> {
+  async create(p: Principal, kind: ArtifactKind, key: string | null | undefined, name: string, ownerTeam: string | null | undefined, body: WorkflowBody | ScreenBody, orgUnit?: string | null): Promise<VersionView> {
     const given = key?.trim() || null;
     if (given && !KEY_PATTERN.test(given)) throw new ValidationError('key must start with a lower-case letter and use only a-z, 0-9 and _ (at most 63 characters)');
     const candidates = given ? [given] : keyCandidates(kind, name);
-    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: candidates[0], team: ownerTeam, orgUnit: await this.teamOrg(ownerTeam) });
+    const where = await this.placement(p, ownerTeam, orgUnit);
+    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: candidates[0], orgUnit: where.orgUnit });
     return withTransaction(this.db, async (tx) => {
-      const team = await tx.query<{ id: string; org_unit_id: string; active: boolean }>('SELECT id, org_unit_id, active FROM iam.teams WHERE key = $1', [ownerTeam]);
-      if (!team.rowCount) throw new ValidationError(`unknown team "${ownerTeam}"`);
-      if (!team.rows[0]!.active) throw new ValidationError(`team "${ownerTeam}" is deactivated`);
       let artifactId: string | undefined;
       let used = candidates[0]!;
       for (const c of candidates) {
         const a = await tx.query<{ id: string }>(
           `INSERT INTO design.artifacts (kind, key, name, owner_team_id, org_unit_id, created_by)
            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, key) DO NOTHING RETURNING id`,
-          [kind, c, name, team.rows[0]!.id, team.rows[0]!.org_unit_id, p.userId],
+          [kind, c, name, where.teamId, where.orgUnitId, p.userId],
         );
         if (a.rowCount) { artifactId = a.rows[0]!.id; used = c; break; }
       }
@@ -501,7 +499,7 @@ export class ArtifactService {
   }
 
   /** Imports an exported version as a new draft (new artifact, or next draft of an existing one). */
-  async import(p: Principal, file: ExportedVersion, ownerTeam: string): Promise<VersionView> {
+  async import(p: Principal, file: ExportedVersion, ownerTeam?: string | null): Promise<VersionView> {
     if (file?.format !== 'workflow-platform/artifact@1') throw new ValidationError('not an exported artifact file');
     if (checksum(file.body) !== file.checksum) throw new ValidationError('checksum does not match the content; the file was changed or damaged');
     const exists = await this.db.query('SELECT 1 FROM design.artifacts WHERE kind = $1 AND key = $2', [file.kind, file.key]);
@@ -515,21 +513,20 @@ export class ArtifactService {
    * are replaced through `teamMap`; every team the workflow routes to must be mapped to a team of
    * the target unit. The copies go through review like any change; the source is not touched.
    */
-  async copyWorkflow(p: Principal, input: { from: string; key?: string | null; name: string; ownerTeam: string; teamMap: Record<string, string>; screenPrefix?: string }): Promise<CopyResult> {
+  async copyWorkflow(p: Principal, input: { from: string; key?: string | null; name: string; ownerTeam?: string | null; teamMap: Record<string, string>; screenPrefix?: string }): Promise<CopyResult> {
     const { from, name, ownerTeam, teamMap } = input;
     const key = input.key?.trim() || await this.freeKey('workflow', name);
     const prefix = input.screenPrefix ?? key;
     if (!/^[a-z][a-z0-9_]{0,40}$/.test(prefix)) throw new ValidationError('screenPrefix must be lower-case letters, digits or _ (at most 41)');
     await this.policy.enforce(p, 'workflow.read', { type: 'workflow', id: from });
-    const target = await this.teamOrg(ownerTeam);
-    if (!target) throw new ValidationError(`unknown team "${ownerTeam}"`);
-    await this.policy.enforce(p, 'workflow.edit', { type: 'workflow', id: key, team: ownerTeam, orgUnit: target });
+    const target = (await this.placement(p, ownerTeam)).orgUnit;
+    await this.policy.enforce(p, 'workflow.edit', { type: 'workflow', id: key, orgUnit: target });
     const { body, version: fromVersion, sources, used } = await this.loadTemplate(from);
     const problems: string[] = [];
     for (const t of [...used].sort()) if (!teamMap[t]) problems.push(`team "${t}" is not mapped`);
     const targets = [...new Set(Object.values(teamMap))];
     const orgs = await this.db.query<{ key: string; org: string; active: boolean }>(
-      'SELECT t.key, o.key AS org, t.active FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = ANY($1)', [[...targets, ownerTeam]]);
+      'SELECT t.key, o.key AS org, t.active FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = ANY($1)', [[...targets, ...(ownerTeam ? [ownerTeam] : [])]]);
     const orgOfTeam = new Map(orgs.rows.map((r) => [r.key, r.org]));
     for (const r of orgs.rows) if (!r.active && !problems.includes(`team "${r.key}" is deactivated`)) problems.push(`team "${r.key}" is deactivated`);
     for (const t of targets.sort()) {
@@ -565,11 +562,11 @@ export class ArtifactService {
         fields: sc.body.fields.map((f) => ({ ...f, access: Object.fromEntries(Object.entries(f.access).map(([t, m]) => [t === ALL_TEAMS ? t : teamMap[t]!, m])) })),
         actions: (sc.body.actions ?? []).map((act) => ({ ...act, roles: act.roles.map((t) => (t === ALL_TEAMS ? t : teamMap[t]!)) })),
       };
-      const v = await this.create(p, 'screen', newKey, sc.name, ownerTeam, mapped);
+      const v = await this.create(p, 'screen', newKey, sc.name, ownerTeam, mapped, target);
       copied.push({ from: sc.key, key: newKey, versionId: v.id });
       screens[sc.nodeId] = newKey;
     }
-    const wf = await this.create(p, 'workflow', key, name, ownerTeam, { ...body, graph, ...(body.screens ? { screens } : {}) });
+    const wf = await this.create(p, 'workflow', key, name, ownerTeam, { ...body, graph, ...(body.screens ? { screens } : {}) }, target);
     await audit(this.db, p, 'artifact.copy', 'workflow', wf.id, { from, fromVersion, key, orgUnit: target, teamMap, screens: copied.map((c) => c.key) });
     return { workflow: { key, versionId: wf.id }, screens: copied };
   }
@@ -622,15 +619,32 @@ export class ArtifactService {
     return { body, version: src.rows[0]!.version, sources, used };
   }
 
+  /**
+   * Where a new artifact lives. An owner team is optional (it only records who looks after it); the
+   * org unit is what scopes access: the team's, else the one given, else the creator's own (when they
+   * are in one), else the platform's only org unit.
+   */
+  private async placement(p: Principal, ownerTeam?: string | null, orgUnit?: string | null): Promise<{ teamId: string | null; orgUnit: string; orgUnitId: string }> {
+    if (ownerTeam) {
+      const t = await this.db.query<{ id: string; org_unit_id: string; org: string; active: boolean }>(
+        'SELECT t.id, t.org_unit_id, o.key AS org, t.active FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = $1', [ownerTeam]);
+      if (!t.rowCount) throw new ValidationError(`unknown team "${ownerTeam}"`);
+      if (!t.rows[0]!.active) throw new ValidationError(`team "${ownerTeam}" is deactivated`);
+      return { teamId: t.rows[0]!.id, orgUnit: t.rows[0]!.org, orgUnitId: t.rows[0]!.org_unit_id };
+    }
+    const units = await this.db.query<{ id: string; key: string }>('SELECT id, key FROM iam.org_units ORDER BY key');
+    const mine = [...p.orgUnits].sort();
+    const key = orgUnit || (mine.length === 1 ? mine[0] : mine.length === 0 && units.rowCount === 1 ? units.rows[0]!.key : null);
+    if (!key) throw new ValidationError(mine.length > 1 ? 'you belong to several org units; say which one (orgUnit)' : 'no org unit to put this in; say which one (orgUnit)');
+    const u = units.rows.find((r) => r.key === key);
+    if (!u) throw new ValidationError(`unknown org unit "${key}"`);
+    return { teamId: null, orgUnit: u.key, orgUnitId: u.id };
+  }
+
   /** Org unit (key) of an artifact; null when it does not exist yet. */
   private async orgOf(kind: ArtifactKind, key: string): Promise<string | null> {
     const r = await this.db.query<{ org: string }>(
       'SELECT o.key AS org FROM design.artifacts a JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = $1 AND a.key = $2', [kind, key]);
-    return r.rows[0]?.org ?? null;
-  }
-
-  private async teamOrg(team: string): Promise<string | null> {
-    const r = await this.db.query<{ org: string }>('SELECT o.key AS org FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = $1', [team]);
     return r.rows[0]?.org ?? null;
   }
 
