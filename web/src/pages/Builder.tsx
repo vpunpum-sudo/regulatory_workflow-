@@ -793,8 +793,8 @@ function ProblemList({ problems, onFocus }: { problems: Problem[] | null; onFocu
           {problems.map((p, i) => (
             <li key={`${i}:${p.original}`}>
               {p.nodeId || p.edgeId
-                ? <button className="link-plain" title={p.original} onClick={() => onFocus(p)}>{p.text}</button>
-                : <span title={p.original}>{p.text}</span>}
+                ? <button className="link-plain" title={p.original} onClick={() => onFocus(p)}>{tr(p.text, p.original)}</button>
+                : <span title={p.original}>{tr(p.text, p.original)}</span>}
             </li>
           ))}
         </ul>

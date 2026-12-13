@@ -56,18 +56,18 @@ export function App() {
     setMeFailed(null);
     api<Me>('GET', '/api/me').then(setMe).catch((e) => {
       if (e instanceof ApiError && e.status === 403) setDenied(true);
-      else setMeFailed(e.message || 'เชื่อมต่อ API ไม่ได้');
+      else setMeFailed(e.message || (locale === 'en' ? 'Cannot reach the API' : 'เชื่อมต่อ API ไม่ได้'));
     });
   };
   useEffect(() => { if (user) loadMe(); }, [user]);
 
-  if (user === undefined) return <p className="pad">กำลังโหลด…</p>;
+  if (user === undefined) return <p className="pad">{locale === 'en' ? 'Loading…' : 'กำลังโหลด…'}</p>;
   if (user && denied) {
     return (
       <main className="login">
         <h1>Workflow Platform</h1>
-        <p className="error" role="alert">บัญชีนี้ยังไม่ได้รับอนุญาตให้ใช้ระบบ กรุณาแจ้งผู้ดูแลระบบให้เพิ่มอีเมลของคุณ</p>
-        <button onClick={() => userManager.signoutRedirect()}>ออกจากระบบ</button>
+        <p className="error" role="alert">{locale === 'en' ? 'This account is not allowed to use the system. Ask an administrator to add your email.' : 'บัญชีนี้ยังไม่ได้รับอนุญาตให้ใช้ระบบ กรุณาแจ้งผู้ดูแลระบบให้เพิ่มอีเมลของคุณ'}</p>
+        <button onClick={() => userManager.signoutRedirect()}>{locale === 'en' ? 'Sign out' : 'ออกจากระบบ'}</button>
       </main>
     );
   }
@@ -79,9 +79,9 @@ export function App() {
           e.preventDefault();
           signInWithPassword(cred.email, cred.password).then(() => window.location.reload()).catch((err) => setError(err.message));
         }}>
-          <input type="email" required autoComplete="username" aria-label="อีเมล" placeholder="อีเมล" value={cred.email} onChange={(e) => setCred({ ...cred, email: e.target.value })} />
-          <input type="password" required autoComplete="current-password" aria-label="รหัสผ่าน" placeholder="รหัสผ่าน" value={cred.password} onChange={(e) => setCred({ ...cred, password: e.target.value })} />
-          <button className="primary" type="submit">เข้าสู่ระบบ</button>
+          <input type="email" required autoComplete="username" aria-label={locale === 'en' ? 'Email' : 'อีเมล'} placeholder={locale === 'en' ? 'Email' : 'อีเมล'} value={cred.email} onChange={(e) => setCred({ ...cred, email: e.target.value })} />
+          <input type="password" required autoComplete="current-password" aria-label={locale === 'en' ? 'Password' : 'รหัสผ่าน'} placeholder={locale === 'en' ? 'Password' : 'รหัสผ่าน'} value={cred.password} onChange={(e) => setCred({ ...cred, password: e.target.value })} />
+          <button className="primary" type="submit">{locale === 'en' ? 'Sign in' : 'เข้าสู่ระบบ'}</button>
           {error && <p className="error" role="alert">{error}</p>}
         </form>
       </main>
@@ -91,8 +91,8 @@ export function App() {
     return (
       <main className="login">
         <h1>Workflow Platform</h1>
-        <p className="muted">สภาพแวดล้อม Dev/Test · ข้อมูลสังเคราะห์เท่านั้น</p>
-        <button className="primary" onClick={() => userManager.signinRedirect()}>เข้าสู่ระบบ</button>
+        <p className="muted">{locale === 'en' ? 'Dev/Test environment · synthetic data only' : 'สภาพแวดล้อม Dev/Test · ข้อมูลสังเคราะห์เท่านั้น'}</p>
+        <button className="primary" onClick={() => userManager.signinRedirect()}>{locale === 'en' ? 'Sign in' : 'เข้าสู่ระบบ'}</button>
         {error && <p className="error">{error}</p>}
       </main>
     );
@@ -133,8 +133,8 @@ export function App() {
       {error && <p className="error pad">{error}</p>}
       {meFailed && (
         <p className="error pad" role="alert">
-          โหลดสิทธิ์ของคุณไม่ได้ เมนูอื่นจึงยังไม่แสดง: {meFailed}{' '}
-          <button onClick={loadMe}>ลองอีกครั้ง</button>
+          {locale === 'en' ? 'Could not load your permissions, so the other menus are hidden' : 'โหลดสิทธิ์ของคุณไม่ได้ เมนูอื่นจึงยังไม่แสดง'}: {meFailed}{' '}
+          <button onClick={loadMe}>{locale === 'en' ? 'Try again' : 'ลองอีกครั้ง'}</button>
         </p>
       )}
       <main>
