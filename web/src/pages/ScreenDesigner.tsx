@@ -151,7 +151,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
         <a href="#/builder">← รายการ</a>
         <strong>หน้าจอ {v.key} v{v.version}</strong>
         <span className={`badge ${v.status}`}>{v.status}</span>
-        <span className="muted">ขั้นตอน: <code>{body.nodeId}</code></span>
+        <span className="muted" title="หน้าจอนี้ใช้ได้กับหลายขั้นตอน ช่องที่กรอกจะถูกเก็บเป็นข้อมูลของขั้นตอนที่ใช้หน้าจอ">ขั้นตอนต้นแบบ: {body.nodeId ? <code>{body.nodeId}</code> : 'ไม่ระบุ'} · ใช้ได้กับหลายขั้นตอน</span>
         {v.lock && v.lock.username !== me && <span className="badge warn">{v.lock.username} กำลังแก้ไข (อ่านอย่างเดียว)</span>}
         <span className="spacer" />
         {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}

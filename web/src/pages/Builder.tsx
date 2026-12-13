@@ -261,7 +261,7 @@ function ArtifactList() {
         <TeamSelect label="ทีมที่ทำขั้นตอนนี้" empty="— ทีมที่ทำขั้นตอนนี้ —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm({ ...screenForm, team: v })} />
         <button className="primary" disabled={!screenForm.key || !screenForm.name || !screenForm.nodeId || !form.ownerTeam} onClick={createScreen}>สร้างหน้าจอ</button>
       </div>
-      <p className="muted small">หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่</p>
+      <p className="muted small">หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่ · หน้าจอเดียวใช้กับหลายขั้นตอนได้ ข้อมูลที่กรอกจะแยกเก็บตามขั้นตอน</p>
     </section>
   );
 }

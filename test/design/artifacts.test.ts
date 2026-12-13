@@ -110,6 +110,42 @@ describe('Artifact lifecycle', () => {
   });
 });
 
+describe('One screen at several steps', () => {
+  test('a screen saved without a step, used at two steps, writes each step\'s own output', async () => {
+    const plain: ScreenBody = {
+      nodeId: '',
+      dataSchema: { type: 'object', properties: { '': { type: 'object', properties: { note: { type: 'string' }, ok: { type: 'boolean' } } } } },
+      fields: [
+        { path: '.ok', component: 'core.checkbox', label: { th: 'ผ่าน' }, access: { team_a: 'edit' }, layout: { desktop: { span: 6 } } },
+        { path: '.note', component: 'core.text', label: { th: 'หมายเหตุ' }, access: { team_a: 'edit' }, required: { '==': [{ var: '.ok' }, false] }, layout: { desktop: { span: 6 } } },
+      ],
+      actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: ['team_a'] }],
+    };
+    const s = await svc.create(people.dana!, 'screen', 'test', 'test', 'platform', plain);
+    await svc.review(people.erin!, await svc.submit(people.dana!, s.id, 'v1'), 'approve');
+    const graph = {
+      nodes: [{ id: 'start', type: 'start' }, { id: 'task_1', type: 'task', assignee: 'team_a' }, { id: 'task_2', type: 'task', assignee: 'team_a' }, { id: 'end', type: 'end' }],
+      edges: [{ id: 'e1', from: 'start', to: 'task_1' }, { id: 'e2', from: 'task_1', to: 'task_2' }, { id: 'e3', from: 'task_2', to: 'end' }],
+    } as WorkflowBody['graph'];
+    const wf = await svc.create(people.dana!, 'workflow', 'reuse', 'ใช้หน้าจอซ้ำ', 'platform', { graph, screens: { task_1: 'test', task_2: 'test' } });
+    assert.deepEqual(await svc.validate(wf.id), []);
+    const { definitionId } = await svc.review(people.erin!, await svc.submit(people.dana!, wf.id, 'v1'), 'approve');
+    const pinned = await svc.screensForDefinition(definitionId!);
+    assert.deepEqual(pinned.get('task_2')!.fields.map((f) => f.path), ['task_2.ok', 'task_2.note']);
+    assert.deepEqual(pinned.get('task_2')!.fields[1]!.required, { '==': [{ var: 'task_2.ok' }, false] });
+
+    const screens = new TaskScreenService(backend, new ComponentRegistry(), (id) => svc.screensForDefinition(id));
+    const inst = await backend.start(definitionId!, {}, 'alice');
+    const t1 = (await backend.listTasks(inst.id)).find((t) => t.nodeId === 'task_1' && t.status === 'open')!;
+    await screens.submit(t1.id, 'alice', 'team_a', { task_1: { ok: true } });
+    const t2 = (await backend.listTasks(inst.id)).find((t) => t.nodeId === 'task_2' && t.status === 'open')!;
+    await assert.rejects(screens.submit(t2.id, 'alice', 'team_a', { task_2: { ok: false } }), SubmissionRejected);
+    await screens.submit(t2.id, 'alice', 'team_a', { task_2: { ok: false, note: 'ขาดเอกสาร' } });
+    const data = (await backend.getInstance(inst.id)).data as Record<string, unknown>;
+    assert.deepEqual([data.task_1, data.task_2], [{ ok: true }, { ok: false, note: 'ขาดเอกสาร' }]);
+  });
+});
+
 describe('Publishing a workflow with its screens', () => {
   test('release pins screen versions, registers the runtime definition, and task screens resolve from it', async () => {
     // screen for a_request
@@ -118,7 +154,8 @@ describe('Publishing a workflow with its screens', () => {
 
     const body: WorkflowBody = { graph: engineeringGraph, screens: { a_request: 'scr_request', b_design: 'scr_design', c_approve: 'scr_design' } };
     const wf = await svc.create(people.dana!, 'workflow', 'engineering', 'งานติดตั้ง', 'platform', body);
-    await assert.rejects(svc.submit(people.dana!, wf.id, 'v1'), /is for node "b_design", not "c_approve"/);
+    // One screen may serve several steps: no "is for node" problem for c_approve.
+    assert.deepEqual(await svc.validate(wf.id), []);
     const fixed = await svc.saveDraft(people.dana!, wf.id, { ...body, screens: { a_request: 'scr_request', b_design: 'scr_design' } }, wf.rowVersion);
     const cr = await svc.submit(people.dana!, fixed.id, 'งานติดตั้ง v1');
     const { releaseId, definitionId } = await svc.review(people.erin!, cr, 'approve');
