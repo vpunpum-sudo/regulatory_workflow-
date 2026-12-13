@@ -4,7 +4,7 @@
 
 ## ขั้นตอนการทำงาน
 1. ผู้ออกแบบพิมพ์สิ่งที่ต้องการเปลี่ยนในแผง "ผู้ช่วย AI" ของ Builder หรือ Screen Designer (ทำได้เฉพาะฉบับร่าง)
-2. ระบบ Redact คำขอ แล้วส่งให้ Provider พร้อม Prompt Template ที่มีเวอร์ชัน (`workflow-change@2`, `screen-change@1`)
+2. ระบบ Redact คำขอ (อีเมล, เบอร์, เลขบัตรประชาชน, เลขบัตรเครดิตที่ผ่าน Luhn, ชื่อบุคคลหลังคำนำหน้า, Secret) และข้อความทุกค่าใน Workflow/หน้าจอที่ส่งไปด้วย (เก็บชื่อ Key ไว้) แล้วส่งให้ Provider พร้อม Prompt Template ที่มีเวอร์ชัน (`workflow-change@2`, `screen-change@1`)
 3. AI ตอบเป็น Change Set และระบบตรวจด้วยกฎเดียวกับการแก้เอง:
    - Schema
    - Graph หรือกฎหน้าจอ
@@ -33,6 +33,12 @@
 | AT-26 AI เผยแพร่เองไม่ได้ | ข้อเสนอไม่แก้ฉบับร่างจนกว่าคนจะกดนำไปใช้ ไม่มี Route ให้ AI ส่งหรือเผยแพร่ และผู้ที่นำไปใช้อนุมัติงานตัวเองไม่ได้ (403) | `test/api/ai-api.test.ts` |
 | AT-27 Change Set ที่ไม่ถูกต้องถูกปฏิเสธ | ตอบผิด 3 รอบแล้วขึ้นสถานะ invalid และนำไปใช้ไม่ได้ (409) ฉบับร่างไม่เปลี่ยน | `test/api/ai-api.test.ts` |
 | ข้อเสนอเก่า | ถ้าฉบับร่างเปลี่ยนหลัง AI เสนอ จะนำไปใช้ไม่ได้ (409) | `test/api/ai-api.test.ts` |
+
+## ให้ AI เสนอกรณีทดสอบ (FR-AI-07)
+- `POST /api/versions/:id/ai/test-cases` (สิทธิ์แก้ Workflow) ส่งผ่าน Gateway, Redact และงบ Token เดียวกับข้อเสนอ
+- Template `sim-cases@1` AI ตอบเป็นรายการ Simulation Case (JSON text) ระบบตรวจรูปแบบ แล้วรันแต่ละกรณีใน Sandbox (Virtual Clock, Mock) ถ้าผิดจะส่งกลับให้ AI แก้ได้สูงสุด 3 รอบ
+- ผลเป็นฉบับร่างเท่านั้น ไม่บันทึกอะไร แต่ละกรณีบอกว่าผ่านหรือไม่กับเวอร์ชันนี้ คนเลือกบันทึกเองผ่าน API กรณีทดสอบเดิม
+- บันทึก Usage และ Audit `ai.suggest_cases`
 
 ## Usage, Budget และ Audit
 - `design.ai_usage` เก็บทุกการเรียก Provider:

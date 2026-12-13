@@ -74,6 +74,7 @@ await deps.realtime?.start(); // push to open browsers; pages poll while it is d
 const metrics = new ApiMetrics();
 const server = createApi({
   ...deps, metrics, accessLog: true,
+  trustedProxySecret: process.env.PROXY_SECRET || undefined,
   ...(authMode === 'access' ? { tokenFrom: (h: IncomingHttpHeaders) => accessToken(h) } : { requireAllowlist: true }),
   bootstrapAdmins: (process.env.BOOTSTRAP_ADMINS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 });

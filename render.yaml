@@ -22,6 +22,8 @@ services:
         value: authenticated
       - key: OIDC_ISSUER                # https://<central project ref>.supabase.co/auth/v1
         sync: false
+      - key: PROXY_SECRET               # optional: same value as the Worker's PROXY_SECRET secret, so rate limits count real visitors (openssl rand -base64 32)
+        sync: false
       - key: BOOTSTRAP_ADMINS           # comma-separated e-mail addresses of the first administrators
         sync: false
       - key: DATABASE_URL               # Supabase → Connect → Session pooler (secret)
