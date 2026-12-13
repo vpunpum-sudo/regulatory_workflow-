@@ -193,3 +193,8 @@ button.link-plain { background: none; border: none; padding: 0; color: inherit; 
 /* Notes beside steps on the workflow diagram. */
 .sl-note { width: 100%; height: 100%; padding: 6px 8px; font-size: 11px; line-height: 1.35; color: #3d4650; background: #fffdf3; border: 1px dashed #b9a75a; border-radius: 3px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
 .react-flow__minimap .mm-note { fill: #fff6cc; }
+.start-new { flex-direction: column; align-items: stretch; }
+.start-picker { display: flex; flex-direction: column; gap: 4px; }
+.start-picker p { margin: 6px 0 2px; }
+.start-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.start-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 0; border: 0; cursor: default; }

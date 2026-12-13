@@ -34,17 +34,32 @@ export function Inbox() {
     try { setMsg(null); await fn(); await load(); } catch (e) { setMsg((e as Error).message); }
   };
   const [teams, setTeams] = useState<string[]>([]);
-  const [startable, setStartable] = useState<{ key: string; name: string; release: number; startTeams: string[] }[]>([]);
+  const [startable, setStartable] = useState<{ key: string; name: string; release: number; startTeams: string[] }[] | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [locale] = useLocale();
+  const en = locale === 'en';
   useEffect(() => {
-    Promise.all([api('GET', '/api/me'), api<typeof startable>('GET', '/api/workflows')])
+    Promise.all([api('GET', '/api/me'), api<NonNullable<typeof startable>>('GET', '/api/workflows')])
       .then(([who, wfs]) => { setTeams(who.teams ?? []); setStartable(wfs); })
-      .catch(() => setStartable([]));
+      .catch((e) => { setStartable([]); setStartError((e as Error).message); });
   }, []);
-  const mineToStart = startable.filter((w) => w.startTeams.some((t) => teams.includes(t)));
+  // Workflows whose first task goes to one of my teams come first; the rest of my org unit's
+  // published workflows follow, since the server allows any of them (instance.start).
+  const all = startable ?? [];
+  const mineToStart = all.filter((w) => w.startTeams.some((t) => teams.includes(t)));
+  const otherToStart = all.filter((w) => !mineToStart.includes(w));
   const start = (key: string) => act(async () => {
     await api('POST', `/api/workflows/${key}/instances`, { input: {}, idempotencyKey: crypto.randomUUID() });
+    setPicking(false);
     setView('team');
   });
+  const startButton = (w: (typeof all)[number]) => (
+    <li key={w.key}>
+      <button onClick={() => start(w.key)}>+ {w.name}</button>
+      <span className="muted small"> <code>{w.key}</code> · {en ? 'first step' : 'ขั้นแรก'}: {w.startTeams.join(', ') || '—'}</span>
+    </li>
+  );
 
   return (
     <div className={`inbox${open ? ' has-open' : ''}`}>
@@ -53,14 +68,39 @@ export function Inbox() {
           <button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}>คิวของทีม</button>
           <button className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>งานที่ฉันรับ</button>
         </div>
-        {mineToStart.length > 0 && (
-          <div className="start-new">
-            <span className="muted small">เริ่มงานใหม่:</span>
-            {mineToStart.map((w) => <button key={w.key} onClick={() => start(w.key)}>+ {w.name}</button>)}
-          </div>
-        )}
+        <div className="start-new">
+          <button className="primary" onClick={() => setPicking(!picking)} aria-expanded={picking}>
+            + {en ? 'New work item' : 'สร้างงานใหม่'}
+          </button>
+          {picking && (
+            <div className="start-picker">
+              {startable === null && <p className="muted small">{en ? 'Loading…' : 'กำลังโหลด…'}</p>}
+              {startError && <p className="error small">{en ? 'Cannot list workflows' : 'โหลดรายการ workflow ไม่ได้'}: {startError}</p>}
+              {startable !== null && !startError && all.length === 0 && (
+                <p className="muted small">
+                  {en
+                    ? 'No published workflow yet. Design one and publish it (approved release) first.'
+                    : 'ยังไม่มี workflow ที่เผยแพร่แล้ว ต้องออกแบบและเผยแพร่ (ผ่านการอนุมัติ) ก่อน'}{' '}
+                  <a href="#/builder">{en ? 'Open Design' : 'ไปหน้าออกแบบ'}</a>
+                </p>
+              )}
+              {mineToStart.length > 0 && (
+                <>
+                  <p className="muted small">{en ? 'Starts in my team' : 'เริ่มที่ทีมของฉัน'}</p>
+                  <ul className="start-list">{mineToStart.map(startButton)}</ul>
+                </>
+              )}
+              {otherToStart.length > 0 && (
+                <>
+                  <p className="muted small">{en ? 'Starts in another team' : 'เริ่มที่ทีมอื่น'}</p>
+                  <ul className="start-list">{otherToStart.map(startButton)}</ul>
+                </>
+              )}
+            </div>
+          )}
+        </div>
         {msg && <p className="error">{msg}</p>}
-        {items.length === 0 && <p className="muted pad">ไม่มีงาน</p>}
+        {items.length === 0 && <p className="muted pad">{en ? 'No work items' : 'ไม่มีงาน'}</p>}
         <ul>
           {items.map((t) => (
             <li key={t.taskId} className={`${open?.taskId === t.taskId ? 'sel' : ''} ${t.slaState === 'breached' ? 'late' : ''}`} onClick={() => setOpen(t)}>
