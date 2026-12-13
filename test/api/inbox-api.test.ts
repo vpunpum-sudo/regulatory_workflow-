@@ -183,3 +183,36 @@ test('drafts: saved with relaxed validation, reopened for the claimant only, cle
   assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 200);
   assert.equal((await db.query('SELECT 1 FROM work.task_drafts WHERE task_id = $1', [t.taskId])).rowCount, 0, 'cleared on submit');
 });
+
+test('delete own work item: creator only, in own box, before forwarding, with a reason', async () => {
+  const mk = async (u: string) => {
+    const r = await call(u, 'POST', '/api/workflows/engineering/instances', { input: {} });
+    return (await call(u, 'GET', '/api/tasks?view=team')).body.find((x: any) => x.instanceId === r.body.instanceId);
+  };
+  const t = await mk('alice');
+  assert.equal(t.deleteBlock, null);
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: '  ' })).status, 422, 'a reason is mandatory');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, {})).status, 422);
+  await call('alice', 'POST', `/api/tasks/${t.taskId}/release`);
+  assert.equal((await call('alice', 'GET', '/api/tasks?view=team')).body.find((x: any) => x.taskId === t.taskId).deleteBlock, 'not_in_box');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'ซ้ำ' })).status, 409, 'not in my box');
+  await call('alice', 'POST', `/api/tasks/${t.taskId}/claim`);
+  assert.equal((await call('bob', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'x' })).status, 403, 'another team cannot touch it');
+  assert.equal((await call('root', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'x' })).status, 409, 'an administrator is not the creator');
+  await call('alice', 'PUT', `/api/tasks/${t.taskId}/draft`, { data: { a_request: { customer: { name: 'x' } } } });
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'สร้างซ้ำ' })).status, 200);
+  assert.deepEqual((await call('alice', 'GET', '/api/tasks')).body.filter((x: any) => x.taskId === t.taskId), [], 'gone from every box');
+  const inst = await db.query(`SELECT i.status, e.data FROM rt.instances i JOIN rt.events e ON e.instance_id = i.id AND e.type = 'instance.cancelled' WHERE i.id = $1`, [t.instanceId]);
+  assert.equal(inst.rows[0].status, 'cancelled', 'soft delete: the history stays');
+  const audit = await db.query(`SELECT data FROM audit.log WHERE action = 'task.delete' AND resource_id = $1`, [t.taskId]);
+  assert.equal(audit.rows[0].data.reason, 'สร้างซ้ำ');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'อีกครั้ง' })).status, 409, 'already gone');
+
+  // Once forwarded, the creator can no longer delete: the next task is not theirs and a step is done.
+  const u = await mk('alice');
+  await call('alice', 'POST', `/api/tasks/${u.taskId}/complete`, { data: { a_request: sampleRequest } });
+  const next = (await call('bob', 'GET', '/api/tasks?view=team')).body.find((x: any) => x.instanceId === u.instanceId);
+  assert.equal(next.deleteBlock, 'not_creator');
+  assert.equal((await call('bob', 'POST', `/api/tasks/${next.taskId}/delete`, { reason: 'x' })).status, 409);
+  assert.equal((await call('alice', 'POST', `/api/tasks/${next.taskId}/delete`, { reason: 'x' })).status, 403, 'alice cannot even see the next team task');
+});

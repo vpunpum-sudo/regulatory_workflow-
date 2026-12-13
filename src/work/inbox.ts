@@ -27,7 +27,12 @@ export interface InboxItem {
   /** Key of the workflow definition and the step's label, for display. */
   workflowKey: string;
   label: string | null;
+  /** Why the viewer cannot delete this work item, or null when they can (see TaskInbox.deleteBlock). */
+  deleteBlock: DeleteBlock | null;
 }
+
+/** not_creator: someone else started it. not_in_box: it is not claimed by the viewer. forwarded: a step was already submitted. */
+export type DeleteBlock = 'not_creator' | 'not_in_box' | 'forwarded';
 
 export interface Comment {
   id: string;
@@ -49,9 +54,9 @@ interface TaskRow {
   label: string | null;
 }
 
-const toItem = (r: TaskRow): InboxItem => ({
+const toItem = (r: TaskRow, deleteBlock: DeleteBlock | null): InboxItem => ({
   taskId: r.id, instanceId: r.instance_id, nodeId: r.node_id, team: r.team_key, claimedBy: r.claimed_by,
-  dueAt: r.due_at, slaState: r.sla_state, createdAt: r.created_at, workflowKey: r.workflow_key, label: r.label,
+  dueAt: r.due_at, slaState: r.sla_state, createdAt: r.created_at, workflowKey: r.workflow_key, label: r.label, deleteBlock,
 });
 
 const OPEN = `SELECT o.*, d.key AS workflow_key,
@@ -60,6 +65,12 @@ const OPEN = `SELECT o.*, d.key AS workflow_key,
 
 // Overdue first, then by due date, then oldest.
 const ORDER = `ORDER BY (sla_state = 'breached') DESC, (sla_state = 'warning') DESC, due_at NULLS LAST, created_at`;
+
+function deleteBlockOf(p: Principal, t: TaskRow, f: { creator: string | null; forwarded: boolean } | undefined): DeleteBlock | null {
+  if (!f || f.creator !== p.userId) return 'not_creator';
+  if (f.forwarded) return 'forwarded';
+  return t.claimed_by === p.userId ? null : 'not_in_box';
+}
 
 export class TaskInbox {
   private readonly policy: Policy;
@@ -74,14 +85,43 @@ export class TaskInbox {
 
   async mine(p: Principal): Promise<InboxItem[]> {
     const { rows } = await this.db.query<TaskRow>(`${OPEN} WHERE o.claimed_by = $1 ${ORDER}`, [p.userId]);
-    return rows.map(toItem);
+    return this.withDeleteState(p, rows);
   }
 
   /** Open tasks of the user's teams, claimed or not. */
   async team(p: Principal): Promise<InboxItem[]> {
     if (!p.roles.has('task_worker')) return [];
     const { rows } = await this.db.query<TaskRow>(`${OPEN} WHERE o.team_key = ANY($1) ${ORDER}`, [[...p.teams]]);
-    return rows.map(toItem);
+    return this.withDeleteState(p, rows);
+  }
+
+  private async withDeleteState(p: Principal, rows: TaskRow[]): Promise<InboxItem[]> {
+    if (!rows.length) return [];
+    const { rows: facts } = await this.db.query<{ instance_id: string; creator: string | null; forwarded: boolean }>(
+      `SELECT i.id AS instance_id, c.user_id AS creator,
+              EXISTS (SELECT 1 FROM rt.tasks t WHERE t.instance_id = i.id AND t.status = 'completed') AS forwarded
+         FROM rt.instances i LEFT JOIN work.instance_creators c ON c.instance_id = i.id WHERE i.id = ANY($1)`,
+      [[...new Set(rows.map((r) => r.instance_id))]],
+    );
+    const byInstance = new Map(facts.map((f) => [f.instance_id, f]));
+    return rows.map((r) => toItem(r, deleteBlockOf(p, r, byInstance.get(r.instance_id))));
+  }
+
+  /**
+   * The creator may delete a work item only while it still sits in their own box: they started it,
+   * they hold the open task, and no step has been submitted forward yet. Deleting cancels the
+   * instance (history and audit stay), and a reason is required.
+   */
+  async deleteWork(p: Principal, taskId: string, reason: string): Promise<void> {
+    const t = await this.authorize(p, 'task.read', taskId);
+    const why = reason.trim();
+    const [item] = await this.withDeleteState(p, [t]);
+    if (item!.deleteBlock) throw new ConflictError(`this work item cannot be deleted (${item!.deleteBlock})`);
+    if (!why) throw new ValidationError('a reason is required');
+    if (why.length > 1000) throw new ValidationError('the reason is too long');
+    await this.backend.cancel(t.instance_id, p.username, `deleted by creator: ${why}`);
+    await this.db.query('DELETE FROM work.task_drafts WHERE task_id = $1', [taskId]);
+    await this.audit(p, 'task.delete', taskId, { instanceId: t.instance_id, node: t.node_id, reason: why });
   }
 
   /**
