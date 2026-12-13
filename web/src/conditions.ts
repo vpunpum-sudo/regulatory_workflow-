@@ -12,15 +12,15 @@ export interface Simple { join: 'and' | 'or'; rows: Row[] }
 /** What the Builder knows about a data path: its type, label and fixed choices. */
 export interface FieldInfo { path: string; type: string; label?: string; options?: Array<{ value: Scalar; label: string }> }
 
-export const OPS: Array<{ op: Op; th: string; needsValue: boolean; types?: string[] }> = [
-  { op: '==', th: 'เท่ากับ', needsValue: true },
-  { op: '!=', th: 'ไม่เท่ากับ', needsValue: true },
-  { op: '>', th: 'มากกว่า', needsValue: true, types: ['number', 'integer', 'date'] },
-  { op: '>=', th: 'มากกว่าหรือเท่ากับ', needsValue: true, types: ['number', 'integer', 'date'] },
-  { op: '<', th: 'น้อยกว่า', needsValue: true, types: ['number', 'integer', 'date'] },
-  { op: '<=', th: 'น้อยกว่าหรือเท่ากับ', needsValue: true, types: ['number', 'integer', 'date'] },
-  { op: 'filled', th: 'มีค่า', needsValue: false },
-  { op: 'empty', th: 'ไม่มีค่า', needsValue: false },
+export const OPS: Array<{ op: Op; th: string; en: string; needsValue: boolean; types?: string[] }> = [
+  { op: '==', th: 'เท่ากับ', en: 'equals', needsValue: true },
+  { op: '!=', th: 'ไม่เท่ากับ', en: 'does not equal', needsValue: true },
+  { op: '>', th: 'มากกว่า', en: 'greater than', needsValue: true, types: ['number', 'integer', 'date'] },
+  { op: '>=', th: 'มากกว่าหรือเท่ากับ', en: 'greater than or equal to', needsValue: true, types: ['number', 'integer', 'date'] },
+  { op: '<', th: 'น้อยกว่า', en: 'less than', needsValue: true, types: ['number', 'integer', 'date'] },
+  { op: '<=', th: 'น้อยกว่าหรือเท่ากับ', en: 'less than or equal to', needsValue: true, types: ['number', 'integer', 'date'] },
+  { op: 'filled', th: 'มีค่า', en: 'has a value', needsValue: false },
+  { op: 'empty', th: 'ไม่มีค่า', en: 'has no value', needsValue: false },
 ];
 const COMPARE = new Set(['==', '!=', '>', '>=', '<', '<=']);
 const isScalar = (v: unknown): v is Scalar => ['string', 'number', 'boolean'].includes(typeof v);
@@ -96,17 +96,17 @@ export function buildCondition(s: Simple, fields?: Map<string, FieldInfo>): unkn
 }
 
 /** Short Thai text of a condition, for the label on a path; null when it is not a simple one. */
-export function conditionText(c: unknown, fields?: Map<string, FieldInfo>): string | null {
+export function conditionText(c: unknown, fields?: Map<string, FieldInfo>, tr: (th: string, en: string) => string = (th) => th): string | null {
   const s = parseCondition(c);
   if (!s || !s.rows.length) return null;
   const parts = s.rows.map((r) => {
     const f = fields?.get(r.path);
     const name = f?.label ?? r.path;
     const sym = { '==': '=', '!=': '≠', '>': '>', '>=': '≥', '<': '<', '<=': '≤' } as Record<string, string>;
-    if (r.op === 'filled') return `${name} มีค่า`;
-    if (r.op === 'empty') return `${name} ไม่มีค่า`;
-    const shown = f?.options?.find((o) => o.value === r.value)?.label ?? (typeof r.value === 'boolean' ? (r.value ? 'ใช่' : 'ไม่ใช่') : String(r.value));
+    if (r.op === 'filled') return `${name} ${tr('มีค่า', 'has a value')}`;
+    if (r.op === 'empty') return `${name} ${tr('ไม่มีค่า', 'has no value')}`;
+    const shown = f?.options?.find((o) => o.value === r.value)?.label ?? (typeof r.value === 'boolean' ? (r.value ? tr('ใช่', 'Yes') : tr('ไม่ใช่', 'No')) : String(r.value));
     return `${name} ${sym[r.op]} ${shown}`;
   });
-  return parts.join(s.join === 'and' ? ' และ ' : ' หรือ ');
+  return parts.join(s.join === 'and' ? tr(' และ ', ' and ') : tr(' หรือ ', ' or '));
 }

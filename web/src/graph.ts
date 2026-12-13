@@ -16,15 +16,15 @@ export type FlowEdge = Edge<{ edge: WorkflowEdge }>;
 /** An arrow at the target end, so the direction of every path is visible. */
 export const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 18, height: 18 } as const;
 
-export const NODE_TYPES: Array<{ type: WorkflowNode['type']; th: string }> = [
-  { type: 'task', th: 'งานของคน' },
-  { type: 'service', th: 'งานอัตโนมัติ' },
-  { type: 'timer', th: 'รอเวลา' },
-  { type: 'wait', th: 'รอเหตุการณ์' },
-  { type: 'exclusive', th: 'ทางเลือก/รวมทาง' },
-  { type: 'parallel', th: 'แยกทำพร้อมกัน' },
-  { type: 'join', th: 'รอรวม' },
-  { type: 'end', th: 'จบ' },
+export const NODE_TYPES: Array<{ type: WorkflowNode['type']; th: string; en: string }> = [
+  { type: 'task', th: 'งานของคน', en: 'Human task' },
+  { type: 'service', th: 'งานอัตโนมัติ', en: 'Automatic task' },
+  { type: 'timer', th: 'รอเวลา', en: 'Timer' },
+  { type: 'wait', th: 'รอเหตุการณ์', en: 'Wait for event' },
+  { type: 'exclusive', th: 'ทางเลือก/รวมทาง', en: 'Decision / merge' },
+  { type: 'parallel', th: 'แยกทำพร้อมกัน', en: 'Parallel split' },
+  { type: 'join', th: 'รอรวม', en: 'Join' },
+  { type: 'end', th: 'จบ', en: 'End' },
 ];
 
 export const nodeLabel = (n: WorkflowNode) => {
@@ -35,9 +35,9 @@ export const nodeLabel = (n: WorkflowNode) => {
 };
 
 /** The text on a path: return, default, and the condition in words when the form can read it. */
-export const edgeLabel = (e: WorkflowEdge, fields?: Map<string, FieldInfo>) => {
-  const cond = e.condition !== undefined ? (conditionText(e.condition, fields) ?? 'มีเงื่อนไข') : null;
-  const parts = [e.return ? (e.onReturn === 'keep_siblings' ? 'ส่งกลับ (เก็บสาขาอื่น)' : 'ส่งกลับ') : null, e.default ? 'ค่าเริ่มต้น' : cond ? `ถ้า ${cond}` : null];
+export const edgeLabel = (e: WorkflowEdge, fields?: Map<string, FieldInfo>, tr: (th: string, en: string) => string = (th) => th) => {
+  const cond = e.condition !== undefined ? (conditionText(e.condition, fields, tr) ?? tr('มีเงื่อนไข', 'Has a condition')) : null;
+  const parts = [e.return ? (e.onReturn === 'keep_siblings' ? tr('ส่งกลับ (เก็บสาขาอื่น)', 'Send back (keep other branches)') : tr('ส่งกลับ', 'Send back')) : null, e.default ? tr('ค่าเริ่มต้น', 'Default') : cond ? `${tr('ถ้า', 'If')} ${cond}` : null];
   return parts.filter(Boolean).join(' · ') || undefined;
 };
 

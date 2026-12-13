@@ -1,3 +1,4 @@
+import { useT } from '../locale';
 import type { WorkflowNode } from '../../../src/runtime/types';
 import { NODE_TYPES } from '../graph';
 import { shapeOf } from '../swimlane';
@@ -22,18 +23,19 @@ function Icon({ type }: { type: WorkflowNode['type'] }) {
  * to it, so a flow can be drawn by dropping one shape after another.
  */
 export function ShapePalette({ onAdd }: { onAdd: (type: WorkflowNode['type']) => void }) {
+  const tr = useT();
   return (
-    <div className="wf-palette" aria-label="รูปทรง">
-      <div className="wf-palette-title">รูปทรง</div>
+    <div className="wf-palette" aria-label={tr('รูปทรง', 'Shapes')}>
+      <div className="wf-palette-title">{tr('รูปทรง', 'Shapes')}</div>
       {NODE_TYPES.map((t) => (
-        <button key={t.type} aria-label={`+ ${t.th}`} title={`ลากไปวางบนแผนภาพ หรือคลิกเพื่อเพิ่ม: ${t.th}`} draggable
+        <button key={t.type} aria-label={`+ ${tr(t.th, t.en)}`} title={tr(`ลากไปวางบนแผนภาพ หรือคลิกเพื่อเพิ่ม: ${t.th}`, `Drag onto the diagram or click to add: ${t.en}`)} draggable
           onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, t.type); e.dataTransfer.effectAllowed = 'copy'; }}
           onClick={() => onAdd(t.type)}>
           <Icon type={t.type} />
-          <span>{t.th}</span>
+          <span>{tr(t.th, t.en)}</span>
         </button>
       ))}
-      <p className="wf-palette-hint">เลือกขั้นตอนไว้ก่อน แล้วลากรูปทรงมาวาง ระบบจะต่อเส้นจากขั้นตอนนั้นให้</p>
+      <p className="wf-palette-hint">{tr('เลือกขั้นตอนไว้ก่อน แล้วลากรูปทรงมาวาง ระบบจะต่อเส้นจากขั้นตอนนั้นให้', 'Select a step first, then drag a shape onto the canvas. The system connects it to that step.')}</p>
     </div>
   );
 }
