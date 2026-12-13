@@ -188,6 +188,17 @@ export const coreComponents: ComponentManifest[] = [
     permissions: { requires: ['field.read'], dataClassMax: 'confidential' },
     events: [],
     examples: { config: { expression: { '*': [2, 3] }, decimals: 2 }, valid: [6, 0.5], invalid: ['6'] } }),
+  // Bar chart of a table on the screen (config.source): read-only, never stored.
+  core({ key: 'core.chart', version: '1.0.0', name: { th: 'กราฟแท่ง', en: 'Bar chart' }, category: 'basic', binds: ['array'],
+    configSchema: { type: 'object', properties: {
+      source: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}(\\.[a-z][a-z0-9_]{0,62}){1,3}$' },
+      category: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' },
+      value: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' },
+      unit: { type: 'string' },
+    }, required: ['source', 'category', 'value'], additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'confidential' },
+    events: [],
+    examples: { config: { source: 'n.items', category: 'item', value: 'qty', unit: 'ชิ้น' }, valid: [[{ item: 'สายไฟ', qty: 2 }], []], invalid: ['สายไฟ', { item: 'สายไฟ' }] } }),
   core({ key: 'core.checkbox', version: '1.0.0', name: { th: 'ช่องทำเครื่องหมาย', en: 'Checkbox' }, category: 'basic', binds: ['boolean'],
     configSchema: { type: 'object', additionalProperties: false },
     examples: { config: {}, valid: [true, false], invalid: ['true', 1] } }),

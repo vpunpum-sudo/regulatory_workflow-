@@ -246,19 +246,19 @@ function ArtifactList() {
       <h3>สร้าง Workflow ใหม่</h3>
       <NoTeamsHint teams={teams} />
       <div className="row">
-        <input aria-label="key ของ Workflow" placeholder="key เช่น site_survey" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
-        <input aria-label="ชื่อ Workflow" placeholder="ชื่อ" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <TeamSelect label="ทีมเจ้าของ" empty="— เลือกทีมเจ้าของ —" teams={teams} value={form.ownerTeam} onChange={(v) => setForm({ ...form, ownerTeam: v })} />
+        <input aria-label="key ของ Workflow" placeholder="key เช่น site_survey" value={form.key} onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))} />
+        <input aria-label="ชื่อ Workflow" placeholder="ชื่อ" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+        <TeamSelect label="ทีมเจ้าของ" empty="— เลือกทีมเจ้าของ —" teams={teams} value={form.ownerTeam} onChange={(v) => setForm((f) => ({ ...f, ownerTeam: v }))} />
         <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam} onClick={create}>สร้าง</button>
         <label className="file">นำเข้าไฟล์ <input type="file" accept="application/json" onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} /></label>
       </div>
       <h3>สร้างหน้าจอใหม่</h3>
       <div className="row">
-        <input aria-label="key ของหน้าจอ" placeholder="key เช่น scr_survey" value={screenForm.key} onChange={(e) => setScreenForm({ ...screenForm, key: e.target.value })} />
-        <input aria-label="ชื่อหน้าจอ" placeholder="ชื่อหน้าจอ" value={screenForm.name} onChange={(e) => setScreenForm({ ...screenForm, name: e.target.value })} />
-        <input aria-label="รหัสขั้นตอน" list="task-node-ids" placeholder="รหัสขั้นตอน (node id)" value={screenForm.nodeId} onChange={(e) => setScreenForm({ ...screenForm, nodeId: e.target.value })} />
+        <input aria-label="key ของหน้าจอ" placeholder="key เช่น scr_survey" value={screenForm.key} onChange={(e) => setScreenForm((f) => ({ ...f, key: e.target.value }))} />
+        <input aria-label="ชื่อหน้าจอ" placeholder="ชื่อหน้าจอ" value={screenForm.name} onChange={(e) => setScreenForm((f) => ({ ...f, name: e.target.value }))} />
+        <input aria-label="รหัสขั้นตอน" list="task-node-ids" placeholder="รหัสขั้นตอน (node id)" value={screenForm.nodeId} onChange={(e) => setScreenForm((f) => ({ ...f, nodeId: e.target.value }))} />
         <datalist id="task-node-ids">{workflowNodes.map((n) => <option key={n} value={n} />)}</datalist>
-        <TeamSelect label="ทีมที่ทำขั้นตอนนี้" empty="— ทีมที่ทำขั้นตอนนี้ —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm({ ...screenForm, team: v })} />
+        <TeamSelect label="ทีมที่ทำขั้นตอนนี้" empty="— ทีมที่ทำขั้นตอนนี้ —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm((f) => ({ ...f, team: v }))} />
         <button className="primary" disabled={!screenForm.key || !screenForm.name || !screenForm.nodeId || !form.ownerTeam} onClick={createScreen}>สร้างหน้าจอ</button>
       </div>
       <p className="muted small">หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่ · หน้าจอเดียวใช้กับหลายขั้นตอนได้ ข้อมูลที่กรอกจะแยกเก็บตามขั้นตอน</p>

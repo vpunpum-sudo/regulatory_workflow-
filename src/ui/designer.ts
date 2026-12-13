@@ -24,6 +24,8 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return { type: 'string', format: 'date-time' };
     case 'core.checkbox':
       return { type: 'boolean' };
+    case 'core.chart':
+      return { type: 'array', items: { type: 'object' } };
     case 'core.select':
     case 'core.radio': {
       // Reference-backed options change over time: the server adds the current codes when it runs.
@@ -100,12 +102,24 @@ export function freePath(body: ScreenBody, base = 'field'): string {
   }
 }
 
+/** A new chart starts on the first table of the screen: its first text column by its first number column. */
+function chartDefaults(body: ScreenBody): Record<string, unknown> {
+  const table = body.fields.find((f) => f.component === 'core.table');
+  const cols = (table?.config?.columns as Array<{ key: string; type?: string }> | undefined) ?? [];
+  return {
+    source: table?.path ?? `${body.nodeId}.items`,
+    category: cols.find((c) => c.type !== 'number')?.key ?? 'item',
+    value: cols.find((c) => c.type === 'number')?.key ?? 'qty',
+  };
+}
+
 /** New field for the palette: editable for `roles`, half width on desktop. */
 export function newField(body: ScreenBody, component: string, label: string, roles: string[]): FieldDef {
   const config = component === 'core.select' || component === 'core.radio' ? { options: [{ value: 'option_1', label: 'ตัวเลือก 1' }] }
     : component === 'core.table' ? { columns: [{ key: 'item', label: 'รายการ', type: 'text' }, { key: 'qty', label: 'จำนวน', type: 'number' }] }
       : component === 'core.computed' ? { expression: { '+': [0, 0] } }
-        : undefined;
+        : component === 'core.chart' ? chartDefaults(body)
+          : undefined;
   return {
     path: freePath(body),
     component,
