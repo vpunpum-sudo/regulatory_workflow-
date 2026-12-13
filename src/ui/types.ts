@@ -78,6 +78,8 @@ export interface ScreenProjection {
     hidden?: boolean;
   }>;
   actions: Array<{ id: string; label: { th: string; en?: string } }>;
+  /** Set when the field values include a draft the viewer saved earlier (not yet submitted). */
+  draft?: { savedAt: string };
 }
 
 export interface FieldError {
