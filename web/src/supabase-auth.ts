@@ -18,13 +18,30 @@ const load = (): Session | null => {
 };
 const save = (s: Session | null) => (s ? window.sessionStorage.setItem(STORE, JSON.stringify(s)) : window.sessionStorage.removeItem(STORE));
 
+/** Why a sign-in failed, so the login page can say it in the user's language. */
+export type SignInErrorCode = 'invalid' | 'unconfirmed' | 'network' | 'config' | 'other';
+export class SignInError extends Error {
+  constructor(readonly code: SignInErrorCode, message: string) { super(message); }
+}
+
 async function token(grant: 'password' | 'refresh_token', body: Record<string, string>): Promise<Session> {
-  if (!URL_ || !KEY) throw new Error('ยังไม่ได้ตั้งค่า VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY');
-  const res = await fetch(`${URL_}/auth/v1/token?grant_type=${grant}`, {
-    method: 'POST', headers: { apikey: KEY, 'content-type': 'application/json' }, body: JSON.stringify(body),
-  });
+  if (!URL_ || !KEY) throw new SignInError('config', 'ยังไม่ได้ตั้งค่า VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY');
+  let res: Response;
+  try {
+    res = await fetch(`${URL_}/auth/v1/token?grant_type=${grant}`, {
+      method: 'POST', headers: { apikey: KEY, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+  } catch {
+    throw new SignInError('network', 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้');
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(grant === 'password' ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' : (data.msg ?? 'session หมดอายุ'));
+  if (!res.ok) {
+    if (grant !== 'password') throw new Error(data.msg ?? 'session หมดอายุ');
+    const code = String(data.error_code ?? data.error ?? '');
+    if (code === 'email_not_confirmed' || /not confirmed/i.test(String(data.msg ?? ''))) throw new SignInError('unconfirmed', 'ยังไม่ได้ยืนยันอีเมล');
+    if (res.status >= 500) throw new SignInError('other', 'เซิร์ฟเวอร์ขัดข้อง');
+    throw new SignInError('invalid', 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+  }
   return { access_token: data.access_token, refresh_token: data.refresh_token, expires_at: data.expires_at ?? Math.floor(Date.now() / 1000) + (data.expires_in ?? 3600) };
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { User } from 'oidc-client-ts';
 import { api, ApiError } from './api';
 import { currentUser, supabaseMode, userManager } from './auth';
-import { signInWithPassword } from './supabase-auth';
+import { Login } from './pages/Login';
 import { AccessAdmin } from './pages/AccessAdmin';
 import { Builder } from './pages/Builder';
 import { Integrations } from './pages/Integrations';
@@ -42,7 +42,6 @@ export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
-  const [cred, setCred] = useState({ email: '', password: '' });
   const hash = useHash();
   const [locale, setLocale] = useLocale();
   const page = hash.split('/')[1] || 'inbox';
@@ -62,41 +61,9 @@ export function App() {
   useEffect(() => { if (user) loadMe(); }, [user]);
 
   if (user === undefined) return <p className="pad">{locale === 'en' ? 'Loading…' : 'กำลังโหลด…'}</p>;
-  if (user && denied) {
-    return (
-      <main className="login">
-        <h1>Workflow Platform</h1>
-        <p className="error" role="alert">{locale === 'en' ? 'This account is not allowed to use the system. Ask an administrator to add your email.' : 'บัญชีนี้ยังไม่ได้รับอนุญาตให้ใช้ระบบ กรุณาแจ้งผู้ดูแลระบบให้เพิ่มอีเมลของคุณ'}</p>
-        <button onClick={() => userManager.signoutRedirect()}>{locale === 'en' ? 'Sign out' : 'ออกจากระบบ'}</button>
-      </main>
-    );
-  }
-  if (!user && supabaseMode) {
-    return (
-      <main className="login">
-        <h1>Workflow Platform</h1>
-        <form className="card" onSubmit={(e) => {
-          e.preventDefault();
-          signInWithPassword(cred.email, cred.password).then(() => window.location.reload()).catch((err) => setError(err.message));
-        }}>
-          <input type="email" required autoComplete="username" aria-label={locale === 'en' ? 'Email' : 'อีเมล'} placeholder={locale === 'en' ? 'Email' : 'อีเมล'} value={cred.email} onChange={(e) => setCred({ ...cred, email: e.target.value })} />
-          <input type="password" required autoComplete="current-password" aria-label={locale === 'en' ? 'Password' : 'รหัสผ่าน'} placeholder={locale === 'en' ? 'Password' : 'รหัสผ่าน'} value={cred.password} onChange={(e) => setCred({ ...cred, password: e.target.value })} />
-          <button className="primary" type="submit">{locale === 'en' ? 'Sign in' : 'เข้าสู่ระบบ'}</button>
-          {error && <p className="error" role="alert">{error}</p>}
-        </form>
-      </main>
-    );
-  }
-  if (!user) {
-    return (
-      <main className="login">
-        <h1>Workflow Platform</h1>
-        <p className="muted">{locale === 'en' ? 'Dev/Test environment · synthetic data only' : 'สภาพแวดล้อม Dev/Test · ข้อมูลสังเคราะห์เท่านั้น'}</p>
-        <button className="primary" onClick={() => userManager.signinRedirect()}>{locale === 'en' ? 'Sign in' : 'เข้าสู่ระบบ'}</button>
-        {error && <p className="error">{error}</p>}
-      </main>
-    );
-  }
+  if (user && denied) return <Login locale={locale} onLocale={setLocale} mode="denied" onSignOut={() => userManager.signoutRedirect()} />;
+  if (!user && supabaseMode) return <Login locale={locale} onLocale={setLocale} mode="password" onSignedIn={() => window.location.reload()} />;
+  if (!user) return <Login locale={locale} onLocale={setLocale} mode="sso" onSso={() => userManager.signinRedirect()} error={error} />;
 
   const can = (r: string) => me?.roles.includes(r) || me?.roles.includes('platform_admin');
   const show = {
