@@ -205,6 +205,7 @@ export function createApi(deps: ApiDeps): ApiServer {
   route('POST', '/api/tasks/:id/reroute', async ({ p, params, body }) => (await deps.inbox.reroute(p, params.id!, str(body, 'team'), str(body, 'reason')), { ok: true }));
   route('GET', '/api/tasks/:id/comments', async ({ p, params }) => deps.inbox.comments(p, params.id!));
   route('POST', '/api/tasks/:id/comments', async ({ p, params, body }) => (await deps.inbox.addComment(p, params.id!, str(body, 'body')), { ok: true }));
+  route('POST', '/api/tasks/:id/delete', async ({ p, params, body }) => (await deps.inbox.deleteWork(p, params.id!, str(body, 'reason')), { ok: true }));
   route('PUT', '/api/tasks/:id/draft', async ({ p, params, body }) => {
     if (!body || typeof body.data !== 'object' || body.data === null || Array.isArray(body.data)) throw new ValidationError('body.data must be an object');
     return deps.inbox.saveDraft(p, params.id!, body.data);

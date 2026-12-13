@@ -6,7 +6,7 @@ import { useLocale } from '../locale';
 import { ComponentRegistry, type ComponentManifest } from '../../../src/ui/registry';
 import type { ScreenProjection } from '../../../src/ui/types';
 
-interface Item { taskId: string; instanceId: string; nodeId: string; workflowKey: string; label: string | null; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string }
+interface Item { taskId: string; instanceId: string; nodeId: string; workflowKey: string; label: string | null; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string; deleteBlock: 'not_creator' | 'not_in_box' | 'forwarded' | null }
 interface Comment { id: string; author: string; body: string; at: string }
 
 const registry = new ComponentRegistry();
@@ -175,6 +175,21 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
       else setMsg((e as Error).message);
     }
   };
+  // Delete: only the creator, while the work item is still in their own box and not forwarded.
+  const [deleting, setDeleting] = useState(false);
+  const [reason, setReason] = useState('');
+  const blockText = {
+    not_creator: en ? 'Only the person who created this work item can delete it.' : 'ลบได้เฉพาะผู้ที่สร้างงานนี้',
+    not_in_box: en ? 'It can be deleted only while it is in your own box. Claim it first.' : 'ลบได้เฉพาะเมื่องานอยู่ในกล่องของคุณ (ต้องรับงานก่อน)',
+    forwarded: en ? 'It was already forwarded to the next step, so it can no longer be deleted.' : 'งานถูกส่งต่อไปแล้ว จึงลบไม่ได้อีก',
+  };
+  const doDelete = async () => {
+    try {
+      setMsg(null);
+      await api('POST', `/api/tasks/${item.taskId}/delete`, { reason });
+      onDone();
+    } catch (e) { setMsg((e as Error).message); }
+  };
   const canDraft = !!screen && screen.fields.some((f) => f.mode === 'edit') && item.claimedBy === me;
 
   return (
@@ -185,6 +200,25 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
         <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/release`))}>{en ? 'Return to queue' : 'คืนงานเข้าคิว'}</button>
         <button onClick={() => { const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)'); if (u) act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: u })); }}>{en ? 'Delegate' : 'ส่งต่อ'}</button>
       </div>
+      <div className="row">
+        <button className="danger" disabled={item.deleteBlock !== null} title={item.deleteBlock ? blockText[item.deleteBlock] : undefined} onClick={() => setDeleting(!deleting)}>
+          {en ? 'Delete work item' : 'ลบงาน'}
+        </button>
+        {item.deleteBlock && <span className="muted small">{blockText[item.deleteBlock]}</span>}
+      </div>
+      {deleting && !item.deleteBlock && (
+        <div className="pad">
+          <label>
+            {en ? 'Reason for deleting (required)' : 'เหตุผลที่ลบงาน (จำเป็นต้องระบุ)'}
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} rows={2} />
+          </label>
+          <div className="row">
+            <button className="danger" disabled={!reason.trim()} onClick={doDelete}>{en ? 'Confirm delete' : 'ยืนยันการลบ'}</button>
+            <button onClick={() => { setDeleting(false); setReason(''); }}>{en ? 'Cancel' : 'ยกเลิก'}</button>
+            <span className="muted small">{en ? 'The history and the reason stay in the audit log.' : 'ประวัติและเหตุผลจะยังเก็บไว้ในบันทึกการตรวจสอบ'}</span>
+          </div>
+        </div>
+      )}
       {msg && <p className="error">{msg}</p>}
       {errors.length > 0 && <ul className="error">{errors.map((e) => <li key={e.path}><code>{e.path}</code>: {e.message}</li>)}</ul>}
       {screen && screen.fields.length === 0 && screen.actions.length === 0 && (
