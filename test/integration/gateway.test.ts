@@ -12,6 +12,7 @@ import { Directory } from '../../src/iam/directory.js';
 import { OidcVerifier } from '../../src/iam/oidc.js';
 import { connectorProblems } from '../../src/integration/config.js';
 import { IntegrationError, IntegrationGateway } from '../../src/integration/gateway.js';
+import { sign } from '../../src/integration/inbound.js';
 import { Keyring } from '../../src/integration/secrets.js';
 import { IntegrationService } from '../../src/integration/service.js';
 import { ManualClock } from '../../src/runtime/clock.js';
@@ -229,6 +230,53 @@ test('OAuth2 client credentials and Basic auth; tokens are cached', async () => 
   assert.equal((await gateway.call('survey_basic', 'get_survey', { site: 'A', phone: '1' })).length_m, 1250);
   const logs = (await db.query(`SELECT url, request, response, error FROM integ.call_log`)).rows;
   assert.ok(!JSON.stringify(logs).includes(CLIENT_SECRET) && !JSON.stringify(logs).includes(Buffer.from(`svc:${API_KEY}`).toString('base64')));
+});
+
+test('outbound signed webhook (hmac auth): the receiver can verify the signature; mock mode sends nothing', async () => {
+  const HOOK_SECRET = `whsec-${randomBytes(8).toString('hex')}`;
+  const got: Array<{ headers: IncomingMessage['headers']; body: string }> = [];
+  const receiver = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      got.push({ headers: req.headers, body });
+      const ok = req.headers['x-signature'] === sign(HOOK_SECRET, String(req.headers['x-timestamp']), body);
+      res.writeHead(ok ? 202 : 401, { 'content-type': 'application/json' }).end('{}');
+    });
+  });
+  await new Promise<void>((r) => receiver.listen(0, '127.0.0.1', r));
+  const recvHost = `127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+  try {
+    assert.equal((await call('dana', 'PUT', '/api/integration/secrets/hook_secret', { value: HOOK_SECRET, ownerTeam: 'platform' })).status, 200);
+    assert.equal((await call('root', 'POST', '/api/integration/egress', { host: recvHost, note: 'local webhook receiver' })).status, 200);
+    const hook = {
+      baseUrl: `http://${recvHost}`, mode: 'live', auth: { type: 'hmac', secret: 'hook_secret' }, timeoutMs: 2000,
+      operations: { notify: { method: 'POST', path: '/events', body: [{ target: 'case', expr: { var: 'case' } }] } },
+    };
+    assert.equal((await call('dana', 'PUT', '/api/integration/connectors/hook_out', { name: 'Outbound webhook', ownerTeam: 'platform', config: hook })).status, 200);
+    assert.deepEqual(await gateway.call('hook_out', 'notify', { case: 'C-1' }, { idempotencyKey: 'delivery-1' }), { status: 202, body: {} });
+    assert.equal(got.length, 1);
+    assert.equal(got[0]!.body, '{"case":"C-1"}');
+    assert.equal(got[0]!.headers['x-delivery-id'], 'delivery-1', 'the idempotency key is the delivery id, so a retry is recognisable');
+    assert.match(String(got[0]!.headers['x-signature']), /^sha256=[0-9a-f]{64}$/);
+    // The signature, secret and body of a call never reach the call log as a secret.
+    const logs = JSON.stringify((await db.query(`SELECT url, request, response, error FROM integ.call_log WHERE connector_key = 'hook_out'`)).rows);
+    assert.ok(!logs.includes(HOOK_SECRET));
+    // A wrong secret on the sender side is rejected by the receiver (401 is not retried).
+    await call('dana', 'PUT', '/api/integration/secrets/hook_secret', { value: 'something-else', ownerTeam: 'platform' });
+    await assert.rejects(gateway.call('hook_out', 'notify', { case: 'C-2' }), (e: IntegrationError) => e.status === 401 && !e.retryable);
+    // Config checks: hmac needs a secret, and signing headers cannot be written by hand.
+    assert.match(connectorProblems({ ...hook, auth: { type: 'hmac' } } as never).join(), /needs a secret/);
+    assert.match(connectorProblems({ ...hook, operations: { n: { method: 'POST', path: '/e', headers: { 'X-Signature': 'x' } } } } as never).join(), /must come from auth/);
+    // Mock mode: nothing is sent.
+    const n = got.length;
+    const mock = { ...hook, mode: 'mock', fixtures: [{ operation: 'notify', status: 202, body: {} }] };
+    assert.equal((await call('dana', 'PUT', '/api/integration/connectors/hook_mock', { name: 'Outbound webhook (mock)', ownerTeam: 'platform', config: mock })).status, 200);
+    assert.equal((await gateway.call('hook_mock', 'notify', { case: 'C-3' })).status, 202);
+    assert.equal(got.length, n);
+  } finally {
+    await new Promise((r) => receiver.close(r));
+  }
 });
 
 test('mock mode answers from fixtures without the network; rate limit', async () => {

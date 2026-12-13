@@ -13,7 +13,7 @@ interface Schedule { key: string; name: string; ownerTeam: string; spec: any; en
 interface Host { host: string; note: string | null }
 interface Call { id: number; connector: string; operation: string; mode: string; method: string; url: string; request: unknown; status: number | null; response: unknown; error: string | null; durationMs: number; at: string; attempt: number | null; nodeId: string | null }
 
-const AUTH_TH: Record<string, string> = { none: 'ไม่มี', api_key: 'API Key', basic: 'Basic', oauth2_cc: 'OAuth2 Client Credentials' };
+const AUTH_TH: Record<string, string> = { none: 'ไม่มี', api_key: 'API Key', basic: 'Basic', oauth2_cc: 'OAuth2 Client Credentials', hmac: 'ลายเซ็น HMAC (Webhook ขาออก)' };
 const example = {
   baseUrl: 'http://127.0.0.1:4010',
   mode: 'mock',
