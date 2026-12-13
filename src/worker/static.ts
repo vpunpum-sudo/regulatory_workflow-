@@ -20,7 +20,12 @@ export default {
     const headers = new Headers(req.headers);
     headers.delete('host');
     try {
-      return await fetch(origin + url.pathname + url.search, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body, redirect: 'manual' });
+      const res = await fetch(origin + url.pathname + url.search, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body, redirect: 'manual' });
+      // Cloudflare's own error pages (tunnel down, URL gone: 502-504, 52x, 530) are HTML; answer JSON the page can show.
+      if (res.status >= 502 && !(res.headers.get('content-type') ?? '').includes('application/json')) {
+        return json(502, { error: 'bad_gateway', message: `The API is not reachable (HTTP ${res.status}). Check that the API and the tunnel are running and that API_ORIGIN is the current tunnel URL.` });
+      }
+      return res;
     } catch {
       return json(502, { error: 'bad_gateway', message: 'The API is not reachable.' });
     }

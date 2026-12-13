@@ -6,18 +6,29 @@ export class ApiError extends Error {
   }
 }
 
+/** How long a JSON call may wait before the page says the API is not answering. */
+const TIMEOUT_MS = 30_000;
+
+/** The message to show for a failed call: never empty, so a failure is never silent. */
+const failure = (res: Response, data: { message?: string }) =>
+  data.message || res.statusText || `API ตอบกลับผิดพลาด (HTTP ${res.status})`;
+
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const user = await userManager.getUser();
   const res = await fetch(path, {
     method,
+    signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: {
       ...(user ? { authorization: `Bearer ${user.access_token}` } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch((e: unknown) => {
+    const timedOut = e instanceof DOMException && e.name === 'TimeoutError';
+    throw new ApiError(0, timedOut ? 'API ไม่ตอบสนอง (เครื่องที่รัน API หรือ Tunnel อาจปิดอยู่)' : 'เชื่อมต่อ API ไม่ได้');
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.message ?? res.statusText, data.fields);
+  if (!res.ok) throw new ApiError(res.status, failure(res, data), data.fields);
   return data as T;
 }
 
@@ -30,7 +41,7 @@ export async function upload<T = any>(path: string, file: File): Promise<T> {
     body: file,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.message ?? res.statusText);
+  if (!res.ok) throw new ApiError(res.status, failure(res, data));
   return data as T;
 }
 
@@ -40,7 +51,7 @@ export async function download(path: string): Promise<Blob> {
   const res = await fetch(path, { headers: user ? { authorization: `Bearer ${user.access_token}` } : {} });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, data.message ?? res.statusText);
+    throw new ApiError(res.status, failure(res, data));
   }
   return res.blob();
 }
