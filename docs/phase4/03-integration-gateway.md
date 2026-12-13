@@ -12,8 +12,9 @@
   - `query`, `body` และ `response` เขียนเป็นกฎ Mapping (JSON Logic) แบบเดียวกับ Phase 4 งานที่ 2
 - **Auth (FR-INT-03):**
   - แบบที่รองรับ: API Key (ตั้งชื่อ Header ได้), Basic และ OAuth2 Client Credentials
+  - **Webhook ขาออก (FR-INT-02):** `auth.type = hmac` ลงลายเซ็นทุกคำขอด้วย HMAC-SHA256 ของ `<x-timestamp>.<body>` ส่งใน `x-timestamp`, `x-signature: sha256=…` และ `x-delivery-id` (ใช้ idempotency key ของ Step เป็น delivery id เพื่อให้ผู้รับกันซ้ำได้) วิธีเดียวกับ Webhook ขาเข้า ผู้รับตรวจได้ด้วยสูตรเดียวกัน ทดสอบกับผู้รับในเครื่องและ Mock เท่านั้น ยังไม่ส่งไประบบจริง
   - OAuth2 เก็บ Token ไว้ใช้จนใกล้หมดอายุ และล้างทิ้งเมื่อได้ 401
-  - Header ที่เป็นข้อมูลลับ (Authorization, Cookie, X-API-Key) เขียนลงใน Config ตรง ๆ ไม่ได้
+  - Header ที่เป็นข้อมูลลับ (Authorization, Cookie, X-API-Key, X-Signature, X-Timestamp, X-Delivery-Id) เขียนลงใน Config ตรง ๆ ไม่ได้
 - **Secret (FR-INT-10):** เก็บแบบ Envelope Encryption (`src/integration/secrets.ts`):
   - แต่ละค่ามีคีย์ข้อมูล (DEK) ของตัวเองแบบ AES-256-GCM
   - DEK ถูกเข้ารหัสอีกชั้นด้วย KEK จาก `INTEGRATION_KEK`
