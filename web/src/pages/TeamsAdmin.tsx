@@ -93,8 +93,12 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
                 {tm.active
                   ? <button onClick={() => { if (window.confirm(t(`ปิดใช้งานทีม ${tm.name}? สมาชิกและงานเดิมยังอยู่ แต่เลือกทีมนี้ให้งานใหม่ไม่ได้`, `Deactivate team ${tm.name}? Members and open work stay, but the team cannot be chosen for new work.`))) void run(t(`ปิดใช้งานทีม ${tm.name} แล้ว`, `Deactivated team ${tm.name}`), () => api('PATCH', `/api/admin/teams/${tm.key}`, { active: false })); }}>{t('ปิดใช้งาน', 'Deactivate')}</button>
                   : <button onClick={() => void run(t(`เปิดใช้งานทีม ${tm.name} อีกครั้งแล้ว`, `Reactivated team ${tm.name}`), () => api('PATCH', `/api/admin/teams/${tm.key}`, { active: true }))}>{t('เปิดใช้งานอีกครั้ง', 'Reactivate')}</button>}
-                {tm.members === 0 && tm.workflows === 0 && (
+                {tm.members === 0 && tm.workflows === 0 ? (
                   <button onClick={() => { if (window.confirm(t(`ลบทีม ${tm.name} (${tm.key})? ลบแล้วกู้คืนไม่ได้`, `Delete team ${tm.name} (${tm.key})? This cannot be undone.`))) void run(t(`ลบทีม ${tm.name} แล้ว`, `Deleted team ${tm.name}`), () => api('DELETE', `/api/admin/teams/${tm.key}`)); }}>{t('ลบ', 'Delete')}</button>
+                ) : (
+                  <button disabled title={t(
+                    `ลบไม่ได้: ทีมนี้มีสมาชิก ${tm.members} คน และถูกใช้ใน ${tm.workflows} Workflow/หน้าจอ — ย้ายสมาชิกออกและเลิกใช้ในงานออกแบบก่อน หรือใช้ "ปิดใช้งาน" แทน`,
+                    `Cannot delete: ${tm.members} member(s) and ${tm.workflows} workflow(s)/screen(s) use this team. Remove them first, or deactivate instead.`)}>{t('ลบ', 'Delete')}</button>
                 )}
               </div></td>
             </tr>
