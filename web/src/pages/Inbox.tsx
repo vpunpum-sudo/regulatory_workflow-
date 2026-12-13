@@ -65,8 +65,8 @@ export function Inbox() {
     <div className={`inbox${open ? ' has-open' : ''}`}>
       <section className="list">
         <div className="tabs">
-          <button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}>คิวของทีม</button>
-          <button className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>งานที่ฉันรับ</button>
+          <button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}>{en ? 'Team queue' : 'คิวของทีม'}</button>
+          <button className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>{en ? 'My work' : 'งานที่ฉันรับ'}</button>
         </div>
         <div className="start-new">
           <button className="primary" onClick={() => setPicking(!picking)} aria-expanded={picking}>
@@ -106,14 +106,14 @@ export function Inbox() {
             <li key={t.taskId} className={`${open?.taskId === t.taskId ? 'sel' : ''} ${t.slaState === 'breached' ? 'late' : ''}`} onClick={() => setOpen(t)}>
               <strong>{t.label ?? t.nodeId}</strong> <span className="muted">· {t.team}</span>
               <div className="muted small"><code>{t.workflowKey}</code> · {t.nodeId}</div>
-              <div className="muted small">กำหนด {fmt(t.dueAt)} {t.slaState === 'breached' && <b className="late">เกิน SLA</b>}{t.slaState === 'warning' && <b className="warn-text">ใกล้ครบกำหนด</b>} {t.claimedBy ? '· มีผู้รับแล้ว' : '· ยังไม่มีผู้รับ'}</div>
+              <div className="muted small">{en ? 'Due' : 'กำหนด'} {fmt(t.dueAt)} {t.slaState === 'breached' && <b className="late">{en ? 'SLA breached' : 'เกิน SLA'}</b>}{t.slaState === 'warning' && <b className="warn-text">{en ? 'Due soon' : 'ใกล้ครบกำหนด'}</b>} {t.claimedBy ? (en ? '· claimed' : '· มีผู้รับแล้ว') : (en ? '· unclaimed' : '· ยังไม่มีผู้รับ')}</div>
             </li>
           ))}
         </ul>
       </section>
       <section className="detail">
-        {open && <button className="back-to-list" onClick={() => setOpen(null)}>← กลับไปที่รายการ</button>}
-        {open ? <TaskDetail key={open.taskId} item={open} onDone={() => { setOpen(null); load(); }} act={act} /> : <p className="muted pad">เลือกงานจากรายการ</p>}
+        {open && <button className="back-to-list" onClick={() => setOpen(null)}>{en ? '← Back to list' : '← กลับไปที่รายการ'}</button>}
+        {open ? <TaskDetail key={open.taskId} item={open} onDone={() => { setOpen(null); load(); }} act={act} /> : <p className="muted pad">{en ? 'Pick a work item from the list' : 'เลือกงานจากรายการ'}</p>}
       </section>
       <style>{screenCss}</style>
     </div>
@@ -126,6 +126,7 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
   const [text, setText] = useState('');
   const [errors, setErrors] = useState<Array<{ path: string; message: string }>>([]);
   const [locale] = useLocale();
+  const en = locale === 'en';
   const [msg, setMsg] = useState<string | null>(null);
   const load = () => {
     api<ScreenProjection>('GET', `/api/tasks/${item.taskId}/screen`).then(setScreen).catch((e) => setMsg(e.message));
@@ -162,9 +163,9 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
     <div className="pad">
       <h3>{item.nodeId}</h3>
       <div className="row">
-        <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/claim`))}>รับงาน</button>
-        <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/release`))}>คืนงานเข้าคิว</button>
-        <button onClick={() => { const u = window.prompt('ส่งต่อให้ (username ในทีมเดียวกัน)'); if (u) act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: u })); }}>ส่งต่อ</button>
+        <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/claim`))}>{en ? 'Claim' : 'รับงาน'}</button>
+        <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/release`))}>{en ? 'Return to queue' : 'คืนงานเข้าคิว'}</button>
+        <button onClick={() => { const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)'); if (u) act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: u })); }}>{en ? 'Delegate' : 'ส่งต่อ'}</button>
       </div>
       {msg && <p className="error">{msg}</p>}
       {errors.length > 0 && <ul className="error">{errors.map((e) => <li key={e.path}><code>{e.path}</code>: {e.message}</li>)}</ul>}
@@ -173,11 +174,11 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
           <ScreenRenderer projection={screen} registry={registry} files={files} errors={errors} locale={locale} />
         </div>
       )}
-      <h4>ความคิดเห็น</h4>
+      <h4>{en ? 'Comments' : 'ความคิดเห็น'}</h4>
       <ul className="comments">{comments.map((c) => <li key={c.id}><b>{c.author}</b> <span className="muted small">{fmt(c.at)}</span><div>{c.body}</div></li>)}</ul>
       <div className="row">
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="เขียนความคิดเห็น" />
-        <button disabled={!text.trim()} onClick={async () => { await api('POST', `/api/tasks/${item.taskId}/comments`, { body: text }); setText(''); load(); }}>ส่ง</button>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={en ? 'Write a comment' : 'เขียนความคิดเห็น'} />
+        <button disabled={!text.trim()} onClick={async () => { await api('POST', `/api/tasks/${item.taskId}/comments`, { body: text }); setText(''); load(); }}>{en ? 'Send' : 'ส่ง'}</button>
       </div>
     </div>
   );
