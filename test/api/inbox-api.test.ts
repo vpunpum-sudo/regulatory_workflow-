@@ -96,8 +96,8 @@ test('Scenario C through the API: queue, claim, delegate, screen permissions, co
   assert.equal(a.nodeId, 'a_request');
   assert.deepEqual((await call('bob', 'GET', '/api/tasks?view=team')).body, [], 'other teams see nothing');
   assert.equal((await call('bob', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 403);
-  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 409, 'claim first');
-  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 200);
+  assert.equal(a.claimedBy, (await call('alice', 'GET', '/api/me')).body.userId, 'the creator holds the first task from the start');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 200, 'claiming again is harmless');
   assert.equal((await call('alice', 'GET', '/api/tasks')).body.length, 1);
   assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 200);
   assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: {} })).status, 409, 'already completed');
@@ -133,7 +133,23 @@ test('Scenario C through the API: queue, claim, delegate, screen permissions, co
   assert.equal((await call('bob', 'GET', '/api/tasks?view=team')).body[0].taskId, c.taskId);
 
   const audit = await db.query(`SELECT action FROM audit.log WHERE resource_type = 'task' AND decision = 'info' ORDER BY id`);
-  assert.deepEqual(audit.rows.map((r) => r.action), ['task.claim', 'task.complete', 'task.claim', 'task.delegate', 'task.complete', 'task.reroute']);
+  assert.deepEqual(audit.rows.map((r) => r.action), ['task.claim', 'task.claim', 'task.complete', 'task.claim', 'task.delegate', 'task.complete', 'task.reroute']);
+});
+
+test('the creator is claimed on the first task; a first task of another team stays in that queue', async () => {
+  const mine = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {} });
+  const [t] = (await call('alice', 'GET', '/api/tasks')).body.filter((x: any) => x.instanceId === mine.body.instanceId);
+  assert.equal(t.nodeId, 'a_request', 'shows under "my work"');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 200, 'no separate claim step');
+  const origin = await db.query('SELECT u.username FROM work.instance_creators c JOIN iam.users u ON u.id = c.user_id WHERE c.instance_id = $1', [mine.body.instanceId]);
+  assert.deepEqual(origin.rows, [{ username: 'alice' }]);
+  // Bea is in team B, so the first task (team A) stays unclaimed in team A's queue.
+  const again = await call('bea', 'POST', '/api/workflows/engineering/instances', { input: {}, idempotencyKey: 'dup' });
+  const [u] = (await call('bea', 'GET', '/api/tasks?view=team')).body.filter((x: any) => x.instanceId === again.body.instanceId);
+  assert.equal(u, undefined, 'team B does not see the team A task');
+  assert.equal((await call('bea', 'GET', '/api/tasks')).body.filter((x: any) => x.instanceId === again.body.instanceId).length, 0);
+  const [w] = (await call('alice', 'GET', '/api/tasks?view=team')).body.filter((x: any) => x.instanceId === again.body.instanceId);
+  assert.equal(w.claimedBy, null, 'unclaimed, waiting in team A queue');
 });
 
 test('bad input is rejected with 422, not 500', async () => {

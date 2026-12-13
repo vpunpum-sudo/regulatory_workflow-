@@ -326,7 +326,8 @@ export function createApi(deps: ApiDeps): ApiServer {
     const inst = await deps.backend.start(rel.rows[0]!.runtime_definition_id, input, p.username, {
       idempotencyKey: typeof body?.idempotencyKey === 'string' ? `${p.userId}:${body.idempotencyKey}` : undefined,
     });
-    return { instanceId: inst.id, status: inst.status };
+    const claimed = await deps.inbox.claimOnStart(p, inst.id);
+    return { instanceId: inst.id, status: inst.status, claimedTaskIds: claimed };
   });
 
   const a = deps.artifacts;

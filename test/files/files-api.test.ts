@@ -133,8 +133,7 @@ test('attachments: upload rules, submission check, who may read', async () => {
   await call('alice', 'POST', '/api/workflows/docs_flow/instances', { input: {} });
   const a = (await call('alice', 'GET', '/api/tasks?view=team')).body.find((t: any) => t.nodeId === 'a_req');
 
-  assert.equal((await upload('alice', a.taskId, 'a_req.docs', 'x.pdf', PDF)).status, 409, 'claim first');
-  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 200);
+  // The creator already holds the first task (auto-claim), so uploading needs no claim step.
   assert.equal((await upload('anna', a.taskId, 'a_req.docs', 'x.pdf', PDF)).status, 403, 'only the claimant uploads');
   assert.equal((await upload('alice', a.taskId, 'a_req.title', 'x.pdf', PDF)).status, 403, 'not a file field');
   const html = await upload('alice', a.taskId, 'a_req.docs', 'evil.pdf', HTML);
