@@ -1,5 +1,6 @@
 import { Ajv, type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
+import { sourcesOf } from '../data/expression.js';
 import { ValidationError } from '../engine/errors.js';
 import { compute, evaluate } from '../runtime/definition.js';
 import type { ComponentRegistry } from './registry.js';
@@ -114,6 +115,14 @@ function isVisible(f: FieldDef, data: Record<string, unknown>) {
   return f.visibleWhen === undefined || evaluate(f.visibleWhen, data);
 }
 
+/** Client side of a live condition: is a projected field shown for the values now on screen? */
+export function shownOn(f: Pick<ScreenProjection['fields'][number], 'visibleWhen'>, data: Record<string, unknown>): boolean {
+  return f.visibleWhen === undefined || evaluate(f.visibleWhen, data);
+}
+
+/** A path is on screen when a field the role sees holds it or a value inside it. */
+const covers = (fieldPath: string, path: string) => path === fieldPath || path.startsWith(`${fieldPath}.`);
+
 /** Computed field (core.computed): JSON Logic over the data, rounded to config.decimals. Never taken from the client. */
 export function computedValue(f: Pick<FieldDef, 'config'>, data: Record<string, unknown>): unknown {
   const v = compute(f.config?.expression, data);
@@ -131,22 +140,32 @@ function isRequired(f: FieldDef, data: Record<string, unknown>) {
  * their values never leave the server; the client cannot unhide them.
  */
 export function project(screen: ScreenDefinition, role: string, data: Record<string, unknown>): ScreenProjection {
-  const visible = screen.fields.filter((f) => accessOf(f, role) !== 'hidden' && isVisible(f, data));
+  const allowed = screen.fields.filter((f) => accessOf(f, role) !== 'hidden');
+  const shownNow = allowed.filter((f) => isVisible(f, data));
+  // A field hidden by its condition is still sent (without its value) when the condition reads only
+  // paths already on screen; the browser then shows it as soon as the condition holds.
+  const live = (f: FieldDef) => f.visibleWhen !== undefined && sourcesOf(f.visibleWhen).every((s) => shownNow.some((o) => o !== f && covers(o.path, s)));
+  const visible = allowed.filter((f) => isVisible(f, data) || live(f));
   const layouts = Object.fromEntries(DEVICES.map((d) => [d, layoutFor(visible, d)])) as Record<Device, Array<Cell & { col: number }>>;
   return {
     key: screen.key,
     version: screen.version,
     role,
-    fields: visible.map((f, i) => ({
-      path: f.path,
-      component: f.component,
-      label: f.label,
-      config: f.config ?? {},
-      mode: accessOf(f, role) === 'edit' && !isComputed(f) ? 'edit' : 'read',
-      required: accessOf(f, role) === 'edit' && !isComputed(f) && isRequired(f, data),
-      value: isComputed(f) ? computedValue(f, data) : getPath(data, f.path),
-      layout: { desktop: layouts.desktop[i]!, tablet: layouts.tablet[i]!, mobile: layouts.mobile[i]! },
-    })),
+    fields: visible.map((f, i) => {
+      const hidden = !isVisible(f, data);
+      return {
+        path: f.path,
+        component: f.component,
+        label: f.label,
+        config: f.config ?? {},
+        mode: accessOf(f, role) === 'edit' && !isComputed(f) ? 'edit' : 'read',
+        required: accessOf(f, role) === 'edit' && !isComputed(f) && isRequired(f, data),
+        value: hidden ? undefined : isComputed(f) ? computedValue(f, data) : getPath(data, f.path),
+        layout: { desktop: layouts.desktop[i]!, tablet: layouts.tablet[i]!, mobile: layouts.mobile[i]! },
+        ...(live(f) ? { visibleWhen: f.visibleWhen } : {}),
+        ...(hidden ? { hidden: true } : {}),
+      };
+    }),
     actions: screen.actions.filter((a) => a.roles.includes(role)).map((a) => ({ id: a.id, label: a.label })),
   };
 }
