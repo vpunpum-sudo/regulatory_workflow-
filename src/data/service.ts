@@ -20,6 +20,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ajv = new Ajv({ allErrors: true, strict: true });
 addFormats.default(ajv);
 
+export interface FieldVersion { version: number; field: DictionaryField; changed: string[]; changedBy: string; changedAt: string }
 export interface Dataset { key: string; name: string; recordSchema: Record<string, unknown>; labelField: string; classification: Classification; ownerTeam: string }
 export interface ReferenceRecord { code: string; data: Record<string, unknown>; validFrom: string; validTo: string | null }
 
@@ -62,18 +63,46 @@ export class DataService {
       await this.policy.enforce(p, 'data.manage', { type: 'data_dictionary', id: f.key, team: current.rows[0]?.owner ?? f.ownerTeam });
       if (current.rowCount) await this.policy.enforce(p, 'data.manage', { type: 'data_dictionary', id: f.key, team: f.ownerTeam });
       const team = await teamId(tx, f.ownerTeam);
-      await tx.query(
+      const before = current.rowCount ? (await this.snapshot(tx, f.key)) : null;
+      const saved = await tx.query<{ row_version: number }>(
         `INSERT INTO design.data_dictionary_fields (key, label_th, label_en, data_type, format, classification, owner_team_id, description, updated_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (key) DO UPDATE SET label_th = EXCLUDED.label_th, label_en = EXCLUDED.label_en, data_type = EXCLUDED.data_type,
            format = EXCLUDED.format, classification = EXCLUDED.classification, owner_team_id = EXCLUDED.owner_team_id,
            description = EXCLUDED.description, updated_by = EXCLUDED.updated_by, updated_at = now(),
-           row_version = design.data_dictionary_fields.row_version + 1`,
+           row_version = design.data_dictionary_fields.row_version + 1
+         RETURNING row_version`,
         [f.key, f.labelTh.trim(), f.labelEn?.trim() || null, f.dataType, f.format || null, f.classification, team, f.description?.trim() || null, p.userId],
+      );
+      const after = await this.snapshot(tx, f.key);
+      const changed = before ? (Object.keys(after) as (keyof DictionaryField)[]).filter((k) => before[k] !== after[k]) : [];
+      await tx.query(
+        `INSERT INTO design.data_dictionary_field_versions (field_key, version, snapshot, changed, changed_by) VALUES ($1, $2, $3, $4, $5)`,
+        [f.key, saved.rows[0]!.row_version, after, changed, p.userId],
       );
       await audit(tx, p, current.rowCount ? 'data.field.update' : 'data.field.create', 'data_dictionary', f.key, { ...f });
       return { ...f, labelEn: f.labelEn?.trim() || null, format: f.format || null, description: f.description?.trim() || null };
     });
+  }
+
+  /** Every version of an entry, newest first, with the properties each one changed. */
+  async fieldHistory(p: Principal, key: string): Promise<FieldVersion[]> {
+    await this.policy.enforce(p, 'data.read', { type: 'data_dictionary', id: key });
+    const { rows } = await this.db.query(
+      `SELECT v.version, v.snapshot, v.changed, v.changed_at, u.username AS changed_by
+         FROM design.data_dictionary_field_versions v JOIN iam.users u ON u.id = v.changed_by
+        WHERE v.field_key = $1 ORDER BY v.version DESC`, [key]);
+    if (!rows.length) throw new NotFoundError(`dictionary entry ${key} does not exist`);
+    return rows.map((r) => ({ version: r.version, field: r.snapshot, changed: r.changed, changedBy: r.changed_by, changedAt: r.changed_at }));
+  }
+
+  private async snapshot(tx: Tx, key: string): Promise<DictionaryField> {
+    const { rows } = await tx.query(
+      `SELECT f.key, f.label_th, f.label_en, f.data_type, f.format, f.classification, t.key AS owner_team, f.description
+         FROM design.data_dictionary_fields f JOIN iam.teams t ON t.id = f.owner_team_id WHERE f.key = $1`, [key]);
+    const r = rows[0]!;
+    return { key: r.key, labelTh: r.label_th, labelEn: r.label_en, dataType: r.data_type, format: r.format,
+      classification: r.classification, ownerTeam: r.owner_team, description: r.description };
   }
 
   // ------------------------------------------------------------ reference data
