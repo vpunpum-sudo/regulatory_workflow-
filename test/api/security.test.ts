@@ -54,7 +54,7 @@ after(async () => {
 
 // Routes any signed-in person may read: who am I, my tasks, team and org unit names, the component palette,
 // workflows I may start (filtered to none here), and whether the AI is on.
-const FOR_EVERYONE = new Set(['GET /api/me', 'GET /api/teams', 'GET /api/org-units', 'GET /api/tasks', 'GET /api/components', 'GET /api/workflows', 'GET /api/ai/status']);
+const FOR_EVERYONE = new Set(['GET /api/me', 'GET /api/teams', 'GET /api/org-units', 'GET /api/tasks', 'GET /api/components', 'GET /api/workflows', 'GET /api/ai/status', 'GET /api/events']);
 const fill = (path: string) => path.replace(/:(\w+)/g, (_, n: string) => (/id$/i.test(n) ? '00000000-0000-4000-8000-000000000000' : n === 'kind' ? 'workflow' : 'x_key'));
 
 test('deny by default: every route answers 401 without a token, and only everyone-routes answer 200 to a user with no role', async () => {
@@ -81,8 +81,10 @@ test('deny by default: every route answers 401 without a token, and only everyon
       continue;
     }
     if (anon.status !== 401) problems.push(`${r.method} ${r.path} without a token → ${anon.status}`);
-    const res = await fetch(url, { method: r.method, headers: { ...headers, authorization: `Bearer ${nobody}` }, body });
-    await res.arrayBuffer();
+    // The event stream never ends: look at the status, then hang up.
+    const ac = new AbortController();
+    const res = await fetch(url, { method: r.method, headers: { ...headers, authorization: `Bearer ${nobody}` }, body, signal: ac.signal });
+    if (r.path === '/api/events') ac.abort(); else await res.arrayBuffer();
     if (res.status >= 500) problems.push(`${r.method} ${r.path} → ${res.status}`);
     if (res.status < 300) allowed.push(`${r.method} ${r.path}`);
   }
