@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { FlowProgress, type FlowView } from './FlowProgress';
+import { FlowProgress, type FlowView, type StepCounts } from './FlowProgress';
 import { dateLocale, useLocale, useT } from '../locale';
 
 /**
@@ -14,6 +14,9 @@ interface WfStats {
   openTasks: Record<'ok' | 'warning' | 'breached', number>;
   openIncidents: number;
   steps: Array<{ nodeId: string; completed: number; avgSeconds: number; maxSeconds: number }>;
+  /** Where running items wait now, per step and team. */
+  waiting: Array<{ nodeId: string; label: string; team: string | null; count: number; unclaimed: number; warning: number; breached: number; avgWaitSeconds: number; maxWaitSeconds: number }>;
+  flow: FlowView | null;
 }
 interface Dashboard {
   workflows: WfStats[];
@@ -33,6 +36,60 @@ interface InstanceView {
   tasks: Array<{ id: string; label: string; status: string; sla: string; dueAt: string | null; team: string | null; claimedBy: string | null; createdAt: string; completedBy: string | null }>;
   timeline: Array<{ type: string; label: string | null; actor: string; at: string; reason: string | null }>;
   flow: FlowView;
+}
+
+type Waiting = WfStats['waiting'][number];
+
+/** The step that holds up the most work: late items first, then how many wait and for how long. */
+function bottleneckOf(w: Waiting[]): Waiting | null {
+  const score = (x: Waiting) => x.breached * 1e9 + x.count * Math.max(x.avgWaitSeconds, 1);
+  return w.length ? [...w].sort((a, b) => score(b) - score(a))[0]! : null;
+}
+
+/** Per step: the numbers of the waiting items, the bottleneck marked, and what to do next. */
+function WaitingByStep({ w }: { w: WfStats }) {
+  const tr = useT();
+  const dur = (s: number) => (s < 3600 ? tr(`${Math.max(1, Math.round(s / 60))} นาที`, `${Math.max(1, Math.round(s / 60))} min`) : s < 172800 ? tr(`${(s / 3600).toFixed(1)} ชม.`, `${(s / 3600).toFixed(1)} h`) : tr(`${Math.round(s / 86400)} วัน`, `${Math.round(s / 86400)} d`));
+  const [showFlow, setShowFlow] = useState(false);
+  const top = bottleneckOf(w.waiting);
+  const total = w.waiting.reduce((n, x) => n + x.count, 0);
+  const counts: StepCounts = new Map();
+  for (const x of w.waiting) {
+    const c = counts.get(x.nodeId) ?? { count: 0, late: 0 };
+    counts.set(x.nodeId, { count: c.count + x.count, late: c.late + x.breached });
+  }
+  const advice = (x: Waiting) => {
+    const team = x.team ?? tr('ไม่ระบุทีม', 'no team');
+    const out = [tr(`คอขวดอยู่ที่ "${x.label}" (ทีม ${team}): รอ ${x.count} จาก ${total} งาน เฉลี่ย ${dur(x.avgWaitSeconds)}`, `The bottleneck is “${x.label}” (team ${team}): ${x.count} of ${total} items wait, ${dur(x.avgWaitSeconds)} on average`)];
+    if (x.breached) out.push(tr(`เกิน SLA แล้ว ${x.breached} งาน — เร่งงานเหล่านี้ก่อน หรือขอให้ทีมอื่นช่วยรับ`, `${x.breached} already past SLA: handle those first or ask another team to help`));
+    else if (x.warning) out.push(tr(`ใกล้ครบ SLA ${x.warning} งาน — เตือนผู้รับงานก่อนเกินกำหนด`, `${x.warning} close to SLA: remind the assignees before they are late`));
+    if (x.unclaimed === x.count) out.push(tr('ยังไม่มีใครรับงานเลย — มอบหมายผู้รับหรือแจ้งทีม', 'Nobody has taken them: assign someone or tell the team'));
+    else if (x.unclaimed) out.push(tr(`ยังไม่มีผู้รับ ${x.unclaimed} งาน`, `${x.unclaimed} not taken yet`));
+    if (!x.breached && !x.warning && x.unclaimed !== x.count) out.push(tr('พิจารณาเพิ่มคนในทีมนี้หรือแบ่งงานให้ทีมอื่น', 'Consider adding people to this team or sharing the work'));
+    return out;
+  };
+  if (!w.waiting.length) return <p className="small muted">{tr('ตอนนี้ไม่มีงานค้างในขั้นตอนใด', 'Nothing is waiting at any step right now')}</p>;
+  return (
+    <div data-testid={`waiting-${w.key}`}>
+      <h4>{tr('งานที่ค้างอยู่ในแต่ละขั้นตอน', 'Items waiting at each step')}</h4>
+      <table aria-label={tr(`งานค้างตามขั้นตอน ${w.key}`, `Waiting by step ${w.key}`)} className="small">
+        <thead><tr><th>{tr('ขั้นตอน', 'Step')}</th><th>{tr('ทีม', 'Team')}</th><th>{tr('งานค้าง', 'Waiting')}</th><th>{tr('ยังไม่มีผู้รับ', 'Unclaimed')}</th><th>{tr('ใกล้ SLA', 'Near SLA')}</th><th>{tr('เกิน SLA', 'Late')}</th><th>{tr('รอเฉลี่ย', 'Avg wait')}</th><th>{tr('รอนานสุด', 'Longest')}</th></tr></thead>
+        <tbody>{w.waiting.map((x) => (
+          <tr key={`${x.nodeId}:${x.team}`} className={x === top ? 'bottleneck' : ''}>
+            <td>{x.label}{x === top && <span className="chip-bn">{tr('คอขวด', 'Bottleneck')}</span>}</td><td>{x.team ?? '—'}</td><td><b>{x.count}</b></td><td>{x.unclaimed}</td>
+            <td className={x.warning ? 'warn-text' : ''}>{x.warning}</td><td className={x.breached ? 'late' : ''}>{x.breached}</td><td>{dur(x.avgWaitSeconds)}</td><td>{dur(x.maxWaitSeconds)}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+      {top && <ul className="small advice" aria-label={tr('ควรทำอะไรต่อ', 'What to do next')}>{advice(top).map((t, i) => <li key={i}>{t}</li>)}</ul>}
+      {w.flow && (
+        <details onToggle={(e) => setShowFlow(e.currentTarget.open)}>
+          <summary>{tr('ดูบน Flow (ตัวเลข = งานที่รออยู่ ณ กล่องนั้น)', 'See it on the flow (number = items waiting at that box)')}</summary>
+          {showFlow && <FlowProgress flow={w.flow} counts={counts} height={460} />}
+        </details>
+      )}
+    </div>
+  );
 }
 
 const SLA: Record<string, [string, string]> = { ok: ['ปกติ', 'On track'], warning: ['ใกล้ครบกำหนด', 'Due soon'], breached: ['เกิน SLA', 'SLA breached'] };
@@ -107,7 +164,7 @@ export function Operations() {
       {dash && (
         <section aria-label={tr('ภาพรวม', 'Overview')} className="ops-grid">
           {dash.workflows.map((w) => (
-            <div key={w.key} className="card" data-testid={`wf-${w.key}`}>
+            <div key={w.key} className="card wf-card" data-testid={`wf-${w.key}`}>
               <h3><code>{w.key}</code></h3>
               <div className="stats">
                 <span>{tr('กำลังทำ', 'Running')} <b>{w.instances.running}</b></span>
@@ -117,6 +174,7 @@ export function Operations() {
                 <span className={w.openTasks.breached ? 'late' : ''}>{tr('เกิน SLA', 'SLA breached')} <b>{w.openTasks.breached}</b></span>
                 <span className={w.openIncidents ? 'late' : ''}>{tr('ข้อขัดข้อง', 'Incidents')} <b>{w.openIncidents}</b></span>
               </div>
+              <WaitingByStep w={w} />
               {w.steps.length > 0 && (
                 <table aria-label={tr(`เวลาต่อขั้นตอน ${w.key}`, `Time per step ${w.key}`)} className="small">
                   <thead><tr><th>{tr('ขั้นตอน', 'Step')}</th><th>{tr('เสร็จแล้ว', 'Done')}</th><th>{tr('เฉลี่ย', 'Average')}</th><th>{tr('นานสุด', 'Longest')}</th></tr></thead>

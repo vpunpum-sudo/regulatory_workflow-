@@ -295,3 +295,17 @@ test('an item comes with its flow: finished steps, where it is now, and the path
   assert.deepEqual(v.flow.nodes.map((n: { id: string }) => n.id), ['start', 'request', 'pay', 'end']);
   assert.equal(v.flow.nodes.find((n: { id: string }) => n.id === 'pay').mapping, undefined, 'no mappings in the picture');
 });
+
+test('dashboard shows where running items wait: per step and team, with age and late counts, and the flow to draw', async () => {
+  await backend.start(payDef, {}, 'alice');
+  clock.advance(1000);
+  const d = (await call('root', 'GET', '/api/ops/dashboard')).body;
+  const pay = d.workflows.find((w: { key: string }) => w.key === 'payment');
+  const step = pay.waiting.find((x: { nodeId: string }) => x.nodeId === 'request');
+  assert.equal(step.team, 'platform');
+  assert.equal(step.label, 'ยื่นคำขอ');
+  assert.ok(step.count >= 1 && step.unclaimed === step.count);
+  assert.ok(step.maxWaitSeconds >= step.avgWaitSeconds);
+  assert.deepEqual(pay.flow.nodes.map((n: { id: string }) => n.id), ['start', 'request', 'pay', 'end']);
+  assert.equal(pay.flow.active.length, 0);
+});
