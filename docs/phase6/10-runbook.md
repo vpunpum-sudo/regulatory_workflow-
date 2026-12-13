@@ -28,8 +28,12 @@ Designer ส่งคำขอเปลี่ยนแปลง ผู้อน�
 ผู้ใช้ auditor เปิดหน้า "Audit Log" แล้วกด "ตรวจห่วงโซ่ Hash" ผลต้องเป็นปกติ และ Head Hash ควรตรงกับค่าที่เก็บไว้นอกฐานข้อมูล (ตั้งตารางเก็บตอน Deploy)
 ### อัปเกรด
 1. สำรองข้อมูล (ดู `docs/phase6/08-backup-dr.md`)
-2. `npm run migrate` (Migration เดินหน้าอย่างเดียว ไม่มีการย้อนกลับอัตโนมัติ)
-3. เริ่ม API และ Worker ใหม่ ตรวจ `/ready` และ `/metrics`
+2. `npm run migrate -- --list` ดูว่ามี Migration ไหนจะรัน (ไม่เปลี่ยนอะไร) ถ้ามี Migration ที่ลบหรือแปลงข้อมูล (ไฟล์ต้องมีบรรทัด `-- destructive: reviewed`) ให้ตรวจก่อนว่าสำรองล่าสุดกู้ได้จริง
+3. `npm run migrate` (Migration เดินหน้าอย่างเดียว ไม่มีการย้อนกลับอัตโนมัติ) บน Render ตั้ง `MIGRATE_ON_START` เป็นค่าเริ่มต้น จึงรันเองตอนเริ่มระบบ ให้สำรองก่อน merge เข้า main เมื่อ PR มี Migration
+4. เริ่ม API และ Worker ใหม่ ตรวจ `/ready` และ `/metrics`
+### ตั้ง PROXY_SECRET (Rate limit ต่อ IP หลัง Cloudflare Worker)
+ตั้งค่าเดียวกันสองที่: Cloudflare Worker → Settings → Variables and Secrets → Secret `PROXY_SECRET` และ Render → Environment → `PROXY_SECRET` (สร้างด้วย `openssl rand -base64 32`) Worker จะส่ง IP ผู้เข้าชมให้ API พร้อม Secret นี้ ถ้าไม่ตั้ง ระบบใช้ IP ของ Worker ทำให้ทุกคนใช้โควตา "Token ผิด 30 ครั้ง/นาที" ร่วมกัน
+
 ### หมุน Secret
 เปลี่ยน Secret ของ Connector ที่หน้า "การเชื่อมต่อ" (ค่าเดิมไม่แสดงกลับ) การเปลี่ยน KEK ต้องวางแผนกับ KMS ที่เลือก (ยังไม่ได้ตัดสินใจ) ไม่ทำใน Dev
 

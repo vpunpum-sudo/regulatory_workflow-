@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Db } from '../db/pool.js';
 import type { ApiMetrics } from '../obs/metrics.js';
@@ -70,6 +70,13 @@ export interface ApiDeps {
   metrics?: ApiMetrics;
   /** One JSON log line per request on stdout: id, method, route, status, ms, user id. No bodies, tokens or query strings. */
   accessLog?: boolean;
+  /**
+   * Shared secret of the proxy in front of the API (the Worker in src/worker/static.ts sends it as `x-proxy-secret` together
+   * with the visitor's address in `x-client-ip`). Only a request that carries the right secret may name its own client address
+   * for rate limiting; without it every visitor behind the proxy would share the proxy's address and one person's failed
+   * sign-ins could lock everyone out. Without a secret the connection's address is always used.
+   */
+  trustedProxySecret?: string;
 }
 
 type Handler = (ctx: { p: Principal; params: Record<string, string>; body: any; query: URLSearchParams; headers: IncomingMessage["headers"] }) => Promise<unknown>;
@@ -81,6 +88,18 @@ class Binary {
 
 const MAX_BODY = 1_000_000;
 const MAX_HOOK_BYTES = 256_000;
+
+/** The address used for per-address rate limits: the connection's, or the one a trusted proxy reports (see ApiDeps.trustedProxySecret). */
+export function clientIp(req: Pick<IncomingMessage, 'headers' | 'socket'>, secret?: string): string {
+  const direct = req.socket.remoteAddress ?? '?';
+  const given = req.headers['x-proxy-secret'];
+  const reported = req.headers['x-client-ip'];
+  if (secret && typeof given === 'string' && typeof reported === 'string' && given.length === secret.length
+      && timingSafeEqual(Buffer.from(given), Buffer.from(secret)) && /^[0-9a-fA-F:.]{3,45}$/.test(reported.trim())) {
+    return reported.trim();
+  }
+  return direct;
+}
 
 export interface ApiServer extends Server { routeTable: Array<{ method: string; path: string; open: boolean }> }
 
@@ -269,6 +288,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), config: body?.config,
       rowVersion: typeof body?.rowVersion === 'number' ? body.rowVersion : undefined,
     }));
+    route('POST', '/api/integration/connectors/import-openapi', async ({ p, body }) => integ.draftFromOpenApi(p, body?.spec));
     route('POST', '/api/integration/connectors/:key/test', async ({ p, params, body }) => {
       const input = body?.input ?? {};
       if (typeof input !== 'object' || Array.isArray(input)) throw new ValidationError('body.input must be an object');
@@ -554,7 +574,7 @@ export function createApi(deps: ApiDeps): ApiServer {
   }
 
   const server = createServer(async (req, res) => {
-    const ip = req.socket.remoteAddress ?? '?';
+    const ip = clientIp(req, deps.trustedProxySecret);
     // Every answer carries a request id, so a user's report can be matched to the log line.
     const incoming = req.headers['x-request-id'];
     const requestId = typeof incoming === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(incoming) ? incoming : randomUUID();

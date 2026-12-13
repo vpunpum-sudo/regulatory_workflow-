@@ -6,7 +6,7 @@
  * A cron trigger (wrangler.jsonc) pings API_ORIGIN/api/health every few minutes, so a free host that sleeps when idle
  * (Render Free: after 15 minutes) stays awake and the API's background work (timers, escalation) keeps running.
  */
-interface Env { API_ORIGIN?: string }
+interface Env { API_ORIGIN?: string; PROXY_SECRET?: string }
 
 const json = (status: number, body: object) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -19,6 +19,12 @@ export default {
     const url = new URL(req.url);
     const headers = new Headers(req.headers);
     headers.delete('host');
+    // The API sees this Worker as the only client. Tell it the visitor's address, proved by a secret only we and the API know,
+    // so its per-address rate limits count real visitors. Never forward values a visitor sent themselves.
+    headers.delete('x-client-ip');
+    headers.delete('x-proxy-secret');
+    const visitor = req.headers.get('cf-connecting-ip');
+    if (env.PROXY_SECRET && visitor) { headers.set('x-client-ip', visitor); headers.set('x-proxy-secret', env.PROXY_SECRET); }
     try {
       const res = await fetch(origin + url.pathname + url.search, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body, redirect: 'manual' });
       // Cloudflare's own error pages (tunnel down, URL gone: 502-504, 52x, 530) are HTML; answer JSON the page can show.

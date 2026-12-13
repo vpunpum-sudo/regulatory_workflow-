@@ -4,7 +4,7 @@
 
 ## ขั้นตอนการทำงาน
 1. ผู้ออกแบบพิมพ์สิ่งที่ต้องการเปลี่ยนในแผง "ผู้ช่วย AI" ของ Builder หรือ Screen Designer (ทำได้เฉพาะฉบับร่าง)
-2. ระบบ Redact คำขอ แล้วส่งให้ Provider พร้อม Prompt Template ที่มีเวอร์ชัน (`workflow-change@2`, `screen-change@1`)
+2. ระบบ Redact คำขอ (อีเมล, เบอร์, เลขบัตรประชาชน, เลขบัตรเครดิตที่ผ่าน Luhn, ชื่อบุคคลหลังคำนำหน้า, Secret) และข้อความทุกค่าใน Workflow/หน้าจอที่ส่งไปด้วย (เก็บชื่อ Key ไว้) แล้วส่งให้ Provider พร้อม Prompt Template ที่มีเวอร์ชัน (`workflow-change@2`, `screen-change@1`)
 3. AI ตอบเป็น Change Set และระบบตรวจด้วยกฎเดียวกับการแก้เอง:
    - Schema
    - Graph หรือกฎหน้าจอ

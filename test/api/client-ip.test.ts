@@ -1,0 +1,19 @@
+/** Rate limits count visitors, not the proxy in front of the API: the address a proxy reports is believed only with its secret. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { clientIp } from '../../src/api/server.js';
+
+const req = (headers: Record<string, string>, remote = '10.0.0.9') => ({ headers, socket: { remoteAddress: remote } }) as never;
+
+test('without a configured secret the connection address is used, whatever headers say', () => {
+  assert.equal(clientIp(req({ 'x-client-ip': '1.2.3.4', 'x-proxy-secret': 'abc' })), '10.0.0.9');
+});
+test('with the right secret the reported visitor address is used (IPv4 and IPv6)', () => {
+  assert.equal(clientIp(req({ 'x-client-ip': '203.0.113.7', 'x-proxy-secret': 's3cret' }), 's3cret'), '203.0.113.7');
+  assert.equal(clientIp(req({ 'x-client-ip': '2001:db8::1', 'x-proxy-secret': 's3cret' }), 's3cret'), '2001:db8::1');
+});
+test('wrong or missing secret, or a malformed address, falls back to the connection address', () => {
+  assert.equal(clientIp(req({ 'x-client-ip': '203.0.113.7', 'x-proxy-secret': 'wrong!' }), 's3cret'), '10.0.0.9');
+  assert.equal(clientIp(req({ 'x-client-ip': '203.0.113.7' }), 's3cret'), '10.0.0.9');
+  assert.equal(clientIp(req({ 'x-client-ip': 'evil, 1.1.1.1', 'x-proxy-secret': 's3cret' }), 's3cret'), '10.0.0.9');
+});
