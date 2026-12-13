@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Activity, ArrowRightLeft, LayoutDashboard, ClipboardCheck, Database, Inbox, LogOut, PanelLeftClose, PanelLeftOpen,
+  Activity, ArrowRightLeft, LayoutDashboard, LayoutGrid, X, ClipboardCheck, Database, Inbox, LogOut, PanelLeftClose, PanelLeftOpen,
   Plug, ScrollText, ShieldCheck, Workflow, type LucideIcon,
 } from 'lucide-react';
 import { api } from './api';
@@ -19,6 +19,45 @@ export const NAV_ICONS = {
 } satisfies Record<string, LucideIcon>;
 
 const COLLAPSE_KEY = 'wf-sidebar-collapsed';
+/** Phone bottom bar: which pages get a slot first, and the short names that fit under the icons. */
+const BAR_ORDER = ['overview', 'inbox', 'reviews', 'ops', 'builder', 'data'];
+const SHORT_EN: Record<string, string> = {
+  overview: 'Home', inbox: 'Tasks', builder: 'Design', data: 'Data', integrations: 'Connect',
+  reviews: 'Approve', access: 'Access', audit: 'Audit', ops: 'Monitor', migrations: 'Migrate',
+};
+const SHORT: Record<string, string> = {
+  overview: 'ภาพรวม', inbox: 'งาน', builder: 'ออกแบบ', data: 'ข้อมูล', integrations: 'เชื่อมต่อ',
+  reviews: 'อนุมัติ', access: 'สิทธิ์', audit: 'Audit', ops: 'ติดตาม', migrations: 'ย้ายงาน',
+};
+
+/**
+ * Phones show table rows as cards; each cell needs its column name beside it. This copies the
+ * header text onto the cells (data-label) whenever a table under the page changes. Presentation only.
+ */
+function useTableLabels(root: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    let queued = false;
+    const label = () => {
+      queued = false;
+      for (const table of el.querySelectorAll('table')) {
+        const heads = [...table.querySelectorAll(':scope > thead > tr > th')].map((th) => th.textContent?.trim() ?? '');
+        if (!heads.length) continue;
+        for (const row of table.querySelectorAll(':scope > tbody > tr')) {
+          [...row.children].forEach((td, i) => {
+            const text = heads[i] ?? '';
+            if ((td as HTMLElement).dataset.label !== text) (td as HTMLElement).dataset.label = text;
+          });
+        }
+      }
+    };
+    const obs = new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(label); } });
+    obs.observe(el, { childList: true, subtree: true });
+    label();
+    return () => obs.disconnect();
+  }, [root]);
+}
 
 function initials(name: string): string {
   const base = name.split('@')[0] ?? name;
@@ -67,7 +106,21 @@ export function Shell(props: {
     expand: en ? 'Expand menu' : 'ขยายเมนู',
     signOut: en ? 'Sign out' : 'ออกจากระบบ',
     menu: en ? 'Main menu' : 'เมนูหลัก',
+    more: en ? 'More' : 'เพิ่มเติม',
+    allMenu: en ? 'All pages' : 'เมนูทั้งหมด',
+    close: en ? 'Close menu' : 'ปิดเมนู',
+    bottom: en ? 'Bottom menu' : 'เมนูด้านล่าง',
   };
+  const mainRef = useRef<HTMLDivElement>(null);
+  useTableLabels(mainRef);
+  const [more, setMore] = useState(false);
+  useEffect(() => { setMore(false); }, [props.page]);
+  // Phone bottom bar: the first four pages, then "more" for the rest.
+  const rank = (p: string) => { const i = BAR_ORDER.indexOf(p); return i < 0 ? 99 : i; };
+  const primary = [...props.items].sort((a, b) => rank(a.page) - rank(b.page)).slice(0, 4);
+  const rest = props.items.filter((i) => !primary.includes(i));
+  const restActive = rest.some((i) => i.page === props.page);
+  const restCount = rest.reduce((n, i) => n + (i.count ?? 0), 0);
 
   return (
     <div className={`shell app${collapsed ? ' collapsed' : ''}`}>
@@ -99,8 +152,11 @@ export function Shell(props: {
           <span className="nav-label">{T.collapse}</span>
         </button>
       </aside>
-      <div className="app-main">
+      <div className="app-main" ref={mainRef}>
         <header className="topbar">
+          <a className="topbar-brand" href="#/overview" aria-hidden="true" tabIndex={-1}>
+            <svg viewBox="0 0 24 24"><path d="M5 6h6v5H5zM13 13h6v5h-6zM8 11v4h5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>
+          </a>
           <h1 className="page-title">{props.title}</h1>
           <div className="topbar-actions">
             <ThemeToggle />
@@ -119,6 +175,40 @@ export function Shell(props: {
         </header>
         {props.children}
       </div>
+      <nav className="bottom-bar" aria-label={T.bottom}>
+        {primary.map(({ page, label, icon: Icon, count }) => (
+          <a key={page} href={`#/${page}`} className={props.page === page ? 'active' : ''} aria-current={props.page === page ? 'page' : undefined}>
+            <span className="bb-icon"><Icon aria-hidden="true" />{count ? <span className="bb-dot" aria-label={`${count} ${T.items}`}>{count > 99 ? '99+' : count}</span> : null}</span>
+            <span className="bb-label" aria-hidden="true">{(en ? SHORT_EN : SHORT)[page] ?? label}</span>
+            <span className="sr-only">{label}</span>
+          </a>
+        ))}
+        {rest.length > 0 && (
+          <button type="button" className={restActive || more ? 'active' : ''} aria-expanded={more} aria-controls="more-sheet" onClick={() => setMore(!more)}>
+            <span className="bb-icon"><LayoutGrid aria-hidden="true" />{restCount ? <span className="bb-dot">{restCount}</span> : null}</span>
+            <span className="bb-label">{T.more}</span>
+          </button>
+        )}
+      </nav>
+      {more && (
+        <div className="sheet-backdrop" onClick={() => setMore(false)}>
+          <div id="more-sheet" className="sheet" role="dialog" aria-label={T.allMenu} onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <strong>{T.allMenu}</strong>
+              <button type="button" className="icon-btn" onClick={() => setMore(false)} aria-label={T.close}><X aria-hidden="true" /></button>
+            </div>
+            <div className="sheet-grid">
+              {rest.map(({ page, label, icon: Icon, count }) => (
+                <a key={page} href={`#/${page}`} className={props.page === page ? 'active' : ''}>
+                  <span className="sheet-icon"><Icon aria-hidden="true" /></span>
+                  <span>{label}</span>
+                  {count ? <span className="nav-count">{count}</span> : null}
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

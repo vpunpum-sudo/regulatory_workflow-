@@ -86,7 +86,7 @@ export function Overview({ name, canReview, canOps, locale = 'th' }: { name: str
   const unclaimed = team.filter((t) => !t.claimedBy);
   const waiting = (mine?.length ?? 0) + unclaimed.length;
   const first = (name.split('@')[0] ?? name);
-  const maxOpen = Math.max(1, ...(dash?.teams ?? []).map((t) => t.open));
+  const maxOpen = Math.max(1, ...(Array.isArray(dash?.teams) ? dash!.teams : []).map((t) => t.open));
 
   return (
     <div className="pad overview">
@@ -173,7 +173,7 @@ export function Overview({ name, canReview, canOps, locale = 'th' }: { name: str
             )}
           </section>
 
-          {dash && dash.teams.length > 0 && (
+          {dash && Array.isArray(dash.teams) && dash.teams.length > 0 && (
             <section className="card panel">
               <header className="panel-head">
                 <div><h3>{tx('งานเปิดตามทีม', 'Open work by team')}</h3><p className="muted small">{tx('จำนวนงานที่ยังไม่เสร็จ', 'Tasks not yet done')}</p></div>
