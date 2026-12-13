@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ScreenRenderer, checkForm, formatDate, formatDateTime, fromThaiLocal, toThaiLocal } from '../../src/ui/renderer.js';
+import { ScreenRenderer, checkForm, formatDate, formatDateTime, fromThaiLocal, rowMatches, toThaiLocal } from '../../src/ui/renderer.js';
 import { ComponentRegistry } from '../../src/ui/registry.js';
 import { applySubmission, project, validateScreen } from '../../src/ui/screen.js';
 import { rebuildSchema, type ScreenBody } from '../../src/ui/designer.js';
@@ -91,4 +91,19 @@ test('date and time: stored with the Thai offset, shown in Thai time, checked by
   const edit = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_a', { v: { at: '2026-12-31T09:30:00+07:00' } }), registry }));
   assert.match(edit, /type="datetime-local"[^>]*value="2026-12-31T09:30"/);
   assert.match(edit, /type="hidden" name="v.at" value="2026-12-31T09:30:00\+07:00"/);
+});
+
+test('table search: every word must match some column; the value keeps every row', () => {
+  const cols = [{ key: 'name' }, { key: 'price' }];
+  assert.ok(rowMatches({ name: 'สาย FO 24 core', price: 1000 }, cols, 'fo 1000'));
+  assert.ok(rowMatches({ name: 'ตู้' }, cols, '  '));
+  assert.ok(!rowMatches({ name: 'ตู้', price: 500 }, cols, 'สาย'));
+  const b: ScreenBody = { ...body, fields: body.fields.map((f) => f.path === 'q.items' ? { ...f, config: { ...f.config, searchable: true } } : f) };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_q', version: 2 };
+  validateScreen(s, registry);
+  const rows = [{ name: 'สาย', price: 1000 }, { name: 'ตู้', price: 500 }];
+  const html = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_a', { q: { items: rows } }), registry }));
+  assert.match(html, /type="search"[^>]*placeholder="ค้นหาในตาราง"/);
+  assert.ok(html.includes(`name="q.items" value="${JSON.stringify(rows).replace(/"/g, '&quot;')}"`), 'the hidden value keeps every row');
+  assert.doesNotMatch(renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(screen, 'team_a', {}), registry })), /type="search"/);
 });

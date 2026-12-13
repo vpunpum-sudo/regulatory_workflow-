@@ -169,11 +169,12 @@ export const coreComponents: ComponentManifest[] = [
     configSchema: { type: 'object', properties: { options: optionsSchema, reference: referenceSchema, inline: { type: 'boolean' } }, anyOf: optionsOrReference, additionalProperties: false },
     validation: { rules: ['required', 'enum'] },
     examples: { config: { ...yesNo, inline: true }, valid: ['yes', 'no'], invalid: ['maybe', false] } }),
-  // 1.1.0: number columns take min / max.
-  core({ key: 'core.table', version: '1.1.0', name: { th: 'ตาราง', en: 'Table' }, category: 'basic', binds: ['array'],
+  // 1.1.0: number columns take min / max. 1.2.0: searchable (a search box that filters the rows on screen).
+  core({ key: 'core.table', version: '1.2.0', name: { th: 'ตาราง', en: 'Table' }, category: 'basic', binds: ['array'],
     configSchema: { type: 'object', properties: {
       columns: { type: 'array', minItems: 1, items: { type: 'object', properties: { key: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' }, label: { type: 'string' }, type: { enum: ['text', 'number'] }, min: { type: 'number' }, max: { type: 'number' } }, required: ['key', 'label'], additionalProperties: false } },
       minRows: { type: 'integer', minimum: 0 }, maxRows: { type: 'integer', minimum: 1, maximum: 500 },
+      searchable: { type: 'boolean' },
     }, required: ['columns'], additionalProperties: false },
     validation: { rules: ['minRows', 'maxRows', 'number'] },
     examples: {
