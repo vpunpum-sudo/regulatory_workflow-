@@ -77,7 +77,7 @@ export function useNavCounts(page: string, opts: { enabled: boolean; reviews: bo
     return Promise.all([tasks, crs]).then(([inbox, reviews]) => { if (live.current) setCounts({ inbox, reviews }); });
   };
   useEffect(() => { live.current = true; void load(); return () => { live.current = false; }; }, [page, opts.enabled, opts.reviews]);
-  useLive(load, opts.enabled);
+  useLive(load, opts.enabled, ['work', 'reviews']);
   return counts;
 }
 

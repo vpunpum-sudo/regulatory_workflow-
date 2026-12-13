@@ -30,7 +30,7 @@ export function Inbox() {
     setMe(who.userId ?? who.username);
   };
   useEffect(() => { loadExtensions().then(load).catch((e) => setMsg(e.message)); }, [view]);
-  useLive(load);
+  useLive(load, true, ['work']);
 
   const act = async (fn: () => Promise<unknown>) => {
     try { setMsg(null); await fn(); await load(); } catch (e) { setMsg((e as Error).message); }

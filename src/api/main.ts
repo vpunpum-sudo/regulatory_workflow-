@@ -38,11 +38,12 @@ const { deps, components } = composeApi(db, {
 const loaded = await components.load();
 if (loaded.length) console.log(JSON.stringify({ level: 'info', msg: `registered components: ${loaded.join(', ')}` }));
 const metrics = new ApiMetrics();
+await deps.realtime?.start(); // push to open browsers; pages poll while it is down
 const server = createApi({ ...deps, metrics, accessLog: process.env.LOG_REQUESTS !== 'off' });
 const obs = startObservability({ port: Number(process.env.API_METRICS_PORT ?? 9465), metrics, db });
 const port = Number(process.env.PORT ?? 3001);
 server.listen(port, '127.0.0.1', () => console.log(JSON.stringify({ level: 'info', msg: `api listening on 127.0.0.1:${port}` })));
 
-const stop = () => { obs.close(); server.close(() => void db.end()); };
+const stop = () => { obs.close(); void deps.realtime?.close(); server.close(() => void db.end()); };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
