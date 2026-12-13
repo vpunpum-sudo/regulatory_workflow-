@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { TeamsAdmin, type AdminTeam } from './TeamsAdmin';
+import { dateLocale, useLocale, useT } from '../locale';
 
 /**
  * สิทธิ์ผู้ใช้ (platform admin only): who may sign in, their roles and teams. Changes apply at once
@@ -13,13 +14,15 @@ interface Row {
   note: string | null; lastLogin: string | null; roles: string[]; teams: string[];
 }
 
-const ROLES: Array<[string, string]> = [
-  ['platform_admin', 'ผู้ดูแลระบบ'], ['workflow_designer', 'ผู้ออกแบบ Workflow'], ['change_approver', 'ผู้อนุมัติการเปลี่ยนแปลง'],
-  ['task_worker', 'ผู้ปฏิบัติงาน'], ['process_owner', 'เจ้าของกระบวนการ'], ['auditor', 'ผู้ตรวจสอบ'],
+const ROLES: Array<[string, string, string]> = [
+  ['platform_admin', 'ผู้ดูแลระบบ', 'Platform admin'], ['workflow_designer', 'ผู้ออกแบบ Workflow', 'Workflow designer'], ['change_approver', 'ผู้อนุมัติการเปลี่ยนแปลง', 'Change approver'],
+  ['task_worker', 'ผู้ปฏิบัติงาน', 'Task worker'], ['process_owner', 'เจ้าของกระบวนการ', 'Process owner'], ['auditor', 'ผู้ตรวจสอบ', 'Auditor'],
 ];
-const fmt = (d: string | null) => (d ? new Date(d).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : 'ยังไม่เคยเข้า');
 
 export function AccessAdmin() {
+  const t = useT();
+  const [locale] = useLocale();
+  const fmt = (d: string | null) => (d ? new Date(d).toLocaleString(dateLocale(locale), { dateStyle: 'short', timeStyle: 'short' }) : t('ยังไม่เคยเข้า', 'Never signed in'));
   const [rows, setRows] = useState<Row[]>([]);
   const [teams, setTeams] = useState<AdminTeam[]>([]);
   const [email, setEmail] = useState('');
@@ -45,51 +48,51 @@ export function AccessAdmin() {
 
   return (
     <section className="pad">
-      <h2>สิทธิ์ผู้ใช้</h2>
-      <p className="muted small">เฉพาะอีเมลในรายชื่อนี้ (และผู้ดูแลระบบเริ่มต้น) เท่านั้นที่เข้าระบบได้ แม้จะมีบัญชีกลางแล้วก็ตาม การเปลี่ยนแปลงมีผลทันทีและถูกบันทึกใน Audit Log</p>
+      <h2>{t('สิทธิ์ผู้ใช้', 'User access')}</h2>
+      <p className="muted small">{t('เฉพาะอีเมลในรายชื่อนี้ (และผู้ดูแลระบบเริ่มต้น) เท่านั้นที่เข้าระบบได้ แม้จะมีบัญชีกลางแล้วก็ตาม การเปลี่ยนแปลงมีผลทันทีและถูกบันทึกใน Audit Log', 'Only the emails on this list (and the initial administrator) can sign in, even with a central account. Changes apply at once and are written to the audit log.')}</p>
       {error && <p className="error" role="alert">{error}</p>}
       {saved && <p className="ok" role="status">{saved}</p>}
       <div className="card">
         <label className="chip-check">
           <input type="checkbox" checked={selfApproval ?? false} disabled={selfApproval === null}
-            onChange={(e) => { const on = e.target.checked; void run(on ? 'อนุญาตให้อนุมัติคำขอของตัวเองแล้ว' : 'ต้องให้ผู้อื่นอนุมัติแล้ว', () => api('PUT', '/api/admin/settings', { allowSelfApproval: on })); }} />
-          {' '}ผู้อนุมัติอนุมัติคำขอเปลี่ยนแปลงของตัวเองได้
+            onChange={(e) => { const on = e.target.checked; void run(on ? t('อนุญาตให้อนุมัติคำขอของตัวเองแล้ว', 'Self-approval is now allowed') : t('ต้องให้ผู้อื่นอนุมัติแล้ว', 'Approval by someone else is now required'), () => api('PUT', '/api/admin/settings', { allowSelfApproval: on })); }} />
+          {' '}{t('ผู้อนุมัติอนุมัติคำขอเปลี่ยนแปลงของตัวเองได้', 'Approvers may approve their own change requests')}
         </label>
-        <p className="muted small">เมื่อเปิด ผู้ที่มีบทบาทผู้อนุมัติการเปลี่ยนแปลงจะอนุมัติงานที่ตัวเองส่งได้ ทุกครั้งที่อนุมัติตัวเองจะถูกบันทึกใน Audit Log ว่า “อนุมัติตัวเอง” ปิดเพื่อบังคับให้คนอื่นอนุมัติ (Separation of Duties)</p>
+        <p className="muted small">{t('เมื่อเปิด ผู้ที่มีบทบาทผู้อนุมัติการเปลี่ยนแปลงจะอนุมัติงานที่ตัวเองส่งได้ ทุกครั้งที่อนุมัติตัวเองจะถูกบันทึกใน Audit Log ว่า “อนุมัติตัวเอง” ปิดเพื่อบังคับให้คนอื่นอนุมัติ (Separation of Duties)', 'When on, a user with the change approver role can approve what they submitted themselves, and each self-approval is logged as “self-approved”. Turn it off to force someone else to approve (separation of duties).')}</p>
       </div>
-      <form className="card row" onSubmit={(e) => { e.preventDefault(); void run(`อนุญาต ${email} แล้ว`, async () => { await api('POST', '/api/admin/access', { email, note: note || undefined }); setEmail(''); setNote(''); }); }}>
-        <input type="email" required aria-label="อีเมลที่จะอนุญาต" placeholder="อีเมลที่จะอนุญาต" value={email} onChange={(e) => setEmail(e.target.value)} />
-        <input aria-label="หมายเหตุ" placeholder="หมายเหตุ (ไม่บังคับ)" value={note} onChange={(e) => setNote(e.target.value)} />
-        <button className="primary" type="submit">อนุญาตให้เข้าระบบ</button>
+      <form className="card row" onSubmit={(e) => { e.preventDefault(); void run(t(`อนุญาต ${email} แล้ว`, `${email} is now allowed`), async () => { await api('POST', '/api/admin/access', { email, note: note || undefined }); setEmail(''); setNote(''); }); }}>
+        <input type="email" required aria-label={t('อีเมลที่จะอนุญาต', 'Email to allow')} placeholder={t('อีเมลที่จะอนุญาต', 'Email to allow')} value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input aria-label={t('หมายเหตุ', 'Note')} placeholder={t('หมายเหตุ (ไม่บังคับ)', 'Note (optional)')} value={note} onChange={(e) => setNote(e.target.value)} />
+        <button className="primary" type="submit">{t('อนุญาตให้เข้าระบบ', 'Allow sign-in')}</button>
       </form>
-      <table aria-label="รายชื่อผู้ใช้" className="small">
-        <thead><tr><th>อีเมล</th><th>สถานะ</th><th>เข้าล่าสุด</th><th>บทบาท</th><th>ทีม</th><th /></tr></thead>
+      <table aria-label={t('รายชื่อผู้ใช้', 'Users')} className="small">
+        <thead><tr><th>{t('อีเมล', 'Email')}</th><th>{t('สถานะ', 'Status')}</th><th>{t('เข้าล่าสุด', 'Last sign-in')}</th><th>{t('บทบาท', 'Roles')}</th><th>{t('ทีม', 'Teams')}</th><th /></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.email ?? r.userId}>
               <td>{r.email}{r.name ? <><br /><span className="muted">{r.name}</span></> : null}{r.note ? <><br /><span className="muted">{r.note}</span></> : null}</td>
-              <td>{r.bootstrap ? 'ผู้ดูแลเริ่มต้น' : r.allowed && r.active ? 'อนุญาต' : r.allowed ? 'ถูกปิดใช้งาน' : 'ไม่อยู่ในรายชื่อ'}</td>
+              <td>{r.bootstrap ? t('ผู้ดูแลเริ่มต้น', 'Initial admin') : r.allowed && r.active ? t('อนุญาต', 'Allowed') : r.allowed ? t('ถูกปิดใช้งาน', 'Deactivated') : t('ไม่อยู่ในรายชื่อ', 'Not on the list')}</td>
               <td>{fmt(r.lastLogin)}</td>
               <td>
-                <div className="chips">{r.userId ? ROLES.map(([k, th]) => (
+                <div className="chips">{r.userId ? ROLES.map(([k, th, en]) => (
                   <label key={k} className="chip-check">
                     <input type="checkbox" checked={r.roles.includes(k)}
-                      onChange={() => run(`บันทึกบทบาทของ ${r.email} แล้ว`, () => api('PUT', `/api/admin/users/${r.userId}/roles`, { roles: toggle(r.roles, k) }))} /> {th}
+                      onChange={() => run(t(`บันทึกบทบาทของ ${r.email} แล้ว`, `Saved roles of ${r.email}`), () => api('PUT', `/api/admin/users/${r.userId}/roles`, { roles: toggle(r.roles, k) }))} /> {t(th, en)}
                   </label>
-                )) : <span className="muted">กำหนดได้หลังเข้าระบบครั้งแรก</span>}</div>
+                )) : <span className="muted">{t('กำหนดได้หลังเข้าระบบครั้งแรก', 'Can be set after the first sign-in')}</span>}</div>
               </td>
               <td>
-                <div className="chips">{r.userId ? teams.filter((t) => t.active || r.teams.includes(t.key)).map((t) => (
-                  <label key={t.key} className="chip-check">
-                    <input type="checkbox" checked={r.teams.includes(t.key)}
-                      onChange={() => run(`บันทึกทีมของ ${r.email} แล้ว`, () => api('PUT', `/api/admin/users/${r.userId}/teams`, { teams: toggle(r.teams, t.key) }))} /> {t.name}{t.active ? '' : ' (ปิดใช้งาน)'}
+                <div className="chips">{r.userId ? teams.filter((tm) => tm.active || r.teams.includes(tm.key)).map((tm) => (
+                  <label key={tm.key} className="chip-check">
+                    <input type="checkbox" checked={r.teams.includes(tm.key)}
+                      onChange={() => run(t(`บันทึกทีมของ ${r.email} แล้ว`, `Saved teams of ${r.email}`), () => api('PUT', `/api/admin/users/${r.userId}/teams`, { teams: toggle(r.teams, tm.key) }))} /> {tm.name}{tm.active ? '' : t(' (ปิดใช้งาน)', ' (deactivated)')}
                   </label>
                 )) : null}
-                {r.userId && !teams.length ? <span className="muted">ยังไม่มีทีม สร้างได้ที่ส่วน “ทีม” ด้านล่าง</span> : null}</div>
+                {r.userId && !teams.length ? <span className="muted">{t('ยังไม่มีทีม สร้างได้ที่ส่วน “ทีม” ด้านล่าง', 'No teams yet. Create one in the “Teams” section below.')}</span> : null}</div>
               </td>
               <td>
                 {r.allowed && !r.bootstrap && r.email && (
-                  <button onClick={() => { if (window.confirm(`เพิกถอนสิทธิ์ของ ${r.email}?`)) void run(`เพิกถอน ${r.email} แล้ว`, () => api('DELETE', `/api/admin/access/${encodeURIComponent(r.email!)}`)); }}>เพิกถอน</button>
+                  <button onClick={() => { if (window.confirm(t(`เพิกถอนสิทธิ์ของ ${r.email}?`, `Revoke access for ${r.email}?`))) void run(t(`เพิกถอน ${r.email} แล้ว`, `Revoked ${r.email}`), () => api('DELETE', `/api/admin/access/${encodeURIComponent(r.email!)}`)); }}>{t('เพิกถอน', 'Revoke')}</button>
                 )}
               </td>
             </tr>
