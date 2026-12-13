@@ -648,13 +648,13 @@ export class ArtifactService {
         const used = await this.workflowsBindingScreen(key, true);
         if (used.length) throw new ConflictError(`screen "${key}" is used by ${used.map((k) => `"${k}"`).join(', ')}; remove it from those first`);
       }
-      const ids = `(SELECT id FROM design.artifact_versions WHERE artifact_id = $1)`;
+      const vs = (await tx.query<{ id: string }>('SELECT id FROM design.artifact_versions WHERE artifact_id = $1', [row.id])).rows.map((r) => r.id);
       try {
         await tx.query('SAVEPOINT del');
         await tx.query('DELETE FROM design.draft_locks WHERE artifact_id = $1', [row.id]);
-        await tx.query(`DELETE FROM design.change_reviews WHERE change_request_id IN (SELECT id FROM design.change_requests WHERE artifact_version_id IN ${ids})`, [row.id]);
-        await tx.query(`DELETE FROM design.change_requests WHERE artifact_version_id IN ${ids}`, [row.id]);
-        await tx.query(`DELETE FROM design.ai_proposals WHERE version_id IN ${ids}`, [row.id]);
+        await tx.query('DELETE FROM design.change_reviews WHERE change_request_id IN (SELECT id FROM design.change_requests WHERE artifact_version_id = ANY($1))', [vs]);
+        await tx.query('DELETE FROM design.change_requests WHERE artifact_version_id = ANY($1)', [vs]);
+        await tx.query('DELETE FROM design.ai_proposals WHERE version_id = ANY($1)', [vs]);
         await tx.query('DELETE FROM design.sim_cases WHERE workflow_artifact_id = $1', [row.id]);
         await tx.query('DELETE FROM design.artifact_versions WHERE artifact_id = $1', [row.id]);
         await tx.query('DELETE FROM design.artifacts WHERE id = $1', [row.id]);
