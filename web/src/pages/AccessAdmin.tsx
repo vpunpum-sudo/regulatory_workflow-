@@ -42,7 +42,7 @@ export function AccessAdmin() {
     } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => void load(), []);
-  useLive(load);
+  useLive(load, true, ['access', 'teams']);
   const run = async (what: string, fn: () => Promise<unknown>) => {
     try { await fn(); setSaved(what); setError(null); await load(); setChanges((n) => n + 1); } catch (e) { setError((e as Error).message); setSaved(null); }
   };

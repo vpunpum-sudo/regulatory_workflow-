@@ -117,7 +117,7 @@ export function Reviews() {
     setImpact(im);
   }).catch((e) => setMsg({ text: e.message, error: true }));
   useEffect(() => void load(), []);
-  useLive(load);
+  useLive(load, true, ['reviews', 'design']);
 
   const review = async (c: CR, decision: 'approve' | 'reject') => {
     const comment = window.prompt(decision === 'approve' ? t('ความเห็น (ถ้ามี)', 'Comment (optional)') : t('เหตุผลที่ไม่อนุมัติ', 'Reason for rejecting')) ?? undefined;

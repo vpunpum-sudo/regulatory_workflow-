@@ -32,7 +32,7 @@ export function AuditLog() {
     try { setRows(await api<Row[]>('GET', `/api/audit?${q}`)); setError(null); } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => void load(), []);
-  useLive(load);
+  useLive(load, true, []); // audit rows are not pushed (reading a page writes one); this page polls
   const verify = async () => {
     try { setCheck(await api<Check>('GET', '/api/audit/verify')); } catch (e) { setError((e as Error).message); }
   };

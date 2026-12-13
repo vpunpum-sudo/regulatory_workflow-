@@ -81,7 +81,7 @@ export function Overview({ name, canReview, canOps, locale = 'th' }: { name: str
     }
   };
   useEffect(refresh, [canReview, canOps]);
-  useLive(refresh);
+  useLive(refresh, true, ['work', 'reviews']);
 
   const all = [...(mine ?? []), ...team.filter((t) => !(mine ?? []).some((m) => m.taskId === t.taskId))];
   const breached = all.filter((t) => t.slaState === 'breached');

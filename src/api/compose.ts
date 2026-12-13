@@ -24,6 +24,7 @@ import { Simulator } from '../sim/simulator.js';
 import { ComponentRegistry } from '../ui/registry.js';
 import { TaskScreenService } from '../ui/task-screens.js';
 import { TaskInbox } from '../work/inbox.js';
+import { RealtimeHub } from './realtime.js';
 import type { ApiDeps } from './server.js';
 
 export interface Composition {
@@ -51,7 +52,7 @@ export function composeApi(db: Db, o: {
     deps: {
       db, backend, inbox, files: new FileService(db, o.store, inbox), artifacts, data, integration,
       webhooks: new InboundWebhooks(db, backend, gateway), migrations: new MigrationService(db, backend),
-      simulation, assistant, components, ops: new OpsService(db, backend, data), audit: new AuditService(db),
+      simulation, assistant, components, ops: new OpsService(db, backend, data), audit: new AuditService(db), realtime: new RealtimeHub(db, (e) => console.error(JSON.stringify({ level: 'warn', msg: `realtime: ${(e as Error).message}` }))),
       verifier: o.verifier, rateLimit: o.rateLimit,
     },
   };

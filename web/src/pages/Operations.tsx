@@ -195,7 +195,7 @@ export function Operations() {
     } catch (e) { fail(e); }
   };
   useEffect(() => void load(), []);
-  useLive(() => Promise.all([load(), loadList()]));
+  useLive(() => Promise.all([load(), loadList()]), true, ['work']);
   // The item list follows the tab and the search box (after a short pause while typing).
   const loadList = async (t = tab, q = search) => {
     try {

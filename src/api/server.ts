@@ -24,6 +24,8 @@ import type { ComponentService } from '../design/components.js';
 import type { DataService } from '../data/service.js';
 import type { OpsService } from '../ops/service.js';
 import type { AuditService } from '../audit/service.js';
+import { TOPICS, type RealtimeHub, type Topic } from './realtime.js';
+import { decide } from '../iam/policy.js';
 
 /**
  * HTTP API (Phase 2). Every request carries an OIDC bearer token; the principal is synced from
@@ -62,6 +64,8 @@ export interface ApiDeps {
   ops?: OpsService;
   /** Audit log viewer and hash-chain check (auditor, platform admin). */
   audit?: AuditService;
+  /** Push of "something changed" to open browsers (GET /api/events); without it the route answers 404 and pages poll. */
+  realtime?: RealtimeHub;
   /** Requests per minute (ASVS V11/V13): per signed-in user, failed sign-ins per address, open routes per address. */
   rateLimit?: { perUser?: number; authFailuresPerIp?: number; openPerIp?: number };
   /** How long a verified token's principal is reused before claims are synced again. */
@@ -77,6 +81,11 @@ type Handler = (ctx: { p: Principal; params: Record<string, string>; body: any; 
 /** A non-JSON answer (file download). */
 class Binary {
   constructor(readonly bytes: Buffer, readonly contentType: string, readonly filename: string) {}
+}
+
+/** An answer the handler writes itself: an open event stream. */
+class Stream {
+  constructor(readonly start: (res: ServerResponse, headers: Record<string, string>) => boolean) {}
 }
 
 const MAX_BODY = 1_000_000;
@@ -111,6 +120,20 @@ export function createApi(deps: ApiDeps): ApiServer {
     'SELECT t.key, t.name, o.key AS "orgUnit" FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.active ORDER BY t.key')).rows);
   // Liveness for the host and the keep-awake ping (no sign-in, says nothing about data).
   route('GET', '/api/health', async () => ({ ok: true }), false, true);
+  // Push channel: one long-lived response that says which topics changed, never what changed. The page
+  // refetches through the normal routes, so team and role rules apply exactly as before.
+  route('GET', '/api/events', async ({ p }) => {
+    const hub = deps.realtime;
+    if (!hub) throw new NotFoundError('realtime is not enabled');
+    const may: Record<Topic, boolean> = {
+      work: true, teams: true,
+      reviews: decide(p, 'workflow.read', { type: 'change_request' }).allow,
+      design: decide(p, 'workflow.read', { type: 'workflow' }).allow,
+      access: decide(p, 'iam.manage', { type: 'access' }).allow,
+    };
+    const topics = new Set(TOPICS.filter((t) => may[t]));
+    return new Stream((res, headers) => hub.attach(res, p.userId, topics, headers));
+  });
   route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort(), orgUnits: [...p.orgUnits].sort() }));
   // Org structure is data (AT-31): the platform admin adds an org unit and its teams; people join a
   // team through the IdP group "/org/<team>".
@@ -597,6 +620,12 @@ export function createApi(deps: ApiDeps): ApiServer {
       if (!open && !limits.perUser.take(p.userId)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
       const body = open && raw ? await readBytes(req, MAX_HOOK_BYTES) : raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' ? await readJson(req) : undefined;
       const out = await handler({ p, params, body, query: url.searchParams, headers: req.headers });
+      if (out instanceof Stream) {
+        if (!out.start(res, { ...SECURITY_HEADERS, 'content-security-policy': "default-src 'none'; frame-ancestors 'none'" })) {
+          return send(res, 429, { error: 'rate_limited', message: 'too many open event streams' }, { 'retry-after': '30' });
+        }
+        return;
+      }
       if (out instanceof Binary) return sendBinary(res, out);
       send(res, 200, out);
     } catch (err) {

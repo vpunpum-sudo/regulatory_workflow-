@@ -37,7 +37,7 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
     } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => void load(), [refresh]);
-  useLive(load);
+  useLive(load, true, ['teams']);
   const run = async (what: string, fn: () => Promise<unknown>) => {
     try { await fn(); setSaved(what); setError(null); await load(); onChanged?.(); } catch (e) { setError((e as Error).message); setSaved(null); }
   };

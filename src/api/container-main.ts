@@ -70,6 +70,7 @@ const { deps, components } = composeApi(db, {
 });
 await components.load();
 
+await deps.realtime?.start(); // push to open browsers; pages poll while it is down
 const metrics = new ApiMetrics();
 const server = createApi({
   ...deps, metrics, accessLog: true,
@@ -99,6 +100,7 @@ async function stop() {
   log({ msg: 'stopping' });
   await Promise.all(Object.values(runners).map((r) => r.stop()));
   obs.close();
+  void deps.realtime?.close();
   server.close(() => void db.end());
 }
 process.on('SIGTERM', () => void stop());
