@@ -22,7 +22,7 @@ import { applyChangeSet, checkChangeSet, describeDiff, diffGraphs, type ChangeSe
 import { applyScreenChangeSet, checkScreenChangeSet, describeScreenDiff, type ScreenChangeSet } from './screen-changeset.js';
 import { CURRENT_TEMPLATE, TEMPLATES, type PromptTemplate } from './prompts.js';
 import { AiUnavailableError, type AiProvider } from './provider.js';
-import { redact } from './redact.js';
+import { redact, redactJson } from './redact.js';
 
 export type ProposalStatus = 'proposed' | 'needs_clarification' | 'invalid' | 'unavailable' | 'budget_exceeded' | 'applied' | 'discarded';
 
@@ -182,6 +182,9 @@ export class AiAssistant {
     if (!text || text.length > 4000) throw new ValidationError('describe the change in 1 to 4000 characters');
     const template = TEMPLATES[CURRENT_TEMPLATE[v.kind]]!;
     const red = redact(text);
+    // The artifact goes to the model too, so its text values are redacted like the request.
+    const shown = redactJson(v.body);
+    for (const [k, n] of Object.entries(shown.counts)) red.counts[k as keyof typeof red.counts] = (red.counts[k as keyof typeof red.counts] ?? 0) + (n ?? 0);
     const provider = this.opts.provider;
     const usage: Array<{ attempt: number; model: string | null; input: number; output: number; outcome: string }> = [];
     const result: ProposalResultBody = { review: [], assumptions: [], questions: [], problems: [] };
@@ -200,7 +203,7 @@ export class AiAssistant {
       status = 'budget_exceeded';
       result.problems = [`คุณใช้โควตา AI ส่วนตัวของเดือนนี้ครบแล้ว (${userUsed} จาก ${userLimit} token) แก้ไขด้วยตนเองได้ตามปกติ`];
     } else {
-      ({ status, changeSet } = await this.loop(v, template, red.text, result, usage, (n) => (attempts = n)));
+      ({ status, changeSet } = await this.loop(v, template, red.text, shown.value, result, usage, (n) => (attempts = n)));
     }
 
     if (status === 'proposed' && result.body) {
@@ -242,13 +245,14 @@ export class AiAssistant {
     v: VersionView,
     template: PromptTemplate,
     request: string,
+    promptBody: unknown,
     result: ProposalResultBody,
     usage: Array<{ attempt: number; model: string | null; input: number; output: number; outcome: string }>,
     setAttempts: (n: number) => void,
   ): Promise<{ status: ProposalStatus; changeSet: ChangeSet | ScreenChangeSet | null }> {
     const max = this.opts.maxAttempts ?? 3;
     const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
-    let prompt = template.prompt(v.body, request);
+    let prompt = template.prompt(promptBody, request);
     for (let attempt = 1; attempt <= max; attempt++) {
       setAttempts(attempt);
       let response;
