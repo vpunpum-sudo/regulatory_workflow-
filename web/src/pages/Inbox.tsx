@@ -134,7 +134,7 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
   useEffect(load, [item.taskId]);
   const files = useMemo<FileApi>(() => ({
     list: () => api('GET', `/api/tasks/${item.taskId}/files`),
-    upload: (field, file) => upload(`/api/tasks/${item.taskId}/files?field=${encodeURIComponent(field)}&name=${encodeURIComponent(file.name)}`, file),
+    upload: (field, file, replaces) => upload(`/api/tasks/${item.taskId}/files?field=${encodeURIComponent(field)}&name=${encodeURIComponent(file.name)}${replaces ? `&replaces=${encodeURIComponent(replaces)}` : ''}`, file),
     open: async (id) => URL.createObjectURL(await download(`/api/tasks/${item.taskId}/files/${id}`)),
     renderViewer: (file, url, onClose) => (
       <Annotator name={file.name} contentType={file.contentType} url={url} onClose={onClose} api={{
