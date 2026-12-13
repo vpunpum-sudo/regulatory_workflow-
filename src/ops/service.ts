@@ -12,13 +12,34 @@
  * Every change is written to the audit log.
  */
 import type { Db } from '../db/pool.js';
+import type { DataService } from '../data/service.js';
 import { NotFoundError, ValidationError } from '../engine/errors.js';
 import type { Principal } from '../iam/directory.js';
 import { Policy, decide } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import type { IncidentAction, WorkflowGraph } from '../runtime/types.js';
+import { timingOf } from './timing.js';
 
 type Row = Record<string, any>;
+
+/**
+ * The workflow drawn for one item: its steps and paths (names, teams and shapes only, no mappings or
+ * expressions), which steps are finished, which it is at now, and which paths it took.
+ */
+export function flowOf(graph: WorkflowGraph, active: string[], history: Array<{ type: string; nodeId: string | null; data: Record<string, unknown> }>) {
+  const taken = history.filter((e) => e.type === 'edge.taken');
+  const now = new Set(active);
+  return {
+    nodes: graph.nodes.map((n) => {
+      const x = n as { id: string; type: string; label?: string; assignee?: string; outcome?: string; durationMs?: number };
+      return { id: x.id, type: x.type, label: x.label, assignee: x.assignee, outcome: x.outcome, durationMs: x.durationMs };
+    }),
+    edges: graph.edges.map((e, i) => ({ id: e.id ?? `e${i}`, from: e.from, to: e.to, condition: e.condition, default: e.default, return: e.return })),
+    active,
+    done: [...new Set(taken.flatMap((e) => [e.nodeId, e.data?.to].filter((x): x is string => typeof x === 'string')))].filter((id) => !now.has(id)),
+    taken: [...new Set(taken.flatMap((e) => (typeof e.data?.edge === 'string' ? [e.data.edge] : [])))],
+  };
+}
 
 export interface Scope {
   /** null: every workflow (platform admin). */
@@ -28,7 +49,7 @@ export interface Scope {
 export class OpsService {
   private readonly policy: Policy;
 
-  constructor(private readonly db: Db, private readonly backend: ExecutionBackend) {
+  constructor(private readonly db: Db, private readonly backend: ExecutionBackend, private readonly data?: DataService) {
     this.policy = new Policy(db);
   }
 
@@ -36,10 +57,48 @@ export class OpsService {
   async scope(p: Principal): Promise<Scope> {
     if (p.roles.has('platform_admin') && !p.roles.has('ai_service')) return { keys: null };
     const { rows } = await this.db.query(
-      `SELECT a.key, t.key AS team FROM design.artifacts a JOIN iam.teams t ON t.id = a.owner_team_id WHERE a.kind = 'workflow' ORDER BY a.key`);
-    const keys = rows.filter((r) => decide(p, 'ops.read', { type: 'workflow', id: r.key, team: r.team }).allow).map((r) => r.key as string);
+      `SELECT a.key, t.key AS team, o.key AS org FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = 'workflow' ORDER BY a.key`);
+    const keys = rows.filter((r) => decide(p, 'ops.read', { type: 'workflow', id: r.key, team: r.team, orgUnit: r.org }).allow).map((r) => r.key as string);
     if (!keys.length) await this.policy.enforce(p, 'ops.read', { type: 'workflow' }); // audited deny with the reason
     return { keys };
+  }
+
+  /**
+   * A short "what is this item" line for each instance: its business key, else the first values the
+   * person starting it filled in (projected fields first). Values the viewer may not see (personal or
+   * confidential, outside their team) are left out. Without a data service only the business key is used.
+   */
+  async titles(p: Principal, ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!ids.length || !this.data) return out;
+    const hidden = await this.data.hiddenFor(p);
+    const { rows } = await this.db.query(
+      `SELECT i.id, i.data->'input' AS input,
+              (SELECT jsonb_object_agg(f.path, f.value_text) FROM rt.instance_fields f WHERE f.instance_id = i.id AND f.value_text IS NOT NULL) AS fields
+         FROM rt.instances i WHERE i.id = ANY($1)`, [ids]);
+    for (const r of rows) {
+      const found: Array<[string, string, boolean]> = [];
+      const add = (path: string, v: unknown) => {
+        if (hidden(path) || v === null || v === undefined || typeof v === 'object') return;
+        const text = String(v).trim();
+        if (text) found.push([path, text.length > 40 ? `${text.slice(0, 39)}…` : text, typeof v === 'string']);
+      };
+      for (const [k, v] of Object.entries((r.fields ?? {}) as Record<string, unknown>)) add(k, v);
+      const walk = (o: unknown, prefix: string, depth: number) => {
+        if (!o || typeof o !== 'object' || Array.isArray(o) || depth > 2) return;
+        for (const [k, v] of Object.entries(o as Row)) {
+          if (typeof v === 'object' && v !== null) walk(v, `${prefix}${k}.`, depth + 1);
+          else add(`${prefix}${k}`, v);
+        }
+      };
+      walk(r.input, '', 0);
+      // Projected fields were chosen by the designer, so they come first; then text before numbers.
+      const picked = [...new Map(found.map((f) => [f[0], f])).values()]
+        .sort((x, y) => Number(y[2]) - Number(x[2])).slice(0, 2).map((f) => f[1]);
+      if (picked.length) out.set(r.id as string, picked.join(' · '));
+    }
+    return out;
   }
 
   async dashboard(p: Principal) {
@@ -47,7 +106,7 @@ export class OpsService {
     const keys = s.keys;
     const q = (sql: string, args: unknown[] = []) => this.db.query(sql, [keys, ...args]).then((r) => r.rows);
     const IN = `($1::text[] IS NULL OR d.key = ANY($1))`;
-    const [instances, tasks, incidents, steps, teams, calls] = await Promise.all([
+    const [instances, tasks, incidents, steps, teams, calls, waiting, graphs] = await Promise.all([
       q(`SELECT d.key, i.status, count(*)::int AS n FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
           WHERE ${IN} GROUP BY 1, 2`),
       q(`SELECT d.key, t.sla_state, count(*)::int AS n FROM work.open_tasks t JOIN rt.instances i ON i.id = t.instance_id
@@ -69,13 +128,25 @@ export class OpsService {
                 count(*) FILTER (WHERE c.error IS NOT NULL OR c.status >= 400)::int AS failed
            FROM integ.call_log c JOIN rt.instances i ON i.id = c.instance_id JOIN rt.definitions d ON d.id = i.definition_id
           WHERE ${IN} AND c.created_at > now() - interval '24 hours' GROUP BY 1 ORDER BY 1`),
+      // Where the running items are waiting now: per step and team, how many, how long, how many late.
+      q(`SELECT d.key, t.node_id, t.team_key AS team, count(*)::int AS n,
+                count(*) FILTER (WHERE t.claimed_by IS NULL)::int AS unclaimed,
+                count(*) FILTER (WHERE t.sla_state = 'warning')::int AS warning,
+                count(*) FILTER (WHERE t.sla_state = 'breached')::int AS breached,
+                round(avg(extract(epoch FROM now() - t.created_at)))::int AS avg_wait_s,
+                round(max(extract(epoch FROM now() - t.created_at)))::int AS max_wait_s,
+                max((SELECT x->>'label' FROM jsonb_array_elements(d.graph->'nodes') x WHERE x->>'id' = t.node_id LIMIT 1)) AS label
+           FROM work.open_tasks t JOIN rt.instances i ON i.id = t.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+          WHERE ${IN} AND i.status = 'running' GROUP BY 1, 2, 3 ORDER BY n DESC, max_wait_s DESC`),
+      // The latest release of each workflow, for the picture.
+      q(`SELECT DISTINCT ON (d.key) d.key, d.graph FROM rt.definitions d WHERE ${IN} ORDER BY d.key, d.version DESC`),
     ]);
     const byKey = new Map<string, Row>();
     const wf = (key: string) => {
       if (!byKey.has(key)) {
         byKey.set(key, {
           key, instances: { running: 0, suspended: 0, completed: 0, cancelled: 0, failed: 0 },
-          openTasks: { ok: 0, warning: 0, breached: 0 }, openIncidents: 0, steps: [],
+          openTasks: { ok: 0, warning: 0, breached: 0 }, openIncidents: 0, steps: [], waiting: [], flow: null,
         });
       }
       return byKey.get(key)!;
@@ -86,6 +157,13 @@ export class OpsService {
     for (const r of tasks) wf(r.key).openTasks[r.sla_state] = r.n;
     for (const r of incidents) wf(r.key).openIncidents = r.n;
     for (const r of steps) wf(r.key).steps.push({ nodeId: r.node_id, completed: r.n, avgSeconds: r.avg_s, maxSeconds: r.max_s });
+    for (const r of waiting) {
+      wf(r.key).waiting.push({
+        nodeId: r.node_id, label: r.label ?? r.node_id, team: r.team, count: r.n, unclaimed: r.unclaimed, warning: r.warning,
+        breached: r.breached, avgWaitSeconds: r.avg_wait_s, maxWaitSeconds: r.max_wait_s,
+      });
+    }
+    for (const r of graphs) wf(r.key).flow = flowOf(r.graph as WorkflowGraph, [], []);
     return {
       workflows: [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key)),
       teams: teams.map((r) => ({ team: r.team, open: r.open, unclaimed: r.unclaimed, breached: r.breached })),
@@ -93,22 +171,34 @@ export class OpsService {
     };
   }
 
-  async instances(p: Principal, f: { workflow?: string; status?: string; limit?: number } = {}) {
+  /**
+   * Items of the workflows this person operates. `status` may list several, comma separated (e.g.
+   * "completed,cancelled" for finished work); `q` finds items by business key, id, workflow or a value
+   * the starter filled in that the viewer may see.
+   */
+  async instances(p: Principal, f: { workflow?: string; status?: string; q?: string; limit?: number } = {}) {
     const s = await this.scope(p);
     const { rows } = await this.db.query(
-      `SELECT i.id, i.business_key, i.status, i.created_at, i.ended_at, d.key, d.version,
+      `SELECT i.id, i.business_key, i.status, i.created_at, i.ended_at, d.key, d.version, d.graph,
               (SELECT array_agg(DISTINCT node_id ORDER BY node_id) FROM rt.tokens k WHERE k.instance_id = i.id AND k.status IN ('active', 'waiting')) AS at,
               (SELECT count(*)::int FROM rt.incidents x WHERE x.instance_id = i.id AND x.status = 'open') AS incidents,
               (SELECT CASE WHEN bool_or(t.sla_state = 'breached') THEN 'breached' WHEN bool_or(t.sla_state = 'warning') THEN 'warning' END
                  FROM rt.tasks t WHERE t.instance_id = i.id AND t.status = 'open') AS sla
          FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
-        WHERE ($1::text[] IS NULL OR d.key = ANY($1)) AND ($2::text IS NULL OR d.key = $2) AND ($3::text IS NULL OR i.status = $3)
-        ORDER BY i.created_at DESC LIMIT $4`,
-      [s.keys, f.workflow ?? null, f.status ?? null, Math.min(f.limit ?? 50, 200)],
+        WHERE ($1::text[] IS NULL OR d.key = ANY($1)) AND ($2::text IS NULL OR d.key = $2) AND ($3::text[] IS NULL OR i.status = ANY($3))
+          AND ($5::text IS NULL OR i.business_key ILIKE $5 OR i.id::text ILIKE $5 OR d.key ILIKE $5
+               OR EXISTS (SELECT 1 FROM rt.instance_fields f WHERE f.instance_id = i.id AND f.value_text ILIKE $5))
+        ORDER BY coalesce(i.ended_at, i.created_at) DESC, i.created_at DESC LIMIT $4`,
+      [s.keys, f.workflow ?? null, f.status ? f.status.split(',').map((x) => x.trim()).filter(Boolean) : null, Math.min(f.limit ?? 50, 200),
+        f.q?.trim() ? `%${f.q.trim().replace(/[\\%_]/g, '\\$&')}%` : null],
     );
+    const titles = await this.titles(p, rows.map((r) => r.id as string));
+    const now = Date.now();
     return rows.map((r) => ({
-      id: r.id, businessKey: r.business_key, status: r.status, workflow: r.key, release: r.version,
-      startedAt: r.created_at, endedAt: r.ended_at, at: r.at ?? [], openIncidents: r.incidents, sla: r.sla ?? 'ok',
+      id: r.id, businessKey: r.business_key, title: r.business_key ?? titles.get(r.id) ?? null, status: r.status, workflow: r.key, release: r.version,
+      startedAt: r.created_at, endedAt: r.ended_at, at: r.at ?? [],
+      totalSeconds: Math.max(0, Math.round(((r.ended_at ? new Date(r.ended_at).getTime() : now) - new Date(r.created_at).getTime()) / 1000)),
+      atLabels: ((r.at ?? []) as string[]).map((n) => ((r.graph as WorkflowGraph).nodes.find((x) => x.id === n) as { label?: string } | undefined)?.label ?? n), openIncidents: r.incidents, sla: r.sla ?? 'ok',
     }));
   }
 
@@ -118,14 +208,16 @@ export class OpsService {
     const inst = await this.backend.getInstance(id);
     const label = (nodeId: string | null) => (nodeId ? ((graph.nodes.find((n) => n.id === nodeId) as { label?: string } | undefined)?.label ?? nodeId) : null);
     const tasks = (await this.db.query(
-      `SELECT t.id, t.node_id, t.status, t.sla_state, t.due_at, t.created_at, t.completed_at, t.completed_by,
+      `SELECT t.id, t.node_id, t.status, t.sla_state, t.due_at, t.created_at, t.completed_at, t.completed_by, c.claimed_at,
               coalesce(r.team_key, t.assignee_team) AS team, u.username AS claimed_by
          FROM rt.tasks t LEFT JOIN work.routing r ON r.task_id = t.id LEFT JOIN work.claims c ON c.task_id = t.id
          LEFT JOIN iam.users u ON u.id = c.user_id
         WHERE t.instance_id = $1 ORDER BY t.created_at, t.id`, [id])).rows;
     const history = await this.backend.history(id);
+    const when = (await this.db.query('SELECT created_at, ended_at FROM rt.instances WHERE id = $1', [id])).rows[0]!;
     return {
       id, workflow: key, status: inst.status, businessKey: inst.businessKey,
+      title: inst.businessKey ?? (await this.titles(p, [id])).get(id) ?? null,
       at: inst.activeNodes.map((n) => ({ nodeId: n, label: label(n) })),
       tasks: tasks.map((t) => ({
         id: t.id, nodeId: t.node_id, label: label(t.node_id), status: t.status, sla: t.sla_state, dueAt: t.due_at,
@@ -134,6 +226,10 @@ export class OpsService {
       // Ids, types and who did it; no business data (that stays behind the task screens' field rules).
       timeline: history.map((e) => ({ type: e.type, nodeId: e.nodeId, label: label(e.nodeId), actor: e.actor, at: e.at, reason: (e.data as Row)?.reason ?? null })),
       incidents: await this.backend.listIncidents(id),
+      flow: flowOf(graph, inst.activeNodes, history),
+      // How long it took: in total and per step (available to completed; open steps count up to now).
+      timing: timingOf(when.created_at, when.ended_at, tasks.map((t) => ({
+        nodeId: t.node_id, status: t.status, createdAt: t.created_at, claimedAt: t.claimed_at, completedAt: t.completed_at }))),
     };
   }
 
@@ -211,11 +307,12 @@ export class OpsService {
 
   private async authorize(p: Principal, action: 'ops.read' | 'ops.manage', instanceId: string) {
     const { rows } = await this.db.query(
-      `SELECT d.key, d.graph, t.key AS team FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
+      `SELECT d.key, d.graph, t.key AS team, o.key AS org FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
          LEFT JOIN design.artifacts a ON a.kind = 'workflow' AND a.key = d.key LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         LEFT JOIN iam.org_units o ON o.id = a.org_unit_id
         WHERE i.id = $1`, [instanceId]);
     if (!rows[0]) throw new NotFoundError(`instance ${instanceId} not found`);
-    await this.policy.enforce(p, action, { type: 'workflow', id: rows[0].key, team: rows[0].team ?? undefined });
+    await this.policy.enforce(p, action, { type: 'workflow', id: rows[0].key, team: rows[0].team ?? undefined, orgUnit: rows[0].org ?? undefined });
     return { key: rows[0].key as string, graph: rows[0].graph as WorkflowGraph };
   }
 

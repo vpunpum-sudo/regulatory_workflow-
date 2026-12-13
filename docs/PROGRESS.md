@@ -363,3 +363,11 @@
   - `npm test` 270/270 ผ่าน (รวม `test/obs/*` 6 ตัวใหม่)
   - load-test ผ่านทั้ง A, B, C; dr-drill ผ่านทุกขั้น; security-check ผ่าน
 - การตัดสินใจที่รอ: ปิด Phase 6 ฝั่งในเครื่อง และรายการในข้อ 4 ของ `docs/PHASE-6-GATE.md`
+
+## 2026-12-13 — Claude (AI), project thread "Auto keys and archive for workflows, screens"
+- Phase / งาน: ปรับหน้า "ออกแบบ Workflow" (คีย์อัตโนมัติ, ไม่ต้องมีทีมเจ้าของ, เก็บถาวร/ลบ)
+- สิ่งที่ทำ:
+  - สร้าง key อัตโนมัติจากชื่อ (`src/design/keys.ts`); ชื่อไทยล้วนได้ key สั้นที่สุ่มให้; key ที่มีอยู่ไม่เปลี่ยน
+  - ยกเลิกทีมเจ้าของ: การแก้ไขใช้บทบาทผู้ออกแบบ Workflow อย่างเดียว (`db/migrations/025_artifact_owner_optional.sql`); Org Unit ยังใช้แบ่งขอบเขตข้อมูล
+  - เก็บถาวร/กู้คืน (Admin และ Process Owner) และลบเฉพาะที่ไม่เคยอนุมัติใช้งาน (`db/migrations/026_artifact_archive.sql`); ที่เก็บถาวรไม่แสดงตอนเริ่มงานใหม่, Webhook และตั้งเวลา; งานที่ค้างอยู่ทำต่อได้
+- คำสั่งทดสอบที่รัน + ผลจริง: `npm test` ผ่านทั้งหมด ยกเว้นเทส S3 (SeaweedFS) ที่ต้องใช้ object store ของ Dev/Test

@@ -6,6 +6,14 @@ export interface ShapeData extends Record<string, unknown> {
   kind: string;
   title: string;
   sub?: string;
+  /** Progress of one item through the workflow (tracking view): finished, or where it is now. */
+  state?: 'done' | 'current';
+  /** Items waiting at this step (tracking view), and how many of them are late. */
+  count?: number;
+  late?: number;
+  /** How long this item spent at the step (tracking view), already formatted; `slow` marks the slowest. */
+  time?: string;
+  slow?: boolean;
 }
 export interface LaneData extends Record<string, unknown> { name: string; empty?: boolean }
 
@@ -24,7 +32,7 @@ function Handles() {
 function ShapeNode({ data }: NodeProps) {
   const d = data as ShapeData;
   return (
-    <div className={`sl-shape sl-${d.shape} sl-kind-${d.kind}`} title={d.sub ? `${d.title} · ${d.sub}` : d.title}>
+    <div className={`sl-shape sl-${d.shape} sl-kind-${d.kind}${d.state ? ` sl-state-${d.state}` : ''}`} title={d.sub ? `${d.title} · ${d.sub}` : d.title}>
       {d.shape === 'diamond' && (
         <svg className="sl-diamond-bg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <polygon points="50,2 98,50 50,98 2,50" />
@@ -34,6 +42,9 @@ function ShapeNode({ data }: NodeProps) {
         <span className="sl-title">{d.title}</span>
         {d.sub && <span className="sl-sub">{d.sub}</span>}
       </div>
+      {d.count !== undefined && d.count > 0 && <span className={`sl-count${d.late ? ' late' : ''}`} title={d.late ? `${d.count} (${d.late} late)` : String(d.count)}>{d.count}</span>}
+      {d.time && <span className={`sl-time${d.slow ? ' slow' : ''}`}>⏱ {d.time}</span>}
+      {d.state === 'done' && <span className="sl-check" aria-hidden="true">✓</span>}
       <Handles />
     </div>
   );

@@ -31,7 +31,9 @@ try {
   await page.waitForURL(/#\/inbox/);
 
   await page.goto(`${WEB}/#/builder`);
-  await page.getByPlaceholder('key เช่น scr_survey').fill(KEY);
+  // The key box sits under "advanced" (the second one on the page: workflow first, then screen).
+  await page.locator('details.advanced summary').nth(1).click();
+  await page.getByLabel('key ของหน้าจอ').fill(KEY);
   await page.getByPlaceholder('ชื่อหน้าจอ').fill('ตรวจสอบหน้างาน');
   await page.getByPlaceholder('รหัสขั้นตอน (node id)').fill('d_check');
   await page.getByLabel('ทีมที่ทำขั้นตอนนี้').selectOption('team_d');

@@ -96,8 +96,8 @@ test('Scenario C through the API: queue, claim, delegate, screen permissions, co
   assert.equal(a.nodeId, 'a_request');
   assert.deepEqual((await call('bob', 'GET', '/api/tasks?view=team')).body, [], 'other teams see nothing');
   assert.equal((await call('bob', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 403);
-  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 409, 'claim first');
-  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 200);
+  assert.equal(a.claimedBy, (await call('alice', 'GET', '/api/me')).body.userId, 'the creator holds the first task from the start');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/claim`)).status, 200, 'claiming again is harmless');
   assert.equal((await call('alice', 'GET', '/api/tasks')).body.length, 1);
   assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 200);
   assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: {} })).status, 409, 'already completed');
@@ -133,7 +133,23 @@ test('Scenario C through the API: queue, claim, delegate, screen permissions, co
   assert.equal((await call('bob', 'GET', '/api/tasks?view=team')).body[0].taskId, c.taskId);
 
   const audit = await db.query(`SELECT action FROM audit.log WHERE resource_type = 'task' AND decision = 'info' ORDER BY id`);
-  assert.deepEqual(audit.rows.map((r) => r.action), ['task.claim', 'task.complete', 'task.claim', 'task.delegate', 'task.complete', 'task.reroute']);
+  assert.deepEqual(audit.rows.map((r) => r.action), ['task.claim', 'task.claim', 'task.complete', 'task.claim', 'task.delegate', 'task.complete', 'task.reroute']);
+});
+
+test('the creator is claimed on the first task; a first task of another team stays in that queue', async () => {
+  const mine = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {} });
+  const [t] = (await call('alice', 'GET', '/api/tasks')).body.filter((x: any) => x.instanceId === mine.body.instanceId);
+  assert.equal(t.nodeId, 'a_request', 'shows under "my work"');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 200, 'no separate claim step');
+  const origin = await db.query('SELECT u.username FROM work.instance_creators c JOIN iam.users u ON u.id = c.user_id WHERE c.instance_id = $1', [mine.body.instanceId]);
+  assert.deepEqual(origin.rows, [{ username: 'alice' }]);
+  // Bea is in team B, so the first task (team A) stays unclaimed in team A's queue.
+  const again = await call('bea', 'POST', '/api/workflows/engineering/instances', { input: {}, idempotencyKey: 'dup' });
+  const [u] = (await call('bea', 'GET', '/api/tasks?view=team')).body.filter((x: any) => x.instanceId === again.body.instanceId);
+  assert.equal(u, undefined, 'team B does not see the team A task');
+  assert.equal((await call('bea', 'GET', '/api/tasks')).body.filter((x: any) => x.instanceId === again.body.instanceId).length, 0);
+  const [w] = (await call('alice', 'GET', '/api/tasks?view=team')).body.filter((x: any) => x.instanceId === again.body.instanceId);
+  assert.equal(w.claimedBy, null, 'unclaimed, waiting in team A queue');
 });
 
 test('bad input is rejected with 422, not 500', async () => {
@@ -143,4 +159,60 @@ test('bad input is rejected with 422, not 500', async () => {
   assert.equal(res.status, 422);
   assert.equal((await call('alice', 'POST', '/api/workflows/nope/instances', {})).status, 404);
   assert.equal((await call('alice', 'POST', '/api/workflows/engineering/instances', { input: [1] })).status, 422);
+});
+
+test('drafts: saved with relaxed validation, reopened for the claimant only, cleared on submit', async () => {
+  const started = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {} });
+  const [t] = (await call('alice', 'GET', '/api/tasks')).body.filter((x: any) => x.instanceId === started.body.instanceId);
+  const url = `/api/tasks/${t.taskId}/draft`;
+  const partial = { a_request: { customer: { name: 'ร่าง' } } };
+  assert.equal((await call('alice', 'PUT', url, { data: 'x' })).status, 422);
+  assert.equal((await call('bob', 'PUT', url, { data: partial })).status, 403, 'not their task');
+  assert.equal((await call('alice', 'PUT', url, { data: { a_request: { nope: 1 } } })).status, 422, 'unknown fields are still refused');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/complete`, { data: partial })).status, 422, 'submit still validates fully');
+  const saved = await call('alice', 'PUT', url, { data: partial });
+  assert.equal(saved.status, 200, 'an incomplete form can be kept as a draft');
+  const screen = (await call('alice', 'GET', `/api/tasks/${t.taskId}/screen`)).body;
+  assert.equal(screen.fields.find((f: any) => f.path === 'a_request.customer.name').value, 'ร่าง');
+  assert.ok(screen.draft.savedAt);
+  assert.equal((await call('alice', 'PUT', url, { data: { a_request: { customer: { name: 'ร่าง 2' } } } })).status, 200, 'one draft per task, replaced');
+  assert.equal((await db.query('SELECT 1 FROM work.task_drafts WHERE task_id = $1', [t.taskId])).rowCount, 1);
+  assert.equal((await call('alice', 'DELETE', url)).status, 200);
+  assert.equal((await call('alice', 'GET', `/api/tasks/${t.taskId}/screen`)).body.draft, undefined, 'discarded');
+  await call('alice', 'PUT', url, { data: partial });
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 200);
+  assert.equal((await db.query('SELECT 1 FROM work.task_drafts WHERE task_id = $1', [t.taskId])).rowCount, 0, 'cleared on submit');
+});
+
+test('delete own work item: creator only, in own box, before forwarding, with a reason', async () => {
+  const mk = async (u: string) => {
+    const r = await call(u, 'POST', '/api/workflows/engineering/instances', { input: {} });
+    return (await call(u, 'GET', '/api/tasks?view=team')).body.find((x: any) => x.instanceId === r.body.instanceId);
+  };
+  const t = await mk('alice');
+  assert.equal(t.deleteBlock, null);
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: '  ' })).status, 422, 'a reason is mandatory');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, {})).status, 422);
+  await call('alice', 'POST', `/api/tasks/${t.taskId}/release`);
+  assert.equal((await call('alice', 'GET', '/api/tasks?view=team')).body.find((x: any) => x.taskId === t.taskId).deleteBlock, 'not_in_box');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'ซ้ำ' })).status, 409, 'not in my box');
+  await call('alice', 'POST', `/api/tasks/${t.taskId}/claim`);
+  assert.equal((await call('bob', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'x' })).status, 403, 'another team cannot touch it');
+  assert.equal((await call('root', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'x' })).status, 409, 'an administrator is not the creator');
+  await call('alice', 'PUT', `/api/tasks/${t.taskId}/draft`, { data: { a_request: { customer: { name: 'x' } } } });
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'สร้างซ้ำ' })).status, 200);
+  assert.deepEqual((await call('alice', 'GET', '/api/tasks')).body.filter((x: any) => x.taskId === t.taskId), [], 'gone from every box');
+  const inst = await db.query(`SELECT i.status, e.data FROM rt.instances i JOIN rt.events e ON e.instance_id = i.id AND e.type = 'instance.cancelled' WHERE i.id = $1`, [t.instanceId]);
+  assert.equal(inst.rows[0].status, 'cancelled', 'soft delete: the history stays');
+  const audit = await db.query(`SELECT data FROM audit.log WHERE action = 'task.delete' AND resource_id = $1`, [t.taskId]);
+  assert.equal(audit.rows[0].data.reason, 'สร้างซ้ำ');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/delete`, { reason: 'อีกครั้ง' })).status, 409, 'already gone');
+
+  // Once forwarded, the creator can no longer delete: the next task is not theirs and a step is done.
+  const u = await mk('alice');
+  await call('alice', 'POST', `/api/tasks/${u.taskId}/complete`, { data: { a_request: sampleRequest } });
+  const next = (await call('bob', 'GET', '/api/tasks?view=team')).body.find((x: any) => x.instanceId === u.instanceId);
+  assert.equal(next.deleteBlock, 'not_creator');
+  assert.equal((await call('bob', 'POST', `/api/tasks/${next.taskId}/delete`, { reason: 'x' })).status, 409);
+  assert.equal((await call('alice', 'POST', `/api/tasks/${next.taskId}/delete`, { reason: 'x' })).status, 403, 'alice cannot even see the next team task');
 });

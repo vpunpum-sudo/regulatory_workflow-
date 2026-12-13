@@ -9,6 +9,7 @@ import type { WorkflowGraph } from '../runtime/types.js';
 import type { ComponentRegistry } from '../ui/registry.js';
 import { validateScreen } from '../ui/screen.js';
 import { ALL_TEAMS } from '../ui/types.js';
+import { KEY_PATTERN, keyCandidates } from './keys.js';
 import { sharedDataProblems } from '../data/checks.js';
 import type { DataType } from '../data/checks.js';
 import type { DataService } from '../data/service.js';
@@ -88,22 +89,35 @@ export class ArtifactService {
     this.policy = new Policy(db);
   }
 
-  /** Creates an artifact with version 1 as a draft, locked by its creator. */
-  async create(p: Principal, kind: ArtifactKind, key: string, name: string, ownerTeam: string, body: WorkflowBody | ScreenBody): Promise<VersionView> {
-    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, team: ownerTeam, orgUnit: await this.teamOrg(ownerTeam) });
+  /**
+   * Creates an artifact with version 1 as a draft, locked by its creator. Without a key one is made
+   * from the name (see keys.ts); the key actually used is on the returned version.
+   */
+  async create(p: Principal, kind: ArtifactKind, key: string | null | undefined, name: string, ownerTeam: string | null | undefined, body: WorkflowBody | ScreenBody, orgUnit?: string | null): Promise<VersionView> {
+    const given = key?.trim() || null;
+    if (given && !KEY_PATTERN.test(given)) throw new ValidationError('key must start with a lower-case letter and use only a-z, 0-9 and _ (at most 63 characters)');
+    const candidates = given ? [given] : keyCandidates(kind, name);
+    const where = await this.placement(p, ownerTeam, orgUnit);
+    await this.policy.enforce(p, 'workflow.edit', { type: kind, id: candidates[0], orgUnit: where.orgUnit });
     return withTransaction(this.db, async (tx) => {
-      const team = await tx.query<{ id: string; org_unit_id: string; active: boolean }>('SELECT id, org_unit_id, active FROM iam.teams WHERE key = $1', [ownerTeam]);
-      if (!team.rowCount) throw new ValidationError(`unknown team "${ownerTeam}"`);
-      if (!team.rows[0]!.active) throw new ValidationError(`team "${ownerTeam}" is deactivated`);
-      const a = await tx.query<{ id: string }>(
-        `INSERT INTO design.artifacts (kind, key, name, owner_team_id, org_unit_id, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, key) DO NOTHING RETURNING id`,
-        [kind, key, name, team.rows[0]!.id, team.rows[0]!.org_unit_id, p.userId],
-      );
-      if (!a.rowCount) throw new ConflictError(`${kind} "${key}" already exists`);
-      const v = await this.insertVersion(tx, a.rows[0]!.id, 1, body, null, p.userId);
-      await this.lock(tx, a.rows[0]!.id, p.userId);
-      await audit(tx, p, 'artifact.create', kind, v.id, { key, version: 1 });
+      let artifactId: string | undefined;
+      let used = candidates[0]!;
+      for (const c of candidates) {
+        const a = await tx.query<{ id: string }>(
+          `INSERT INTO design.artifacts (kind, key, name, owner_team_id, org_unit_id, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, key) DO NOTHING RETURNING id`,
+          [kind, c, name, where.teamId, where.orgUnitId, p.userId],
+        );
+        if (a.rowCount) { artifactId = a.rows[0]!.id; used = c; break; }
+      }
+      if (!artifactId && given) {
+        const old = await tx.query<{ archived_at: string | null }>('SELECT archived_at FROM design.artifacts WHERE kind = $1 AND key = $2', [kind, given]);
+        if (old.rows[0]?.archived_at) throw new ConflictError(`${kind} "${given}" already exists and is archived; restore it or use another key`);
+      }
+      if (!artifactId) throw new ConflictError(given ? `${kind} "${given}" already exists` : `could not find a free key for ${kind} "${name}"; type one`);
+      const v = await this.insertVersion(tx, artifactId, 1, body, null, p.userId);
+      await this.lock(tx, artifactId, p.userId);
+      await audit(tx, p, 'artifact.create', kind, v.id, { key: used, version: 1, ...(given ? {} : { keyGenerated: true }) });
       return v;
     });
   }
@@ -139,6 +153,7 @@ export class ArtifactService {
   /** Starts a new draft from the latest published version, or from an earlier published one (rollback). */
   async newDraft(p: Principal, kind: ArtifactKind, key: string, fromVersion?: number): Promise<VersionView> {
     await this.policy.enforce(p, 'workflow.edit', { type: kind, id: key, orgUnit: await this.orgOf(kind, key) });
+    await this.assertActive(kind, key);
     return withTransaction(this.db, async (tx) => {
       const latest = await tx.query<{ artifact_id: string; id: string; version: number; body: WorkflowBody | ScreenBody }>(
         `SELECT v.artifact_id, v.id, v.version, v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
@@ -179,6 +194,7 @@ export class ArtifactService {
   async saveDraft(p: Principal, versionId: string, body: WorkflowBody | ScreenBody, expectedRowVersion: number): Promise<VersionView> {
     const current = await this.get(versionId);
     await this.policy.enforce(p, 'workflow.edit', { type: current.kind, id: current.key, orgUnit: await this.orgOf(current.kind, current.key) });
+    await this.assertActive(current.kind, current.key);
     return withTransaction(this.db, async (tx) => {
       const lock = await tx.query<{ locked_by: string }>(
         'SELECT locked_by FROM design.draft_locks WHERE artifact_id = $1 AND expires_at > now()', [current.artifactId],
@@ -217,6 +233,7 @@ export class ArtifactService {
           if (!node || node.type !== 'task') problems.push(`screen "${screenKey}" is bound to "${nodeId}", which is not a task node`);
           const pub = await this.publishedScreen(screenKey);
           if (!pub) problems.push(`screen "${screenKey}" has no published version`);
+          else if (await this.isArchived('screen', screenKey)) problems.push(`screen "${screenKey}" is archived; restore it or choose another`);
           // A screen is a template: at this step its own fields write this step's output.
           else screens.set(nodeId, screenForNode(pub, nodeId));
         }
@@ -250,6 +267,7 @@ export class ArtifactService {
     const assisted = await this.db.query(`SELECT 1 FROM design.ai_proposals WHERE version_id = $1 AND status = 'applied' LIMIT 1`, [versionId]);
     source = assisted.rowCount ? 'ai' : (source ?? 'human');
     await this.policy.enforce(p, 'workflow.edit', { type: v.kind, id: v.key, orgUnit: await this.orgOf(v.kind, v.key) });
+    await this.assertActive(v.kind, v.key);
     const problems = await this.validate(versionId);
     if (problems.length) throw new ValidationError(`cannot submit an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
     return withTransaction(this.db, async (tx) => {
@@ -278,6 +296,7 @@ export class ArtifactService {
     const v = await this.get(cr.rows[0]!.artifact_version_id);
     await this.policy.enforce(p, 'workflow.publish', { type: 'change_request', id: changeRequestId, authorUserId: cr.rows[0]!.requested_by, orgUnit: await this.orgOf(v.kind, v.key) });
     if (decision === 'approve') {
+      await this.assertActive(v.kind, v.key);
       const problems = await this.validate(v.id);
       if (problems.length) throw new ValidationError(`cannot publish an invalid ${v.kind}:\n- ${problems.join('\n- ')}`);
     }
@@ -489,7 +508,7 @@ export class ArtifactService {
   }
 
   /** Imports an exported version as a new draft (new artifact, or next draft of an existing one). */
-  async import(p: Principal, file: ExportedVersion, ownerTeam: string): Promise<VersionView> {
+  async import(p: Principal, file: ExportedVersion, ownerTeam?: string | null): Promise<VersionView> {
     if (file?.format !== 'workflow-platform/artifact@1') throw new ValidationError('not an exported artifact file');
     if (checksum(file.body) !== file.checksum) throw new ValidationError('checksum does not match the content; the file was changed or damaged');
     const exists = await this.db.query('SELECT 1 FROM design.artifacts WHERE kind = $1 AND key = $2', [file.kind, file.key]);
@@ -503,20 +522,20 @@ export class ArtifactService {
    * are replaced through `teamMap`; every team the workflow routes to must be mapped to a team of
    * the target unit. The copies go through review like any change; the source is not touched.
    */
-  async copyWorkflow(p: Principal, input: { from: string; key: string; name: string; ownerTeam: string; teamMap: Record<string, string>; screenPrefix?: string }): Promise<CopyResult> {
-    const { from, key, name, ownerTeam, teamMap } = input;
+  async copyWorkflow(p: Principal, input: { from: string; key?: string | null; name: string; ownerTeam?: string | null; teamMap: Record<string, string>; screenPrefix?: string }): Promise<CopyResult> {
+    const { from, name, ownerTeam, teamMap } = input;
+    const key = input.key?.trim() || await this.freeKey('workflow', name);
     const prefix = input.screenPrefix ?? key;
     if (!/^[a-z][a-z0-9_]{0,40}$/.test(prefix)) throw new ValidationError('screenPrefix must be lower-case letters, digits or _ (at most 41)');
     await this.policy.enforce(p, 'workflow.read', { type: 'workflow', id: from });
-    const target = await this.teamOrg(ownerTeam);
-    if (!target) throw new ValidationError(`unknown team "${ownerTeam}"`);
-    await this.policy.enforce(p, 'workflow.edit', { type: 'workflow', id: key, team: ownerTeam, orgUnit: target });
+    const target = (await this.placement(p, ownerTeam)).orgUnit;
+    await this.policy.enforce(p, 'workflow.edit', { type: 'workflow', id: key, orgUnit: target });
     const { body, version: fromVersion, sources, used } = await this.loadTemplate(from);
     const problems: string[] = [];
     for (const t of [...used].sort()) if (!teamMap[t]) problems.push(`team "${t}" is not mapped`);
     const targets = [...new Set(Object.values(teamMap))];
     const orgs = await this.db.query<{ key: string; org: string; active: boolean }>(
-      'SELECT t.key, o.key AS org, t.active FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = ANY($1)', [[...targets, ownerTeam]]);
+      'SELECT t.key, o.key AS org, t.active FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = ANY($1)', [[...targets, ...(ownerTeam ? [ownerTeam] : [])]]);
     const orgOfTeam = new Map(orgs.rows.map((r) => [r.key, r.org]));
     for (const r of orgs.rows) if (!r.active && !problems.includes(`team "${r.key}" is deactivated`)) problems.push(`team "${r.key}" is deactivated`);
     for (const t of targets.sort()) {
@@ -552,13 +571,113 @@ export class ArtifactService {
         fields: sc.body.fields.map((f) => ({ ...f, access: Object.fromEntries(Object.entries(f.access).map(([t, m]) => [t === ALL_TEAMS ? t : teamMap[t]!, m])) })),
         actions: (sc.body.actions ?? []).map((act) => ({ ...act, roles: act.roles.map((t) => (t === ALL_TEAMS ? t : teamMap[t]!)) })),
       };
-      const v = await this.create(p, 'screen', newKey, sc.name, ownerTeam, mapped);
+      const v = await this.create(p, 'screen', newKey, sc.name, ownerTeam, mapped, target);
       copied.push({ from: sc.key, key: newKey, versionId: v.id });
       screens[sc.nodeId] = newKey;
     }
-    const wf = await this.create(p, 'workflow', key, name, ownerTeam, { ...body, graph, ...(body.screens ? { screens } : {}) });
+    const wf = await this.create(p, 'workflow', key, name, ownerTeam, { ...body, graph, ...(body.screens ? { screens } : {}) }, target);
     await audit(this.db, p, 'artifact.copy', 'workflow', wf.id, { from, fromVersion, key, orgUnit: target, teamMap, screens: copied.map((c) => c.key) });
     return { workflow: { key, versionId: wf.id }, screens: copied };
+  }
+
+  private async isArchived(kind: ArtifactKind, key: string): Promise<boolean> {
+    const r = await this.db.query('SELECT 1 FROM design.artifacts WHERE kind = $1 AND key = $2 AND archived_at IS NOT NULL', [kind, key]);
+    return !!r.rowCount;
+  }
+
+  private async assertActive(kind: ArtifactKind, key: string): Promise<void> {
+    if (await this.isArchived(kind, key)) throw new ConflictError(`${kind} "${key}" is archived; restore it first`);
+  }
+
+  /** Active workflows whose versions in use bind the screen. */
+  private async workflowsBindingScreen(screenKey: string, includeArchived = false): Promise<string[]> {
+    const { rows } = await this.db.query<{ key: string }>(
+      `SELECT DISTINCT a.key FROM design.artifacts a JOIN design.artifact_versions v ON v.artifact_id = a.id
+        WHERE a.kind = 'workflow' AND ($2 OR a.archived_at IS NULL) AND v.status IN ('draft', 'in_review', 'published')
+          AND EXISTS (SELECT 1 FROM jsonb_each_text(coalesce(v.body->'screens', '{}'::jsonb)) s WHERE s.value = $1) ORDER BY a.key`,
+      [screenKey, includeArchived]);
+    return rows.map((r) => r.key);
+  }
+
+  /**
+   * Archives or restores a workflow or screen. Archived: hidden from the lists for new work, no new
+   * drafts or releases, no new tasks started; published versions, releases and running tasks stay
+   * as they are. Allowed for the platform admin and the process owner of the artifact's org unit.
+   * A screen still bound by an active workflow cannot be archived.
+   */
+  async setArchived(p: Principal, kind: ArtifactKind, key: string, archived: boolean, reason?: string): Promise<{ kind: ArtifactKind; key: string; archived: boolean }> {
+    const a = await this.db.query<{ id: string; archived_at: string | null; team: string | null; org: string }>(
+      `SELECT a.id, a.archived_at, t.key AS team, o.key AS org FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = $1 AND a.key = $2`, [kind, key]);
+    if (!a.rowCount) throw new NotFoundError(`${kind} "${key}" not found`);
+    const row = a.rows[0]!;
+    await this.policy.enforce(p, 'ops.manage', { type: kind, id: key, team: row.team, orgUnit: row.org });
+    if (!!row.archived_at === archived) return { kind, key, archived };
+    if (archived && kind === 'screen') {
+      const used = await this.workflowsBindingScreen(key);
+      if (used.length) throw new ConflictError(`screen "${key}" is used by ${used.map((k) => `"${k}"`).join(', ')}; archive or change those first`);
+    }
+    return withTransaction(this.db, async (tx) => {
+      await tx.query('UPDATE design.artifacts SET archived_at = $2, archived_by = $3 WHERE id = $1', [row.id, archived ? new Date() : null, archived ? p.userId : null]);
+      // An open draft is dropped from editing: its lock is released so it can be picked up after a restore.
+      if (archived) await tx.query('DELETE FROM design.draft_locks WHERE artifact_id = $1', [row.id]);
+      await audit(tx, p, archived ? 'artifact.archive' : 'artifact.restore', kind, row.id, { key, ...(reason ? { reason } : {}) });
+      return { kind, key, archived };
+    });
+  }
+
+  /**
+   * Deletes an artifact that was never published, with its drafts. Anything that was published (even
+   * once) has releases and history and can only be archived. A screen bound by any workflow cannot go.
+   */
+  async remove(p: Principal, kind: ArtifactKind, key: string): Promise<{ kind: ArtifactKind; key: string }> {
+    const a = await this.db.query<{ id: string; team: string | null; org: string }>(
+      `SELECT a.id, t.key AS team, o.key AS org FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = $1 AND a.key = $2`, [kind, key]);
+    if (!a.rowCount) throw new NotFoundError(`${kind} "${key}" not found`);
+    const row = a.rows[0]!;
+    await this.policy.enforce(p, 'ops.manage', { type: kind, id: key, team: row.team, orgUnit: row.org });
+    return withTransaction(this.db, async (tx) => {
+      await tx.query('SELECT 1 FROM design.artifacts WHERE id = $1 FOR UPDATE', [row.id]);
+      const st = await tx.query<{ published: number; in_review: number }>(
+        `SELECT count(*) FILTER (WHERE published_at IS NOT NULL)::int AS published, count(*) FILTER (WHERE status = 'in_review')::int AS in_review
+           FROM design.artifact_versions WHERE artifact_id = $1`, [row.id]);
+      if (st.rows[0]!.published) throw new ConflictError(`${kind} "${key}" has been published; archive it instead of deleting`);
+      if (st.rows[0]!.in_review) throw new ConflictError(`${kind} "${key}" has a version in review; reject it first`);
+      if (kind === 'screen') {
+        const used = await this.workflowsBindingScreen(key, true);
+        if (used.length) throw new ConflictError(`screen "${key}" is used by ${used.map((k) => `"${k}"`).join(', ')}; remove it from those first`);
+      }
+      const vs = (await tx.query<{ id: string }>('SELECT id FROM design.artifact_versions WHERE artifact_id = $1', [row.id])).rows.map((r) => r.id);
+      try {
+        await tx.query('SAVEPOINT del');
+        await tx.query('DELETE FROM design.draft_locks WHERE artifact_id = $1', [row.id]);
+        await tx.query('DELETE FROM design.change_reviews WHERE change_request_id IN (SELECT id FROM design.change_requests WHERE artifact_version_id = ANY($1))', [vs]);
+        await tx.query('DELETE FROM design.change_requests WHERE artifact_version_id = ANY($1)', [vs]);
+        await tx.query('DELETE FROM design.ai_proposals WHERE version_id = ANY($1)', [vs]);
+        await tx.query('DELETE FROM design.sim_cases WHERE workflow_artifact_id = $1', [row.id]);
+        await tx.query('DELETE FROM design.artifact_versions WHERE artifact_id = $1', [row.id]);
+        await tx.query('DELETE FROM design.artifacts WHERE id = $1', [row.id]);
+      } catch (e) {
+        if ((e as { code?: string }).code === '23503') {
+          await tx.query('ROLLBACK TO SAVEPOINT del');
+          throw new ConflictError(`${kind} "${key}" is referenced by other data; archive it instead of deleting`);
+        }
+        throw e;
+      }
+      await audit(tx, p, 'artifact.delete', kind, row.id, { key });
+      return { kind, key };
+    });
+  }
+
+  /** The first generated key for `name` that no artifact of this kind has yet. */
+  private async freeKey(kind: ArtifactKind, name: string): Promise<string> {
+    const candidates = keyCandidates(kind, name);
+    const taken = await this.db.query<{ key: string }>('SELECT key FROM design.artifacts WHERE kind = $1 AND key = ANY($2)', [kind, candidates]);
+    const set = new Set(taken.rows.map((r) => r.key));
+    const free = candidates.find((c) => !set.has(c));
+    if (!free) throw new ConflictError(`could not find a free key for ${kind} "${name}"; type one`);
+    return free;
   }
 
   /** Teams a workflow and its screens name: what a copy must map (AT-31). */
@@ -599,15 +718,32 @@ export class ArtifactService {
     return { body, version: src.rows[0]!.version, sources, used };
   }
 
+  /**
+   * Where a new artifact lives. An owner team is optional (it only records who looks after it); the
+   * org unit is what scopes access: the team's, else the one given, else the creator's own (when they
+   * are in one), else the platform's only org unit.
+   */
+  private async placement(p: Principal, ownerTeam?: string | null, orgUnit?: string | null): Promise<{ teamId: string | null; orgUnit: string; orgUnitId: string }> {
+    if (ownerTeam) {
+      const t = await this.db.query<{ id: string; org_unit_id: string; org: string; active: boolean }>(
+        'SELECT t.id, t.org_unit_id, o.key AS org, t.active FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = $1', [ownerTeam]);
+      if (!t.rowCount) throw new ValidationError(`unknown team "${ownerTeam}"`);
+      if (!t.rows[0]!.active) throw new ValidationError(`team "${ownerTeam}" is deactivated`);
+      return { teamId: t.rows[0]!.id, orgUnit: t.rows[0]!.org, orgUnitId: t.rows[0]!.org_unit_id };
+    }
+    const units = await this.db.query<{ id: string; key: string }>('SELECT id, key FROM iam.org_units ORDER BY key');
+    const mine = [...p.orgUnits].sort();
+    const key = orgUnit || (mine.length === 1 ? mine[0] : mine.length === 0 && units.rowCount === 1 ? units.rows[0]!.key : null);
+    if (!key) throw new ValidationError(mine.length > 1 ? 'you belong to several org units; say which one (orgUnit)' : 'no org unit to put this in; say which one (orgUnit)');
+    const u = units.rows.find((r) => r.key === key);
+    if (!u) throw new ValidationError(`unknown org unit "${key}"`);
+    return { teamId: null, orgUnit: u.key, orgUnitId: u.id };
+  }
+
   /** Org unit (key) of an artifact; null when it does not exist yet. */
   private async orgOf(kind: ArtifactKind, key: string): Promise<string | null> {
     const r = await this.db.query<{ org: string }>(
       'SELECT o.key AS org FROM design.artifacts a JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = $1 AND a.key = $2', [kind, key]);
-    return r.rows[0]?.org ?? null;
-  }
-
-  private async teamOrg(team: string): Promise<string | null> {
-    const r = await this.db.query<{ org: string }>('SELECT o.key AS org FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.key = $1', [team]);
     return r.rows[0]?.org ?? null;
   }
 

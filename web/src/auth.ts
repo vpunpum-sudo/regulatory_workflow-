@@ -22,6 +22,19 @@ const oidc = new UserManager({
   automaticSilentRenew: true,
 });
 
+/** Where to land after signing in: the deep link the user opened before the redirect, else the overview. */
+export const LANDING = '#/overview';
+const TARGET = 'workflow.signin.target';
+const rememberTarget = () => {
+  const h = window.location.hash;
+  try { if (h && h !== '#' && h !== '#/') window.sessionStorage.setItem(TARGET, h); } catch { /* storage blocked: land on the overview */ }
+};
+function takeTarget(): string {
+  let h: string | null = null;
+  try { h = window.sessionStorage.getItem(TARGET); window.sessionStorage.removeItem(TARGET); } catch { /* ignore */ }
+  return h && /^#\/[\w\-/.]*$/.test(h) ? h : LANDING;
+}
+
 /** What the page uses of the sign-in library; in Access mode there is nothing to sign in to or out of here. */
 export const userManager = supabaseMode
   ? {
@@ -37,14 +50,19 @@ export const userManager = supabaseMode
       signoutRedirect: async () => { window.location.href = '/cdn-cgi/access/logout'; },
       signinRedirectCallback: async (): Promise<User> => { throw new Error('not used'); },
     }
-  : oidc;
+  : {
+      getUser: () => oidc.getUser(),
+      signinRedirect: async () => { rememberTarget(); await oidc.signinRedirect(); },
+      signoutRedirect: () => oidc.signoutRedirect(),
+      signinRedirectCallback: () => oidc.signinRedirectCallback(),
+    };
 
 export async function currentUser(): Promise<User | null> {
   // Access mode: whoever reached the page is signed in; /api/me tells who. A stand-in keeps the page logic unchanged.
   if (accessMode) return { access_token: '', profile: {} } as unknown as User;
   if (window.location.pathname === '/callback') {
     const user = await userManager.signinRedirectCallback();
-    window.history.replaceState({}, '', '/#/inbox');
+    window.history.replaceState({}, '', `/${takeTarget()}`);
     return user;
   }
   const user = await userManager.getUser();

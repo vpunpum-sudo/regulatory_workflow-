@@ -75,8 +75,8 @@ export class InboundWebhooks {
       } else {
         const rel = await this.db.query<{ runtime_definition_id: string }>(
           `SELECT r.runtime_definition_id FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
-            WHERE a.kind = 'workflow' AND a.key = $1 ORDER BY r.release_no DESC LIMIT 1`, [ev.workflow]);
-        if (!rel.rowCount) throw new NotFoundError(`workflow "${ev.workflow}" has no release`);
+            WHERE a.kind = 'workflow' AND a.archived_at IS NULL AND a.key = $1 ORDER BY r.release_no DESC LIMIT 1`, [ev.workflow]);
+        if (!rel.rowCount) throw new NotFoundError(`workflow "${ev.workflow}" has no release, or it is archived`);
         const input = ev.input ? buildInput(ev.input, { body }) : (body as Record<string, unknown>);
         const bk = ev.businessKey === undefined ? null : run(ev.businessKey, { body });
         const inst = await this.backend.start(rel.rows[0]!.runtime_definition_id, input, actor, {

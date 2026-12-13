@@ -13,6 +13,7 @@ import type { Db } from '../../src/db/pool.js';
 import { ArtifactService } from '../../src/design/artifacts.js';
 import { Directory } from '../../src/iam/directory.js';
 import { OidcVerifier } from '../../src/iam/oidc.js';
+import { DataService } from '../../src/data/service.js';
 import { OpsService } from '../../src/ops/service.js';
 import { ManualClock } from '../../src/runtime/clock.js';
 import { PgExecutionBackend, PgExecutionWorker } from '../../src/runtime/pg-backend.js';
@@ -88,7 +89,7 @@ before(async () => {
   }, { id: 'w', leaseMs: 60_000 }, clock);
   const registry = new ComponentRegistry();
   server = createApi({
-    db, backend, artifacts: new ArtifactService(db, backend, registry), ops: new OpsService(db, backend),
+    db, backend, artifacts: new ArtifactService(db, backend, registry), ops: new OpsService(db, backend, new DataService(db)),
     inbox: new TaskInbox(db, backend, new TaskScreenService(backend, registry)),
     verifier: new OidcVerifier({ issuer: ISSUER, audience: 'workflow-api', keys: createLocalJWKSet({ keys: [jwk] }) }),
   });
@@ -271,4 +272,74 @@ test('a loop-guard incident: a person lets the loop go on (retry) and the step o
   assert.equal(t!.nodeId, 'fix');
   await backend.completeTask(t!.id, 'alice', { again: false });
   assert.equal((await backend.getInstance(inst.id)).status, 'completed');
+});
+
+test('an item shows what it is about: business key, else the first values filled in at the start', async () => {
+  const keyed = await backend.start(payDef, { company: 'ACME' }, 'alice', { businessKey: 'REQ-7' });
+  const plain = await backend.start(payDef, { applicant: { name: 'Somchai' }, company: 'ACME Ltd', n: 3 }, 'alice');
+  const bare = await backend.start(payDef, {}, 'alice');
+  const list = (await call('root', 'GET', '/api/ops/instances?workflow=payment&status=running')).body as Array<{ id: string; title: string | null }>;
+  const title = (id: string) => list.find((r) => r.id === id)?.title;
+  assert.equal(title(keyed.id), 'REQ-7');
+  assert.equal(title(plain.id), 'ACME Ltd · Somchai');
+  assert.equal(title(bare.id), null);
+  assert.equal((await call('root', 'GET', `/api/ops/instances/${plain.id}`)).body.title, 'ACME Ltd · Somchai');
+});
+
+test('an item comes with its flow: finished steps, where it is now, and the paths taken', async () => {
+  const inst = await backend.start(payDef, {}, 'alice');
+  const v = (await call('root', 'GET', `/api/ops/instances/${inst.id}`)).body;
+  assert.deepEqual(v.flow.active, ['request']);
+  assert.deepEqual(v.flow.done, ['start']);
+  assert.deepEqual(v.flow.taken, ['e1']);
+  assert.deepEqual(v.flow.nodes.map((n: { id: string }) => n.id), ['start', 'request', 'pay', 'end']);
+  assert.equal(v.flow.nodes.find((n: { id: string }) => n.id === 'pay').mapping, undefined, 'no mappings in the picture');
+});
+
+test('dashboard shows where running items wait: per step and team, with age and late counts, and the flow to draw', async () => {
+  await backend.start(payDef, {}, 'alice');
+  clock.advance(1000);
+  const d = (await call('root', 'GET', '/api/ops/dashboard')).body;
+  const pay = d.workflows.find((w: { key: string }) => w.key === 'payment');
+  const step = pay.waiting.find((x: { nodeId: string }) => x.nodeId === 'request');
+  assert.equal(step.team, 'platform');
+  assert.equal(step.label, 'ยื่นคำขอ');
+  assert.ok(step.count >= 1 && step.unclaimed === step.count);
+  assert.ok(step.maxWaitSeconds >= step.avgWaitSeconds);
+  assert.deepEqual(pay.flow.nodes.map((n: { id: string }) => n.id), ['start', 'request', 'pay', 'end']);
+  assert.equal(pay.flow.active.length, 0);
+});
+
+test('finished work can be listed and searched, and an item reports how long each step and the whole item took', async () => {
+  failing = false;
+  const done = await backend.start(payDef, {}, 'alice');
+  const [task] = await openTasks(done.id);
+  await db.query(`INSERT INTO work.claims (task_id, user_id) SELECT $1, id FROM iam.users LIMIT 1`, [task!.id]);
+  await backend.completeTask(task!.id, 'alice', {});
+  await drain();
+  const open = await backend.start(payDef, {}, 'alice');
+  await backend.start(payDef, {}, 'alice').then((i) => backend.cancel(i.id, 'test', 'not needed'));
+
+  const ids = async (qs: string) => ((await call('olga', 'GET', `/api/ops/instances?workflow=payment${qs}`)).body as any[]).map((i) => i.id);
+  assert.ok((await ids('&status=completed')).includes(done.id));
+  assert.ok(!(await ids('&status=completed')).includes(open.id), 'a running item is not finished work');
+  assert.deepEqual(await ids(`&status=running&q=${open.id.slice(0, 8)}`), [open.id], 'search by id');
+  assert.deepEqual(await ids(`&status=completed&q=${open.id.slice(0, 8)}`), [], 'search stays inside the chosen status');
+  assert.equal((await ids('&status=completed,cancelled')).length, (await ids('&status=completed')).length + (await ids('&status=cancelled')).length);
+  assert.deepEqual(await ids('&q=%25'), [], 'a % in the search is text, not a wildcard');
+
+  const row = ((await call('olga', 'GET', '/api/ops/instances?workflow=payment&status=completed')).body as any[]).find((i) => i.id === done.id);
+  assert.ok(row.endedAt && row.totalSeconds >= 0);
+
+  const v = (await call('olga', 'GET', `/api/ops/instances/${done.id}`)).body;
+  assert.equal(v.timing.finished, true);
+  assert.equal(v.timing.steps.length, 1);
+  const s = v.timing.steps[0];
+  assert.deepEqual([s.nodeId, s.open, s.visits], ['request', false, 1]);
+  assert.ok(s.claimedAt && s.waitSeconds >= 0 && s.workSeconds >= 0 && s.completedAt);
+  assert.equal(s.seconds, s.waitSeconds + s.workSeconds);
+
+  const r = (await call('olga', 'GET', `/api/ops/instances/${open.id}`)).body;
+  assert.deepEqual([r.timing.finished, r.timing.endedAt, r.timing.steps[0].open, r.timing.steps[0].waitSeconds], [false, null, true, null]);
+  await backend.cancel(open.id, 'test', 'clean up');
 });

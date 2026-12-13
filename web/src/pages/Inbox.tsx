@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, download, upload } from '../api';
 import { Annotator } from '../annotate/Annotator';
 import { ScreenRenderer, checkForm, collectForm, screenCss, type FileApi } from '../../../src/ui/renderer';
@@ -6,7 +6,7 @@ import { useLocale } from '../locale';
 import { ComponentRegistry, type ComponentManifest } from '../../../src/ui/registry';
 import type { ScreenProjection } from '../../../src/ui/types';
 
-interface Item { taskId: string; instanceId: string; nodeId: string; workflowKey: string; label: string | null; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string }
+interface Item { taskId: string; instanceId: string; nodeId: string; workflowKey: string; label: string | null; team: string | null; claimedBy: string | null; dueAt: string | null; slaState: string; deleteBlock: 'not_creator' | 'not_in_box' | 'forwarded' | null }
 interface Comment { id: string; author: string; body: string; at: string }
 
 const registry = new ComponentRegistry();
@@ -50,9 +50,10 @@ export function Inbox() {
   const mineToStart = all.filter((w) => w.startTeams.some((t) => teams.includes(t)));
   const otherToStart = all.filter((w) => !mineToStart.includes(w));
   const start = (key: string) => act(async () => {
-    await api('POST', `/api/workflows/${key}/instances`, { input: {}, idempotencyKey: crypto.randomUUID() });
+    const r = await api<{ claimedTaskIds: string[] }>('POST', `/api/workflows/${key}/instances`, { input: {}, idempotencyKey: crypto.randomUUID() });
     setPicking(false);
-    setView('team');
+    // The creator holds the first task already, so it is waiting under "my work".
+    setView(r.claimedTaskIds?.length ? 'mine' : 'team');
   });
   const startButton = (w: (typeof all)[number]) => (
     <li key={w.key}>
@@ -113,14 +114,14 @@ export function Inbox() {
       </section>
       <section className="detail">
         {open && <button className="back-to-list" onClick={() => setOpen(null)}>{en ? '← Back to list' : '← กลับไปที่รายการ'}</button>}
-        {open ? <TaskDetail key={open.taskId} item={open} onDone={() => { setOpen(null); load(); }} act={act} /> : <p className="muted pad">{en ? 'Pick a work item from the list' : 'เลือกงานจากรายการ'}</p>}
+        {open ? <TaskDetail key={open.taskId} item={open} me={me} onDone={() => { setOpen(null); load(); }} act={act} /> : <p className="muted pad">{en ? 'Pick a work item from the list' : 'เลือกงานจากรายการ'}</p>}
       </section>
       <style>{screenCss}</style>
     </div>
   );
 }
 
-function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone: () => void; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const [screen, setScreen] = useState<ScreenProjection | null>(null);
   const [comments, setComments] = useState<Comment[]>([]);
   const [text, setText] = useState('');
@@ -128,8 +129,10 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
   const [locale] = useLocale();
   const en = locale === 'en';
   const [msg, setMsg] = useState<string | null>(null);
+  const formBox = useRef<HTMLDivElement>(null);
+  const [draftAt, setDraftAt] = useState<string | null>(null);
   const load = () => {
-    api<ScreenProjection>('GET', `/api/tasks/${item.taskId}/screen`).then(setScreen).catch((e) => setMsg(e.message));
+    api<ScreenProjection>('GET', `/api/tasks/${item.taskId}/screen`).then((sc) => { setScreen(sc); setDraftAt(sc.draft?.savedAt ?? null); }).catch((e) => setMsg(e.message));
     api<Comment[]>('GET', `/api/tasks/${item.taskId}/comments`).then(setComments).catch(() => undefined);
   };
   useEffect(load, [item.taskId]);
@@ -159,6 +162,36 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
     }
   };
 
+  // Save what is typed so far; nothing is checked for completeness and the task stays in my box.
+  const saveDraft = async () => {
+    const form = formBox.current?.querySelector('form');
+    if (!form || !screen) return;
+    try {
+      setMsg(null);
+      const r = await api<{ savedAt: string }>('PUT', `/api/tasks/${item.taskId}/draft`, { data: collectForm(form, screen) });
+      setDraftAt(r.savedAt);
+    } catch (e) {
+      if (e instanceof ApiError && e.fields) setErrors(e.fields);
+      else setMsg((e as Error).message);
+    }
+  };
+  // Delete: only the creator, while the work item is still in their own box and not forwarded.
+  const [deleting, setDeleting] = useState(false);
+  const [reason, setReason] = useState('');
+  const blockText = {
+    not_creator: en ? 'Only the person who created this work item can delete it.' : 'ลบได้เฉพาะผู้ที่สร้างงานนี้',
+    not_in_box: en ? 'It can be deleted only while it is in your own box. Claim it first.' : 'ลบได้เฉพาะเมื่องานอยู่ในกล่องของคุณ (ต้องรับงานก่อน)',
+    forwarded: en ? 'It was already forwarded to the next step, so it can no longer be deleted.' : 'งานถูกส่งต่อไปแล้ว จึงลบไม่ได้อีก',
+  };
+  const doDelete = async () => {
+    try {
+      setMsg(null);
+      await api('POST', `/api/tasks/${item.taskId}/delete`, { reason });
+      onDone();
+    } catch (e) { setMsg((e as Error).message); }
+  };
+  const canDraft = !!screen && screen.fields.some((f) => f.mode === 'edit') && item.claimedBy === me;
+
   return (
     <div className="pad">
       <h3>{item.nodeId}</h3>
@@ -167,14 +200,43 @@ function TaskDetail({ item, onDone, act }: { item: Item; onDone: () => void; act
         <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/release`))}>{en ? 'Return to queue' : 'คืนงานเข้าคิว'}</button>
         <button onClick={() => { const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)'); if (u) act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: u })); }}>{en ? 'Delegate' : 'ส่งต่อ'}</button>
       </div>
+      <div className="row">
+        <button className="danger" disabled={item.deleteBlock !== null} title={item.deleteBlock ? blockText[item.deleteBlock] : undefined} onClick={() => setDeleting(!deleting)}>
+          {en ? 'Delete work item' : 'ลบงาน'}
+        </button>
+        {item.deleteBlock && <span className="muted small">{blockText[item.deleteBlock]}</span>}
+      </div>
+      {deleting && !item.deleteBlock && (
+        <div className="pad">
+          <label>
+            {en ? 'Reason for deleting (required)' : 'เหตุผลที่ลบงาน (จำเป็นต้องระบุ)'}
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} rows={2} />
+          </label>
+          <div className="row">
+            <button className="danger" disabled={!reason.trim()} onClick={doDelete}>{en ? 'Confirm delete' : 'ยืนยันการลบ'}</button>
+            <button onClick={() => { setDeleting(false); setReason(''); }}>{en ? 'Cancel' : 'ยกเลิก'}</button>
+            <span className="muted small">{en ? 'The history and the reason stay in the audit log.' : 'ประวัติและเหตุผลจะยังเก็บไว้ในบันทึกการตรวจสอบ'}</span>
+          </div>
+        </div>
+      )}
       {msg && <p className="error">{msg}</p>}
       {errors.length > 0 && <ul className="error">{errors.map((e) => <li key={e.path}><code>{e.path}</code>: {e.message}</li>)}</ul>}
       {screen && screen.fields.length === 0 && screen.actions.length === 0 && (
         <p className="error">{locale === 'en' ? 'This screen gives your team no fields or actions. Ask the designer to give your team access.' : 'หน้าจอนี้ไม่ได้ให้สิทธิ์ทีมของคุณ (ไม่มีช่องหรือปุ่มให้ใช้) แจ้งผู้ออกแบบให้เพิ่มสิทธิ์ของทีม'}</p>
       )}
       {screen && (
-        <div onSubmit={(e) => { e.preventDefault(); submit(e.target as HTMLFormElement); }} onInput={() => { if (errors.length) setErrors([]); }}>
+        <div ref={formBox} onSubmit={(e) => { e.preventDefault(); submit(e.target as HTMLFormElement); }} onInput={() => { if (errors.length) setErrors([]); }}>
           <ScreenRenderer projection={screen} registry={registry} files={files} errors={errors} locale={locale} />
+        </div>
+      )}
+      {canDraft && (
+        <div className="row">
+          <button type="button" onClick={saveDraft}>{en ? 'Save draft' : 'บันทึกฉบับร่าง'}</button>
+          <span className="muted small">
+            {draftAt
+              ? (en ? `Draft saved ${fmt(draftAt)}. It is kept in your box until you submit.` : `บันทึกฉบับร่างเมื่อ ${fmt(draftAt)} ยังอยู่ในกล่องของคุณจนกว่าจะส่งต่อ`)
+              : (en ? 'Saves what you have typed without checking it or forwarding the work.' : 'เก็บสิ่งที่กรอกไว้โดยยังไม่ตรวจความครบถ้วนและยังไม่ส่งต่อ')}
+          </span>
         </div>
       )}
       <h4>{en ? 'Comments' : 'ความคิดเห็น'}</h4>

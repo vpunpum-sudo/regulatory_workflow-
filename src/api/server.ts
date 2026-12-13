@@ -205,6 +205,12 @@ export function createApi(deps: ApiDeps): ApiServer {
   route('POST', '/api/tasks/:id/reroute', async ({ p, params, body }) => (await deps.inbox.reroute(p, params.id!, str(body, 'team'), str(body, 'reason')), { ok: true }));
   route('GET', '/api/tasks/:id/comments', async ({ p, params }) => deps.inbox.comments(p, params.id!));
   route('POST', '/api/tasks/:id/comments', async ({ p, params, body }) => (await deps.inbox.addComment(p, params.id!, str(body, 'body')), { ok: true }));
+  route('POST', '/api/tasks/:id/delete', async ({ p, params, body }) => (await deps.inbox.deleteWork(p, params.id!, str(body, 'reason')), { ok: true }));
+  route('PUT', '/api/tasks/:id/draft', async ({ p, params, body }) => {
+    if (!body || typeof body.data !== 'object' || body.data === null || Array.isArray(body.data)) throw new ValidationError('body.data must be an object');
+    return deps.inbox.saveDraft(p, params.id!, body.data);
+  });
+  route('DELETE', '/api/tasks/:id/draft', async ({ p, params }) => (await deps.inbox.discardDraft(p, params.id!), { ok: true }));
   route('POST', '/api/tasks/:id/complete', async ({ p, params, body }) => {
     if (!body || typeof body.data !== 'object' || Array.isArray(body.data)) throw new ValidationError('body.data must be an object');
     const attaching = deps.files ? await deps.files.checkSubmission(p, params.id!, body.data) : [];
@@ -291,7 +297,7 @@ export function createApi(deps: ApiDeps): ApiServer {
          FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
          JOIN rt.definitions d ON d.id = r.runtime_definition_id
          JOIN iam.org_units o ON o.id = a.org_unit_id
-        WHERE a.kind = 'workflow' AND ($1 OR o.key = ANY($2)) ORDER BY a.key, r.release_no DESC`,
+        WHERE a.kind = 'workflow' AND a.archived_at IS NULL AND ($1 OR o.key = ANY($2)) ORDER BY a.key, r.release_no DESC`,
       // Only the workflows of the user's own org units (AT-31); the platform admin sees all.
       [p.roles.has('platform_admin'), [...p.orgUnits]],
     );
@@ -316,17 +322,19 @@ export function createApi(deps: ApiDeps): ApiServer {
     const org = await deps.db.query<{ org: string }>(
       `SELECT o.key AS org FROM design.artifacts a JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = 'workflow' AND a.key = $1`, [params.key]);
     await policy.enforce(p, 'instance.start', { type: 'workflow', id: params.key, orgUnit: org.rows[0]?.org ?? null });
-    const rel = await deps.db.query<{ runtime_definition_id: string }>(
-      `SELECT r.runtime_definition_id FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
+    const rel = await deps.db.query<{ runtime_definition_id: string; archived_at: string | null }>(
+      `SELECT r.runtime_definition_id, a.archived_at FROM design.releases r JOIN design.artifacts a ON a.id = r.workflow_artifact_id
         WHERE a.kind = 'workflow' AND a.key = $1 ORDER BY r.release_no DESC LIMIT 1`, [params.key],
     );
     if (!rel.rowCount) throw new NotFoundError(`workflow "${params.key}" has no release`);
+    if (rel.rows[0]!.archived_at) throw new ConflictError(`workflow "${params.key}" is archived; new work cannot be started`);
     const input = body?.input ?? {};
     if (typeof input !== 'object' || Array.isArray(input)) throw new ValidationError('body.input must be an object');
     const inst = await deps.backend.start(rel.rows[0]!.runtime_definition_id, input, p.username, {
       idempotencyKey: typeof body?.idempotencyKey === 'string' ? `${p.userId}:${body.idempotencyKey}` : undefined,
     });
-    return { instanceId: inst.id, status: inst.status };
+    const claimed = await deps.inbox.claimOnStart(p, inst.id);
+    return { instanceId: inst.id, status: inst.status, claimedTaskIds: claimed };
   });
 
   const a = deps.artifacts;
@@ -335,10 +343,12 @@ export function createApi(deps: ApiDeps): ApiServer {
       if (v !== 'workflow' && v !== 'screen') throw new ValidationError('kind must be workflow or screen');
       return v;
     };
+    // Archived ones are left out unless ?archived=include (the design list shows them on request).
     route('GET', '/api/artifacts', async ({ p, query }) => {
       await policy.enforce(p, 'workflow.read', { type: 'artifact' });
       const { rows } = await deps.db.query(
-        `SELECT a.kind, a.key, a.name, t.key AS owner_team,
+        `SELECT a.kind, a.key, a.name, t.key AS owner_team, (a.archived_at IS NOT NULL) AS archived,
+                EXISTS (SELECT 1 FROM design.artifact_versions v WHERE v.artifact_id = a.id AND v.published_at IS NOT NULL) AS ever_published,
                 (SELECT max(version) FROM design.artifact_versions v WHERE v.artifact_id = a.id AND v.status = 'published') AS published_version,
                 (SELECT row_to_json(x) FROM (SELECT v.id, v.version, v.status FROM design.artifact_versions v
                    WHERE v.artifact_id = a.id ORDER BY v.version DESC LIMIT 1) x) AS latest,
@@ -347,9 +357,9 @@ export function createApi(deps: ApiDeps): ApiServer {
                    jsonb_array_elements(coalesce(v.body->'graph'->'nodes', '[]'::jsonb)) n
                    WHERE v.id = (SELECT v2.id FROM design.artifact_versions v2 WHERE v2.artifact_id = a.id ORDER BY v2.version DESC LIMIT 1)
                      AND n->>'type' = 'task'), '{}') END AS "taskNodes"
-           FROM design.artifacts a JOIN iam.teams t ON t.id = a.owner_team_id
-          WHERE ($1::text IS NULL OR a.kind = $1) ORDER BY a.kind, a.key`,
-        [query.get('kind')],
+           FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+          WHERE ($1::text IS NULL OR a.kind = $1) AND ($2 OR a.archived_at IS NULL) ORDER BY a.kind, a.key`,
+        [query.get('kind'), query.get('archived') === 'include'],
       );
       return rows;
     });
@@ -362,7 +372,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       );
       return rows.flatMap((r) => ownFieldsOf(r.key, r.body));
     });
-    route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), str(body, 'key'), str(body, 'name'), str(body, 'ownerTeam'), obj(body, 'body') as never));
+    route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), opt(body, 'key'), str(body, 'name'), opt(body, 'ownerTeam'), obj(body, 'body') as never, opt(body, 'orgUnit')));
     route('GET', '/api/artifacts/workflow/:key/template', async ({ p, params }) => a.templateTeams(p, params.key!));
     route('POST', '/api/artifacts/copy', async ({ p, body }) => {
       const map = obj(body, 'teamMap');
@@ -371,9 +381,14 @@ export function createApi(deps: ApiDeps): ApiServer {
         if (typeof v !== 'string') throw new ValidationError(`teamMap.${k} must be a team key`);
         teamMap[k] = v;
       }
-      return a.copyWorkflow(p, { from: str(body, 'from'), key: str(body, 'key'), name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), teamMap, screenPrefix: opt(body, 'screenPrefix') ?? undefined });
+      return a.copyWorkflow(p, { from: str(body, 'from'), key: opt(body, 'key'), name: str(body, 'name'), ownerTeam: opt(body, 'ownerTeam'), teamMap, screenPrefix: opt(body, 'screenPrefix') ?? undefined });
     });
-    route('POST', '/api/artifacts/import', async ({ p, body }) => a.import(p, obj(body, 'file') as unknown as ExportedVersion, str(body, 'ownerTeam')));
+    route('POST', '/api/artifacts/import', async ({ p, body }) => a.import(p, obj(body, 'file') as unknown as ExportedVersion, opt(body, 'ownerTeam')));
+    route('PATCH', '/api/artifacts/:kind/:key', async ({ p, params, body }) => {
+      if (typeof body?.archived !== 'boolean') throw new ValidationError('archived must be true or false');
+      return a.setArchived(p, kind(params.kind), params.key!, body.archived, opt(body, 'reason') ?? undefined);
+    });
+    route('DELETE', '/api/artifacts/:kind/:key', async ({ p, params }) => a.remove(p, kind(params.kind), params.key!));
     route('POST', '/api/artifacts/:kind/:key/drafts', async ({ p, params }) => a.newDraft(p, kind(params.kind), params.key!));
     route('POST', '/api/artifacts/:kind/:key/rollback', async ({ p, params, body }) => a.rollback(p, kind(params.kind), params.key!, Number(body?.toVersion)));
     route('GET', '/api/artifacts/:kind/:key/history', async ({ p, params }) => a.history(p, kind(params.kind), params.key!));
@@ -486,7 +501,7 @@ export function createApi(deps: ApiDeps): ApiServer {
   if (ops) {
     route('GET', '/api/ops/dashboard', async ({ p }) => ops.dashboard(p));
     route('GET', '/api/ops/instances', async ({ p, query }) => ops.instances(p, {
-      workflow: query.get('workflow') ?? undefined, status: query.get('status') ?? undefined, limit: Number(query.get('limit') ?? 50),
+      workflow: query.get('workflow') ?? undefined, status: query.get('status') ?? undefined, q: query.get('q') ?? undefined, limit: Number(query.get('limit') ?? 50),
     }));
     route('GET', '/api/ops/instances/:id', async ({ p, params }) => ops.instance(p, params.id!));
     route('POST', '/api/ops/instances/:id/suspend', async ({ p, params, body }) => ops.suspend(p, params.id!, str(body, 'reason')));

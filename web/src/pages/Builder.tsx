@@ -24,7 +24,7 @@ const NOTE_PREFIX = '__note:';
 /** Lanes and notes are drawn on the diagram but are not steps (step ids start with a-z). */
 const isDecor = (id: string) => id.startsWith('__');
 
-interface ArtifactRow { kind: string; key: string; name: string; owner_team: string; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
+interface ArtifactRow { kind: string; key: string; name: string; owner_team?: string | null; archived?: boolean; ever_published?: boolean; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Team { key: string; name: string; orgUnit: string }
 interface ScreenOption { key: string; name: string; published: boolean }
 
@@ -112,7 +112,7 @@ function CopyTemplate({ from, onError }: { from: string; onError: (m: string) =>
   const [tpl, setTpl] = useState<{ version: number; teams: string[]; screens: string[] } | null>(null);
   const [teams, setTeams] = useState<{ key: string; name: string; orgUnit: string }[]>([]);
   const [myUnits, setMyUnits] = useState<string[]>([]);
-  const [form, setForm] = useState({ key: '', name: '', ownerTeam: '', screenPrefix: '' });
+  const [form, setForm] = useState({ key: '', name: '', screenPrefix: '' });
   const [map, setMap] = useState<Record<string, string>>({});
   const [done, setDone] = useState<string | null>(null);
   useEffect(() => {
@@ -120,12 +120,11 @@ function CopyTemplate({ from, onError }: { from: string; onError: (m: string) =>
     api<{ key: string; name: string; orgUnit: string }[]>('GET', '/api/teams').then(setTeams).catch(() => setTeams([]));
     api<{ orgUnits?: string[] }>('GET', '/api/me').then((m) => setMyUnits(m.orgUnits ?? [])).catch(() => setMyUnits([]));
   }, [from]);
-  const unit = teams.find((t) => t.key === form.ownerTeam)?.orgUnit;
-  const choices = teams.filter((t) => (unit ? t.orgUnit === unit : myUnits.includes(t.orgUnit)));
+  const choices = teams.filter((t) => myUnits.includes(t.orgUnit));
   const copy = async () => {
     try {
       const r = await api<{ workflow: { versionId: string }; screens: { key: string }[] }>('POST', '/api/artifacts/copy', {
-        from, ...form, screenPrefix: form.screenPrefix || undefined, teamMap: map,
+        from, ...form, key: form.key.trim() || undefined, screenPrefix: form.screenPrefix || undefined, teamMap: map,
       });
       setDone(tr(`คัดลอกแล้ว: Workflow และหน้าจอ ${r.screens.length} หน้า เป็นฉบับร่าง ส่งหน้าจอเข้ารีวิวก่อน แล้วจึงส่ง Workflow`, `Copied: the workflow and ${r.screens.length} screen(s) as drafts. Submit the screens for review first, then the workflow.`));
       window.location.hash = `#/builder/${r.workflow.versionId}`;
@@ -136,12 +135,8 @@ function CopyTemplate({ from, onError }: { from: string; onError: (m: string) =>
     <div className="copy-template" aria-label={tr(`ใช้ ${from} เป็นต้นแบบ`, `Use ${from} as a template`)}>
       <p className="small muted">{tr('ต้นแบบ:', 'Template:')} <code>{from}</code> v{tpl.version} พร้อมหน้าจอ {tpl.screens.length} หน้า ต้นฉบับไม่ถูกแก้</p>
       <div className="row">
-        <input aria-label={tr('key ใหม่', 'New key')} placeholder={tr('key ใหม่ เช่น north_engineering', 'New key, e.g. north_engineering')} value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
         <input aria-label={tr('ชื่อใหม่', 'New name')} placeholder={tr('ชื่อ', 'Name')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <select aria-label={tr('ทีมเจ้าของ', 'Owner team')} value={form.ownerTeam} onChange={(e) => setForm({ ...form, ownerTeam: e.target.value })}>
-          <option value="">{tr('ทีมเจ้าของ…', 'Owner team…')}</option>
-          {teams.filter((t) => myUnits.includes(t.orgUnit)).map((t) => <option key={t.key} value={t.key}>{t.name} ({t.orgUnit})</option>)}
-        </select>
+        <KeyOverride label={tr('key ใหม่', 'New key')} example="north_engineering" value={form.key} onChange={(v) => setForm({ ...form, key: v })} />
         <input aria-label={tr('คำนำหน้า key หน้าจอ', 'Screen key prefix')} placeholder={tr('คำนำหน้า key หน้าจอ (ไม่บังคับ)', 'Screen key prefix (optional)')} value={form.screenPrefix} onChange={(e) => setForm({ ...form, screenPrefix: e.target.value })} />
       </div>
       <table className="team-map">
@@ -160,9 +155,23 @@ function CopyTemplate({ from, onError }: { from: string; onError: (m: string) =>
           ))}
         </tbody>
       </table>
-      <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam || tpl.teams.some((t) => !map[t])} onClick={copy}>{tr('คัดลอกเป็นฉบับร่าง', 'Copy as a draft')}</button>
+      <button className="primary" disabled={!form.name.trim() || tpl.teams.some((t) => !map[t])} onClick={copy}>{tr('คัดลอกเป็นฉบับร่าง', 'Copy as a draft')}</button>
       {done && <p className="ok">{done}</p>}
     </div>
+  );
+}
+
+/**
+ * The key is made from the name when left empty (Thai names get a short generated key), so it sits
+ * under "advanced" and is only typed to choose it. An existing key never changes.
+ */
+function KeyOverride({ label, example, value, onChange }: { label: string; example: string; value: string; onChange: (v: string) => void }) {
+  const tr = useT();
+  return (
+    <details className="advanced" open={!!value}>
+      <summary>{tr('ขั้นสูง: กำหนด key เอง', 'Advanced: set the key')}</summary>
+      <input aria-label={label} placeholder={tr(`เว้นว่างให้ระบบสร้าง หรือพิมพ์ เช่น ${example}`, `Leave empty to generate, or type e.g. ${example}`)} value={value} onChange={(e) => onChange(e.target.value)} />
+    </details>
   );
 }
 
@@ -170,22 +179,35 @@ function ArtifactList() {
   const tr = useT();
   const [rows, setRows] = useState<ArtifactRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const teams = useTeams();
-  const [form, setForm] = useState({ key: '', name: '', ownerTeam: '' });
+  const [form, setForm] = useState({ key: '', name: '' });
   const [screenForm, setScreenForm] = useState({ key: '', name: '', nodeId: '', team: '' });
   const [shown, setShown] = useState<string | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
-  const load = () => api<ArtifactRow[]>('GET', '/api/artifacts').then(setRows).catch((e) => setMsg(e.message));
+  const [showArchived, setShowArchived] = useState(false);
+  const load = () => api<ArtifactRow[]>('GET', '/api/artifacts?archived=include').then(setRows).catch((e) => setMsg(e.message));
   useEffect(() => void load(), []);
-  // Default owner team: the user's own team if they have one, else the first team.
-  const defaultOwner = async (): Promise<string> => {
-    const [list, me] = await Promise.all([teams ?? api<Team[]>('GET', '/api/teams'), api<{ teams: string[] }>('GET', '/api/me')]);
-    return (list.find((t) => me.teams.includes(t.key)) ?? list[0])?.key ?? '';
+  const visible = rows.filter((r) => showArchived || !r.archived);
+  const archivedCount = rows.filter((r) => r.archived).length;
+  const kindName = (r: ArtifactRow) => (r.kind === 'workflow' ? 'Workflow' : tr('หน้าจอ', 'screen'));
+  // Archive and delete are for the platform admin and process owners; the server enforces it.
+  const act = async (done: string, fn: () => Promise<unknown>) => {
+    try { await fn(); setMsg(null); setNote(done); await load(); } catch (e) { setNote(null); setMsg((e as Error).message); }
   };
-  useEffect(() => {
-    if (!teams?.length || form.ownerTeam) return;
-    defaultOwner().then((k) => setForm((f) => (f.ownerTeam ? f : { ...f, ownerTeam: k }))).catch(() => undefined);
-  }, [teams]);
+  const archive = (r: ArtifactRow, archived: boolean) => {
+    const q = archived
+      ? tr(`เก็บ ${kindName(r)} “${r.name}” (${r.key}) ถาวร? จะไม่แสดงตอนเริ่มงานใหม่และแก้ไขไม่ได้ แต่งานที่กำลังทำอยู่ยังทำต่อได้ตามฉบับที่ใช้งาน และกู้คืนได้ภายหลัง`,
+            `Archive ${kindName(r)} “${r.name}” (${r.key})? It will not be offered for new work and cannot be edited. Work in progress continues on its live version, and you can restore it later.`)
+      : null;
+    if (q && !window.confirm(q)) return;
+    void act(archived ? tr(`เก็บ ${r.key} แล้ว`, `Archived ${r.key}`) : tr(`กู้คืน ${r.key} แล้ว`, `Restored ${r.key}`),
+      () => api('PATCH', `/api/artifacts/${r.kind}/${r.key}`, { archived }));
+  };
+  const remove = (r: ArtifactRow) => {
+    if (!window.confirm(tr(`ลบ ${kindName(r)} “${r.name}” (${r.key}) ทั้งฉบับร่าง? ลบแล้วกู้คืนไม่ได้`, `Delete ${kindName(r)} “${r.name}” (${r.key}) and its drafts? This cannot be undone.`))) return;
+    void act(tr(`ลบ ${r.key} แล้ว`, `Deleted ${r.key}`), () => api('DELETE', `/api/artifacts/${r.kind}/${r.key}`));
+  };
   const workflowNodes = useMemo(() => [...new Set(rows.filter((r) => r.kind === 'workflow').flatMap((r) => r.taskNodes ?? []))].sort(), [rows]);
 
   const create = async () => {
@@ -194,7 +216,7 @@ function ArtifactList() {
         graph: { nodes: [{ id: 'start', type: 'start' }, { id: 'end', type: 'end' }], edges: [{ id: 'e_1', from: 'start', to: 'end' }] },
         layout: { start: { x: 80, y: 120 }, end: { x: 480, y: 120 } },
       };
-      const v = await api('POST', '/api/artifacts', { kind: 'workflow', ...form, body });
+      const v = await api('POST', '/api/artifacts', { kind: 'workflow', name: form.name, key: form.key.trim() || undefined, body });
       window.location.hash = `#/builder/${v.id}`;
     } catch (e) { setMsg((e as Error).message); }
   };
@@ -202,7 +224,7 @@ function ArtifactList() {
     try {
       const { key, name, nodeId, team } = screenForm;
       const body = { nodeId, dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: team ? [team] : ['*'] }] };
-      const v = await api('POST', '/api/artifacts', { kind: 'screen', key, name, ownerTeam: form.ownerTeam, body });
+      const v = await api('POST', '/api/artifacts', { kind: 'screen', key: key.trim() || undefined, name, body });
       window.location.hash = `#/builder/${v.id}`;
     } catch (e) { setMsg((e as Error).message); }
   };
@@ -214,10 +236,7 @@ function ArtifactList() {
   };
   const importFile = async (f: File) => {
     try {
-      // The file may be chosen before the default owner team has loaded.
-      const ownerTeam = form.ownerTeam || await defaultOwner();
-      if (!ownerTeam) throw new Error(tr('ยังไม่มีทีม ให้ผู้ดูแลระบบสร้างทีมก่อน', 'No teams yet. An admin must create teams first.'));
-      const v = await api('POST', '/api/artifacts/import', { file: JSON.parse(await f.text()), ownerTeam });
+      const v = await api('POST', '/api/artifacts/import', { file: JSON.parse(await f.text()) });
       window.location.hash = `#/builder/${v.id}`;
     } catch (e) { setMsg((e as Error).message); }
   };
@@ -226,48 +245,54 @@ function ArtifactList() {
     <section className="pad">
       <h2>{tr('Workflow และหน้าจอ', 'Workflows and screens')}</h2>
       {msg && <p className="error">{msg}</p>}
+      {note && <p className="ok">{note}</p>}
+      {archivedCount > 0 && <label className="small"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> {tr(`แสดงที่เก็บถาวร (${archivedCount})`, `Show archived (${archivedCount})`)}</label>}
       <table>
-        <thead><tr><th>{tr('ชนิด', 'Type')}</th><th>Key</th><th>{tr('ชื่อ', 'Name')}</th><th>{tr('ทีมเจ้าของ', 'Owner team')}</th><th>{tr('ฉบับใช้งาน', 'Live version')}</th><th>{tr('ฉบับล่าสุด', 'Latest version')}</th><th /></tr></thead>
+        <thead><tr><th>{tr('ชนิด', 'Type')}</th><th>Key</th><th>{tr('ชื่อ', 'Name')}</th><th>{tr('ฉบับใช้งาน', 'Live version')}</th><th>{tr('ฉบับล่าสุด', 'Latest version')}</th><th /></tr></thead>
         <tbody>
-          {rows.map((r) => {
+          {visible.map((r) => {
             const id = `${r.kind}:${r.key}`;
             return [
-              <tr key={id}>
-                <td>{r.kind === 'workflow' ? 'Workflow' : tr('หน้าจอ', 'Screen')}</td><td><code>{r.key}</code></td><td>{r.name}</td><td>{r.owner_team}</td>
+              <tr key={id} className={r.archived ? 'archived' : undefined}>
+                <td>{r.kind === 'workflow' ? 'Workflow' : tr('หน้าจอ', 'Screen')}{r.archived && <span className="chip"> {tr('เก็บถาวร', 'Archived')}</span>}</td><td><code>{r.key}</code></td><td>{r.name}</td>
                 <td>{r.published_version ? `v${r.published_version}` : '—'}</td>
                 <td><a href={`#/builder/${r.latest.id}`}>v{r.latest.version} · {r.latest.status}</a></td>
                 <td className="row">
-                  {r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? tr('แก้ไขต่อ', 'Continue editing') : tr('สร้างฉบับร่างใหม่', 'Create a new draft')}</button>}
+                  {!r.archived && r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? tr('แก้ไขต่อ', 'Continue editing') : tr('สร้างฉบับร่างใหม่', 'Create a new draft')}</button>}
                   <button aria-expanded={shown === id} onClick={() => setShown(shown === id ? null : id)}>{tr('ประวัติ', 'History')}</button>
-                  {r.kind === 'workflow' && r.published_version && <button aria-expanded={copying === r.key} onClick={() => setCopying(copying === r.key ? null : r.key)}>{tr('ใช้เป็นต้นแบบ', 'Use as template')}</button>}
+                  {r.archived
+                    ? <button onClick={() => archive(r, false)}>{tr('กู้คืน', 'Restore')}</button>
+                    : <button onClick={() => archive(r, true)}>{tr('เก็บถาวร', 'Archive')}</button>}
+                  {r.ever_published
+                    ? <button disabled title={tr('เคยอนุมัติใช้งานแล้ว ลบไม่ได้ ใช้ “เก็บถาวร” แทน', 'Already published, so it cannot be deleted. Use Archive instead.')}>{tr('ลบ', 'Delete')}</button>
+                    : <button onClick={() => remove(r)}>{tr('ลบ', 'Delete')}</button>}
+                  {!r.archived && r.kind === 'workflow' && r.published_version && <button aria-expanded={copying === r.key} onClick={() => setCopying(copying === r.key ? null : r.key)}>{tr('ใช้เป็นต้นแบบ', 'Use as template')}</button>}
                 </td>
               </tr>,
-              shown === id && <tr key={`${id}:h`}><td colSpan={7}><History row={r} onError={setMsg} /></td></tr>,
-              copying === r.key && <tr key={`${id}:c`}><td colSpan={7}><CopyTemplate from={r.key} onError={setMsg} /></td></tr>,
+              shown === id && <tr key={`${id}:h`}><td colSpan={6}><History row={r} onError={setMsg} /></td></tr>,
+              copying === r.key && <tr key={`${id}:c`}><td colSpan={6}><CopyTemplate from={r.key} onError={setMsg} /></td></tr>,
             ];
           })}
         </tbody>
       </table>
-      {rows.length === 0 && <p className="muted">{tr('ยังไม่มี Workflow หรือหน้าจอ เริ่มสร้างได้จากด้านล่าง', 'No workflows or screens yet. Start creating below.')}</p>}
+      {visible.length === 0 && <p className="muted">{tr('ยังไม่มี Workflow หรือหน้าจอ เริ่มสร้างได้จากด้านล่าง', 'No workflows or screens yet. Start creating below.')}</p>}
       <h3>{tr('สร้าง Workflow ใหม่', 'Create a new workflow')}</h3>
-      <NoTeamsHint teams={teams} />
       <div className="row">
-        <input aria-label={tr('key ของ Workflow', 'Workflow key')} placeholder={tr('key เช่น site_survey', 'key, e.g. site_survey')} value={form.key} onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))} />
         <input aria-label={tr('ชื่อ Workflow', 'Workflow name')} placeholder={tr('ชื่อ', 'Name')} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
-        <TeamSelect label={tr('ทีมเจ้าของ', 'Owner team')} empty="— เลือกทีมเจ้าของ —" teams={teams} value={form.ownerTeam} onChange={(v) => setForm((f) => ({ ...f, ownerTeam: v }))} />
-        <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam} onClick={create}>{tr('สร้าง', 'Create')}</button>
+        <KeyOverride label={tr('key ของ Workflow', 'Workflow key')} example="site_survey" value={form.key} onChange={(v) => setForm((f) => ({ ...f, key: v }))} />
+        <button className="primary" disabled={!form.name.trim()} onClick={create}>{tr('สร้าง', 'Create')}</button>
         <label className="file">{tr('นำเข้าไฟล์', 'Import file')} <input type="file" accept="application/json" onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} /></label>
       </div>
       <h3>{tr('สร้างหน้าจอใหม่', 'Create a new screen')}</h3>
       <div className="row">
-        <input aria-label={tr('key ของหน้าจอ', 'Screen key')} placeholder={tr('key เช่น scr_survey', 'key, e.g. scr_survey')} value={screenForm.key} onChange={(e) => setScreenForm((f) => ({ ...f, key: e.target.value }))} />
         <input aria-label={tr('ชื่อหน้าจอ', 'Screen name')} placeholder={tr('ชื่อหน้าจอ', 'Screen name')} value={screenForm.name} onChange={(e) => setScreenForm((f) => ({ ...f, name: e.target.value }))} />
         <input aria-label={tr('รหัสขั้นตอน', 'Step key')} list="task-node-ids" placeholder={tr('รหัสขั้นตอน (node id)', 'Step key (node id)')} value={screenForm.nodeId} onChange={(e) => setScreenForm((f) => ({ ...f, nodeId: e.target.value }))} />
         <datalist id="task-node-ids">{workflowNodes.map((n) => <option key={n} value={n} />)}</datalist>
         <TeamSelect label={tr('ทีมที่ทำขั้นตอนนี้', 'Team doing this step')} empty={tr('— ทุกทีม (ตามทีมของขั้นตอน) —', '— All teams (the step\'s team) —')} teams={teams} value={screenForm.team} onChange={(v) => setScreenForm((f) => ({ ...f, team: v }))} />
-        <button className="primary" disabled={!screenForm.key || !screenForm.name || !screenForm.nodeId || !form.ownerTeam} onClick={createScreen}>{tr('สร้างหน้าจอ', 'Create screen')}</button>
+        <KeyOverride label={tr('key ของหน้าจอ', 'Screen key')} example="scr_survey" value={screenForm.key} onChange={(v) => setScreenForm((f) => ({ ...f, key: v }))} />
+        <button className="primary" disabled={!screenForm.name.trim() || !screenForm.nodeId} onClick={createScreen}>{tr('สร้างหน้าจอ', 'Create screen')}</button>
       </div>
-      <p className="muted small">{tr('หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่ · หน้าจอเดียวใช้กับหลายขั้นตอนได้ ข้อมูลที่กรอกจะแยกเก็บตามขั้นตอน', 'A screen uses the same owner team chosen in “Create a new workflow”. The step key can be picked from the task steps of an existing workflow or typed in. One screen can serve several steps; entered data is stored per step.')}</p>
+      <p className="muted small">{tr('ระบบสร้าง key ให้เองจากชื่อ · ผู้ที่มีบทบาทผู้ออกแบบ Workflow สร้างและแก้ไขได้ ไม่ต้องเลือกทีมเจ้าของ · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่ · หน้าจอเดียวใช้กับหลายขั้นตอนได้ ข้อมูลที่กรอกจะแยกเก็บตามขั้นตอน', 'The key is made for you from the name. Anyone with the workflow designer role can create and edit; no owner team is needed. The step key can be picked from the task steps of an existing workflow or typed in. One screen can serve several steps; entered data is stored per step.')}</p>
     </section>
   );
 }
@@ -743,7 +768,7 @@ const fmtDuration = (ms: number, tr: (th: string, en: string) => string) => {
 };
 
 /** What a step shows in the swimlane view: its shape, a short title, and a hint for automatic steps. */
-function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 'yes' | 'no'>, fields: Map<string, FieldInfo>, tr: (th: string, en: string) => string): ShapeData {
+export function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 'yes' | 'no'>, fields: Map<string, FieldInfo>, tr: (th: string, en: string) => string): ShapeData {
   const own = (n as { label?: string }).label;
   const base = { shape: shapeOf(n.type), kind: n.type };
   switch (n.type) {
