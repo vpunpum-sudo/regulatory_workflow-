@@ -160,6 +160,10 @@ tr.sel, tr.sel:hover { background: var(--accent-soft); }
 /* Side panels used by several pages */
 .toolbar, .inspector, .designer .palette, .sim-panel, .start-new { background: var(--surface); border-color: var(--line); }
 .designer .preview { background: var(--bg); }
+.designer .palette > * { flex: none; }
+.designer .palette { gap: 6px; }
+.designer .palette button { height: auto; min-height: 36px; text-align: left; white-space: normal; overflow-wrap: anywhere; border-radius: var(--r); }
+.designer .palette select { width: 100%; max-width: 100%; box-sizing: border-box; text-overflow: ellipsis; }
 .designer .frame, .ai-proposal, .rule { background: var(--surface); border-color: var(--line); border-radius: var(--r); }
 .ai-panel { background: var(--surface); }
 .problems, .problem-bar.bad, .impact-list .del, .sim-report.fail { background: var(--bad-soft); }
