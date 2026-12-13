@@ -4,7 +4,8 @@ import { withTransaction, type Db, type Tx } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import type { Principal } from '../iam/directory.js';
 import { ForbiddenError, Policy } from '../iam/policy.js';
-import type { Classification, DataType, DictionaryField, Option } from './checks.js';
+import { dataTypeOf, type Classification, type DataType, type DictionaryField, type Option } from './checks.js';
+import { schemaAt } from '../ui/screen.js';
 
 /**
  * Central Data Dictionary and Reference Data (FR-DM-01, FR-DM-10). Designers and approvers read;
@@ -21,6 +22,13 @@ const ajv = new Ajv({ allErrors: true, strict: true });
 addFormats.default(ajv);
 
 export interface FieldVersion { version: number; field: DictionaryField; changed: string[]; changedBy: string; changedAt: string }
+export interface FieldUsage {
+  key: string;
+  /** The type the entry would have (the one asked about, else its current type). */
+  dataType: DataType;
+  screens: Array<{ screen: string; version: number; status: string; path: string; holds: DataType | null; ok: boolean }>;
+  mappings: Array<{ workflow: string; version: number; status: string; nodeId: string; target: string; type: DataType | null }>;
+}
 export interface Dataset { key: string; name: string; recordSchema: Record<string, unknown>; labelField: string; classification: Classification; ownerTeam: string }
 export interface ReferenceRecord { code: string; data: Record<string, unknown>; validFrom: string; validTo: string | null }
 
@@ -94,6 +102,44 @@ export class DataService {
         WHERE v.field_key = $1 ORDER BY v.version DESC`, [key]);
     if (!rows.length) throw new NotFoundError(`dictionary entry ${key} does not exist`);
     return rows.map((r) => ({ version: r.version, field: r.snapshot, changed: r.changed, changedBy: r.changed_by, changedAt: r.changed_at }));
+  }
+
+  /**
+   * Where an entry is used, and (dry run) which screen fields would stop matching if it had
+   * `dataType`. Looks at the open and latest published version of every screen and workflow.
+   * Nothing is changed: use it before changing the type of an entry.
+   */
+  async fieldUsage(p: Principal, key: string, dataType?: string): Promise<FieldUsage> {
+    await this.policy.enforce(p, 'data.read', { type: 'data_dictionary', id: key });
+    const field = (await this.dictionary()).get(key);
+    if (!field) throw new NotFoundError(`dictionary entry ${key} does not exist`);
+    if (dataType !== undefined && !DATA_TYPES.includes(dataType as DataType)) throw new ValidationError(`dataType must be one of ${DATA_TYPES.join(', ')}`);
+    const type = (dataType as DataType | undefined) ?? field.dataType;
+    const { rows } = await this.db.query<{ kind: string; key: string; version: number; status: string; body: any }>(
+      `SELECT a.kind, a.key, v.version, v.status, v.body
+         FROM design.artifacts a JOIN design.artifact_versions v ON v.artifact_id = a.id
+        WHERE v.status IN ('draft', 'in_review', 'published')
+          AND v.version = (SELECT max(version) FROM design.artifact_versions m WHERE m.artifact_id = a.id AND m.status IN ('draft', 'in_review', 'published'))
+        ORDER BY a.kind, a.key`);
+    const out: FieldUsage = { key, dataType: type, screens: [], mappings: [] };
+    for (const r of rows) {
+      if (r.kind === 'screen') {
+        for (const f of r.body?.fields ?? []) {
+          if (f.dictionaryKey !== key) continue;
+          const node = schemaAt(r.body.dataSchema, f.path);
+          const holds = node ? dataTypeOf(node) : null;
+          out.screens.push({ screen: r.key, version: r.version, status: r.status, path: f.path, holds,
+            ok: holds === type || (type === 'number' && holds === 'integer') });
+        }
+      } else {
+        for (const n of r.body?.nodes ?? []) {
+          for (const m of Array.isArray(n.mapping) ? n.mapping : []) {
+            if (m?.target === key) out.mappings.push({ workflow: r.key, version: r.version, status: r.status, nodeId: n.id, target: key, type: m.type ?? null });
+          }
+        }
+      }
+    }
+    return out;
   }
 
   private async snapshot(tx: Tx, key: string): Promise<DictionaryField> {
