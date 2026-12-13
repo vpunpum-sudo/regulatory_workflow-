@@ -6,6 +6,8 @@ export interface WorkflowBody {
   graph: WorkflowGraph;
   screens?: Record<string, string>;
   layout?: Record<string, { x: number; y: number }>;
+  /** Notes shown beside steps on the diagram (and in exported pictures); not used when running. */
+  notes?: Record<string, string>;
 }
 
 export type FlowNode = Node<{ node: WorkflowNode; label: string }>;
@@ -53,7 +55,9 @@ export function toFlow(body: WorkflowBody): { nodes: FlowNode[]; edges: FlowEdge
   return { nodes, edges };
 }
 
-export function fromFlow(nodes: FlowNode[], edges: FlowEdge[], screens?: Record<string, string>, projection?: string[]): WorkflowBody {
+export function fromFlow(nodes: FlowNode[], edges: FlowEdge[], screens?: Record<string, string>, projection?: string[], notes?: Record<string, string>): WorkflowBody {
+  const ids = new Set(nodes.map((n) => n.id));
+  const kept = Object.entries(notes ?? {}).filter(([id, t]) => ids.has(id) && t.trim());
   return {
     graph: {
       nodes: nodes.map((n) => n.data.node),
@@ -62,6 +66,7 @@ export function fromFlow(nodes: FlowNode[], edges: FlowEdge[], screens?: Record<
     },
     ...(screens && Object.keys(screens).length ? { screens } : {}),
     layout: Object.fromEntries(nodes.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }])),
+    ...(kept.length ? { notes: Object.fromEntries(kept) } : {}),
   };
 }
 

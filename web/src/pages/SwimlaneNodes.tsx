@@ -48,4 +48,11 @@ function LaneNode({ data }: NodeProps) {
   );
 }
 
-export const SWIMLANE_NODE_TYPES: NodeTypes = { shape: ShapeNode, lane: LaneNode };
+export interface NoteData extends Record<string, unknown> { text: string }
+
+/** A note beside a step, as on paper flowcharts. Clicking it selects the step. */
+function NoteNode({ data }: NodeProps) {
+  return <div className="sl-note">{(data as NoteData).text}</div>;
+}
+
+export const SWIMLANE_NODE_TYPES: NodeTypes = { shape: ShapeNode, lane: LaneNode, note: NoteNode };

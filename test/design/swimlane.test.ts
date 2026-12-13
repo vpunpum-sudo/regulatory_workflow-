@@ -86,3 +86,16 @@ test('swimlane: a decision with one condition and a default reads Yes / No', () 
   const three = [...graph.edges, { id: 'e8', from: 'decide', to: 'end', condition: true }];
   assert.equal(yesNo(three, new Set(['decide'])).size, 0);
 });
+
+test('swimlane: a lane with notes gets a note column, each note level with its step', () => {
+  const plain = layoutSwimlanes(graph.nodes, graph.edges);
+  const l = layoutSwimlanes(graph.nodes, graph.edges, new Set(['b_plan', 'gone']));
+  const lane = l.lanes.find((x) => x.key === 'team_b')!;
+  assert.ok(lane.width > plain.lanes.find((x) => x.key === 'team_b')!.width);
+  assert.equal(l.lanes.find((x) => x.key === 'team_a')!.width, plain.lanes.find((x) => x.key === 'team_a')!.width);
+  const note = l.notes.get('b_plan')!;
+  const step = l.nodes.get('b_plan')!;
+  assert.ok(note.x > step.x + step.w && note.x < lane.x + lane.width, 'note sits right of the step, inside its lane');
+  assert.ok(Math.abs(note.y + 36 - (step.y + step.h / 2)) < 1);
+  assert.equal(l.notes.has('gone'), false, 'a note of a removed step is not drawn');
+});
