@@ -74,8 +74,10 @@ async function signIn(username: string, path: string) {
   await page.fill('#username', username);
   await page.fill('#password', 'dev-only-password');
   await page.click('#kc-login');
-  await page.waitForURL(/#\/inbox/);
-  if (path !== '#/inbox') await page.goto(`${WEB}/${path}`);
+  await page.waitForURL(/#\/(inbox|overview)/);
+  // The landing page is the overview; these scripts start from the inbox.
+  if (!page.url().includes('#/inbox')) await page.goto(page.url().replace(/#.*$/, '#/inbox'));
+  await page.goto(`${WEB}/${path}`);
   return { ctx, page };
 }
 

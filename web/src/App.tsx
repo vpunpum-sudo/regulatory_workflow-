@@ -29,7 +29,8 @@ interface Me { username: string; roles: string[]; teams: string[] }
 
 function useHash(): string {
   // A bare URL opens the overview; the address bar says so too, so reload and back button agree.
-  if (!window.location.hash || window.location.hash === '#' || window.location.hash === '#/') window.history.replaceState({}, '', `/${LANDING}`);
+  // Not on /callback: the sign-in redirect lands there with the code in the address, and currentUser() must still see that path.
+  if (window.location.pathname !== '/callback' && (!window.location.hash || window.location.hash === '#' || window.location.hash === '#/')) window.history.replaceState({}, '', `/${LANDING}`);
   const [hash, setHash] = useState(window.location.hash || LANDING);
   useEffect(() => {
     const on = () => setHash(window.location.hash || LANDING);
@@ -50,7 +51,11 @@ export function App() {
   const counts = useNavCounts(page, { enabled: !!me, reviews: !!me && (me.roles.includes('change_approver') || me.roles.includes('platform_admin')) });
 
   useEffect(() => {
-    currentUser().then(setUser).catch((e) => setError(String(e)));
+    currentUser().then((u) => {
+      setUser(u);
+      // currentUser() may have moved the address (after the sign-in redirect) without a hashchange: let the page follow it.
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }).catch((e) => setError(String(e)));
   }, []);
   const [meFailed, setMeFailed] = useState<string | null>(null);
   const loadMe = () => {

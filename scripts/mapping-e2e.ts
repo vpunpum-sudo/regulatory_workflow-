@@ -57,7 +57,9 @@ async function signIn(username: string) {
   await page.fill('#username', username);
   await page.fill('#password', 'dev-only-password');
   await page.click('#kc-login');
-  await page.waitForURL(/#\/inbox/);
+  await page.waitForURL(/#\/(inbox|overview)/);
+  // The landing page is the overview; these scripts start from the inbox.
+  if (!page.url().includes('#/inbox')) await page.goto(page.url().replace(/#.*$/, '#/inbox'));
   current = page;
   return { ctx, page };
 }
@@ -118,6 +120,8 @@ try {
     await projection.getByLabel('customer.phone').check();
     await page.getByRole('button', { name: 'ตรวจความถูกต้อง' }).click();
     await page.locator('.problem-bar.ok', { hasText: 'ไม่พบปัญหา' }).waitFor();
+    // The button saves the draft first and then reports; the live check can show "no problems" before the save has reached the server.
+    await page.getByText('ตรวจแล้ว ผ่านทุกข้อ').waitFor();
     await page.locator('.react-flow__node[data-id="m_request"]').click();
     await rule(2).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, 'mapping-editor.png') });
