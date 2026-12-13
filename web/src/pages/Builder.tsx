@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, ConnectionMode, Controls, MiniMap, NodeChangeset, Position, ReactFlow, addEdge, type Connection, type ReactFlowInstance } from '@xyflow/react';
+import { useT } from '../locale';
 import { api, ApiError } from '../api';
 import { EDGE_MARKER, NODE_TYPES, edgeLabel, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
 import type { WorkflowEdge, WorkflowNode } from '../../../src/runtime/types';
@@ -38,19 +39,21 @@ function useTeams(): Team[] | null {
 function TeamSelect({ value, onChange, teams, label, empty, disabled }: {
   value: string; onChange: (v: string) => void; teams: Team[] | null; label: string; empty: string; disabled?: boolean;
 }) {
+  const tr = useT();
   const known = teams?.some((t) => t.key === value);
   return (
     <select aria-label={label} disabled={disabled || teams === null} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{teams === null ? 'กำลังโหลดทีม…' : teams.length ? empty : '— ยังไม่มีทีม —'}</option>
-      {value && !known && <option value={value}>{value} (ไม่พบหรือปิดใช้งาน)</option>}
+      <option value="">{teams === null ? tr('กำลังโหลดทีม…', 'Loading teams…') : teams.length ? empty : tr('— ยังไม่มีทีม —', '— No teams yet —')}</option>
+      {value && !known && <option value={value}>{value} {tr('(ไม่พบหรือปิดใช้งาน)', '(not found or inactive)')}</option>}
       {teams?.map((t) => <option key={t.key} value={t.key}>{t.name} ({t.key})</option>)}
     </select>
   );
 }
 
 function NoTeamsHint({ teams }: { teams: Team[] | null }) {
+  const tr = useT();
   if (!teams || teams.length) return null;
-  return <p className="warn-text small">ยังไม่มีทีมในระบบ ผู้ดูแลระบบสร้างทีมได้ที่เมนู <a href="#/access">สิทธิ์ผู้ใช้</a> ส่วน “ทีม” (No teams yet: an admin creates them under สิทธิ์ผู้ใช้)</p>;
+  return <p className="warn-text small">{tr('ยังไม่มีทีมในระบบ ผู้ดูแลระบบสร้างทีมได้ที่เมนู', 'No teams in the system yet. An admin can create teams in the menu')} <a href="#/access">{tr('สิทธิ์ผู้ใช้', 'User access')}</a> {tr('ส่วน “ทีม”', 'section “Teams”')}</p>;
 }
 
 interface Version { id: string; kind: string; key: string; name?: string; version: number; status: string; body: any; rowVersion: number; lock: { username: string } | null }
@@ -64,10 +67,11 @@ interface HistoryRow {
   based_on: number | null; title: string | null; source: string | null; release_no: number | null; active_instances: number;
 }
 
-const STATUS_TH: Record<string, string> = { draft: 'ฉบับร่าง', in_review: 'รออนุมัติ', published: 'ใช้งานอยู่', archived: 'เลิกใช้แล้ว', rejected: 'ไม่อนุมัติ' };
+const STATUS: Record<string, [string, string]> = { draft: ['ฉบับร่าง', 'Draft'], in_review: ['รออนุมัติ', 'In review'], published: ['ใช้งานอยู่', 'Live'], archived: ['เลิกใช้แล้ว', 'Archived'], rejected: ['ไม่อนุมัติ', 'Rejected'] };
 
 /** Version history of one artifact, with rollback to an earlier published version (AT-23). */
 function History({ row, onError }: { row: ArtifactRow; onError: (m: string) => void }) {
+  const tr = useT();
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
   useEffect(() => { api<HistoryRow[]>('GET', `/api/artifacts/${row.kind}/${row.key}/history`).then(setRows).catch((e) => onError(e.message)); }, [row.kind, row.key]);
   const open = row.latest.status === 'draft' || row.latest.status === 'in_review';
@@ -79,18 +83,18 @@ function History({ row, onError }: { row: ArtifactRow; onError: (m: string) => v
   };
   if (!rows) return null;
   return (
-    <table className="history" aria-label={`ประวัติ ${row.key}`}>
-      <thead><tr><th>ฉบับ</th><th>สถานะ</th><th>คำขอเปลี่ยนแปลง</th><th>สร้างโดย</th><th>Release</th><th>งานที่ยังทำอยู่</th><th /></tr></thead>
+    <table className="history" aria-label={tr(`ประวัติ ${row.key}`, `History ${row.key}`)}>
+      <thead><tr><th>{tr('ฉบับ', 'Version')}</th><th>{tr('สถานะ', 'Status')}</th><th>{tr('คำขอเปลี่ยนแปลง', 'Change request')}</th><th>{tr('สร้างโดย', 'Created by')}</th><th>Release</th><th>{tr('งานที่ยังทำอยู่', 'Work in progress')}</th><th /></tr></thead>
       <tbody>
         {rows.map((h) => (
           <tr key={h.id}>
-            <td>v{h.version}{h.based_on && h.based_on !== h.version - 1 ? <span className="muted"> (จาก v{h.based_on})</span> : null}</td>
-            <td>{STATUS_TH[h.status] ?? h.status}</td>
+            <td>v{h.version}{h.based_on && h.based_on !== h.version - 1 ? <span className="muted"> {tr('(จาก', '(from')} v{h.based_on})</span> : null}</td>
+            <td>{STATUS[h.status] ? tr(...STATUS[h.status]!) : h.status}</td>
             <td>{h.title ?? '—'}{h.source === 'ai' ? ' · AI' : ''}</td>
             <td>{h.created_by}</td>
             <td>{h.release_no ? `#${h.release_no}` : '—'}</td>
             <td>{h.release_no ? h.active_instances : '—'}</td>
-            <td>{h.status === 'archived' && <button disabled={open} title={open ? 'มีฉบับร่างหรือคำขอที่รออยู่' : undefined} onClick={() => rollback(h)}>ย้อนกลับเป็นฉบับนี้</button>}</td>
+            <td>{h.status === 'archived' && <button disabled={open} title={open ? 'มีฉบับร่างหรือคำขอที่รออยู่' : undefined} onClick={() => rollback(h)}>{tr('ย้อนกลับเป็นฉบับนี้', 'Roll back to this version')}</button>}</td>
           </tr>
         ))}
       </tbody>
@@ -104,6 +108,7 @@ function History({ row, onError }: { row: ArtifactRow; onError: (m: string) => v
  * through review as usual.
  */
 function CopyTemplate({ from, onError }: { from: string; onError: (m: string) => void }) {
+  const tr = useT();
   const [tpl, setTpl] = useState<{ version: number; teams: string[]; screens: string[] } | null>(null);
   const [teams, setTeams] = useState<{ key: string; name: string; orgUnit: string }[]>([]);
   const [myUnits, setMyUnits] = useState<string[]>([]);
@@ -122,32 +127,32 @@ function CopyTemplate({ from, onError }: { from: string; onError: (m: string) =>
       const r = await api<{ workflow: { versionId: string }; screens: { key: string }[] }>('POST', '/api/artifacts/copy', {
         from, ...form, screenPrefix: form.screenPrefix || undefined, teamMap: map,
       });
-      setDone(`คัดลอกแล้ว: Workflow และหน้าจอ ${r.screens.length} หน้า เป็นฉบับร่าง ส่งหน้าจอเข้ารีวิวก่อน แล้วจึงส่ง Workflow`);
+      setDone(tr(`คัดลอกแล้ว: Workflow และหน้าจอ ${r.screens.length} หน้า เป็นฉบับร่าง ส่งหน้าจอเข้ารีวิวก่อน แล้วจึงส่ง Workflow`, `Copied: the workflow and ${r.screens.length} screen(s) as drafts. Submit the screens for review first, then the workflow.`));
       window.location.hash = `#/builder/${r.workflow.versionId}`;
     } catch (e) { onError((e as Error).message); }
   };
-  if (!tpl) return <p className="muted">กำลังโหลด…</p>;
+  if (!tpl) return <p className="muted">{tr('กำลังโหลด…', 'Loading…')}</p>;
   return (
-    <div className="copy-template" aria-label={`ใช้ ${from} เป็นต้นแบบ`}>
-      <p className="small muted">ต้นแบบ: <code>{from}</code> v{tpl.version} พร้อมหน้าจอ {tpl.screens.length} หน้า ต้นฉบับไม่ถูกแก้</p>
+    <div className="copy-template" aria-label={tr(`ใช้ ${from} เป็นต้นแบบ`, `Use ${from} as a template`)}>
+      <p className="small muted">{tr('ต้นแบบ:', 'Template:')} <code>{from}</code> v{tpl.version} พร้อมหน้าจอ {tpl.screens.length} หน้า ต้นฉบับไม่ถูกแก้</p>
       <div className="row">
-        <input aria-label="key ใหม่" placeholder="key ใหม่ เช่น north_engineering" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
-        <input aria-label="ชื่อใหม่" placeholder="ชื่อ" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <select aria-label="ทีมเจ้าของ" value={form.ownerTeam} onChange={(e) => setForm({ ...form, ownerTeam: e.target.value })}>
-          <option value="">ทีมเจ้าของ…</option>
+        <input aria-label={tr('key ใหม่', 'New key')} placeholder={tr('key ใหม่ เช่น north_engineering', 'New key, e.g. north_engineering')} value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
+        <input aria-label={tr('ชื่อใหม่', 'New name')} placeholder={tr('ชื่อ', 'Name')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <select aria-label={tr('ทีมเจ้าของ', 'Owner team')} value={form.ownerTeam} onChange={(e) => setForm({ ...form, ownerTeam: e.target.value })}>
+          <option value="">{tr('ทีมเจ้าของ…', 'Owner team…')}</option>
           {teams.filter((t) => myUnits.includes(t.orgUnit)).map((t) => <option key={t.key} value={t.key}>{t.name} ({t.orgUnit})</option>)}
         </select>
-        <input aria-label="คำนำหน้า key หน้าจอ" placeholder="คำนำหน้า key หน้าจอ (ไม่บังคับ)" value={form.screenPrefix} onChange={(e) => setForm({ ...form, screenPrefix: e.target.value })} />
+        <input aria-label={tr('คำนำหน้า key หน้าจอ', 'Screen key prefix')} placeholder={tr('คำนำหน้า key หน้าจอ (ไม่บังคับ)', 'Screen key prefix (optional)')} value={form.screenPrefix} onChange={(e) => setForm({ ...form, screenPrefix: e.target.value })} />
       </div>
       <table className="team-map">
-        <thead><tr><th>ทีมในต้นแบบ</th><th>ทีมของหน่วยงานนี้</th></tr></thead>
+        <thead><tr><th>{tr('ทีมในต้นแบบ', 'Teams in the template')}</th><th>{tr('ทีมของหน่วยงานนี้', 'Teams of this org unit')}</th></tr></thead>
         <tbody>
           {tpl.teams.map((t) => (
             <tr key={t}>
               <td><code>{t}</code></td>
               <td>
-                <select aria-label={`ทีมแทน ${t}`} value={map[t] ?? ''} onChange={(e) => setMap({ ...map, [t]: e.target.value })}>
-                  <option value="">เลือกทีม…</option>
+                <select aria-label={tr(`ทีมแทน ${t}`, `Replacement for team ${t}`)} value={map[t] ?? ''} onChange={(e) => setMap({ ...map, [t]: e.target.value })}>
+                  <option value="">{tr('เลือกทีม…', 'Select a team…')}</option>
                   {choices.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
                 </select>
               </td>
@@ -155,13 +160,14 @@ function CopyTemplate({ from, onError }: { from: string; onError: (m: string) =>
           ))}
         </tbody>
       </table>
-      <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam || tpl.teams.some((t) => !map[t])} onClick={copy}>คัดลอกเป็นฉบับร่าง</button>
+      <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam || tpl.teams.some((t) => !map[t])} onClick={copy}>{tr('คัดลอกเป็นฉบับร่าง', 'Copy as a draft')}</button>
       {done && <p className="ok">{done}</p>}
     </div>
   );
 }
 
 function ArtifactList() {
+  const tr = useT();
   const [rows, setRows] = useState<ArtifactRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const teams = useTeams();
@@ -210,7 +216,7 @@ function ArtifactList() {
     try {
       // The file may be chosen before the default owner team has loaded.
       const ownerTeam = form.ownerTeam || await defaultOwner();
-      if (!ownerTeam) throw new Error('ยังไม่มีทีม ให้ผู้ดูแลระบบสร้างทีมก่อน (no teams yet)');
+      if (!ownerTeam) throw new Error(tr('ยังไม่มีทีม ให้ผู้ดูแลระบบสร้างทีมก่อน', 'No teams yet. An admin must create teams first.'));
       const v = await api('POST', '/api/artifacts/import', { file: JSON.parse(await f.text()), ownerTeam });
       window.location.hash = `#/builder/${v.id}`;
     } catch (e) { setMsg((e as Error).message); }
@@ -218,22 +224,22 @@ function ArtifactList() {
 
   return (
     <section className="pad">
-      <h2>Workflow และหน้าจอ</h2>
+      <h2>{tr('Workflow และหน้าจอ', 'Workflows and screens')}</h2>
       {msg && <p className="error">{msg}</p>}
       <table>
-        <thead><tr><th>ชนิด</th><th>Key</th><th>ชื่อ</th><th>ทีมเจ้าของ</th><th>ฉบับใช้งาน</th><th>ฉบับล่าสุด</th><th /></tr></thead>
+        <thead><tr><th>{tr('ชนิด', 'Type')}</th><th>Key</th><th>{tr('ชื่อ', 'Name')}</th><th>{tr('ทีมเจ้าของ', 'Owner team')}</th><th>{tr('ฉบับใช้งาน', 'Live version')}</th><th>{tr('ฉบับล่าสุด', 'Latest version')}</th><th /></tr></thead>
         <tbody>
           {rows.map((r) => {
             const id = `${r.kind}:${r.key}`;
             return [
               <tr key={id}>
-                <td>{r.kind === 'workflow' ? 'Workflow' : 'หน้าจอ'}</td><td><code>{r.key}</code></td><td>{r.name}</td><td>{r.owner_team}</td>
+                <td>{r.kind === 'workflow' ? 'Workflow' : tr('หน้าจอ', 'Screen')}</td><td><code>{r.key}</code></td><td>{r.name}</td><td>{r.owner_team}</td>
                 <td>{r.published_version ? `v${r.published_version}` : '—'}</td>
                 <td><a href={`#/builder/${r.latest.id}`}>v{r.latest.version} · {r.latest.status}</a></td>
                 <td className="row">
-                  {r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? 'แก้ไขต่อ' : 'สร้างฉบับร่างใหม่'}</button>}
-                  <button aria-expanded={shown === id} onClick={() => setShown(shown === id ? null : id)}>ประวัติ</button>
-                  {r.kind === 'workflow' && r.published_version && <button aria-expanded={copying === r.key} onClick={() => setCopying(copying === r.key ? null : r.key)}>ใช้เป็นต้นแบบ</button>}
+                  {r.latest.status !== 'in_review' && <button onClick={() => draft(r)}>{r.latest.status === 'draft' ? tr('แก้ไขต่อ', 'Continue editing') : tr('สร้างฉบับร่างใหม่', 'Create a new draft')}</button>}
+                  <button aria-expanded={shown === id} onClick={() => setShown(shown === id ? null : id)}>{tr('ประวัติ', 'History')}</button>
+                  {r.kind === 'workflow' && r.published_version && <button aria-expanded={copying === r.key} onClick={() => setCopying(copying === r.key ? null : r.key)}>{tr('ใช้เป็นต้นแบบ', 'Use as template')}</button>}
                 </td>
               </tr>,
               shown === id && <tr key={`${id}:h`}><td colSpan={7}><History row={r} onError={setMsg} /></td></tr>,
@@ -242,31 +248,32 @@ function ArtifactList() {
           })}
         </tbody>
       </table>
-      {rows.length === 0 && <p className="muted">ยังไม่มี Workflow หรือหน้าจอ เริ่มสร้างได้จากด้านล่าง</p>}
-      <h3>สร้าง Workflow ใหม่</h3>
+      {rows.length === 0 && <p className="muted">{tr('ยังไม่มี Workflow หรือหน้าจอ เริ่มสร้างได้จากด้านล่าง', 'No workflows or screens yet. Start creating below.')}</p>}
+      <h3>{tr('สร้าง Workflow ใหม่', 'Create a new workflow')}</h3>
       <NoTeamsHint teams={teams} />
       <div className="row">
-        <input aria-label="key ของ Workflow" placeholder="key เช่น site_survey" value={form.key} onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))} />
-        <input aria-label="ชื่อ Workflow" placeholder="ชื่อ" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
-        <TeamSelect label="ทีมเจ้าของ" empty="— เลือกทีมเจ้าของ —" teams={teams} value={form.ownerTeam} onChange={(v) => setForm((f) => ({ ...f, ownerTeam: v }))} />
-        <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam} onClick={create}>สร้าง</button>
-        <label className="file">นำเข้าไฟล์ <input type="file" accept="application/json" onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} /></label>
+        <input aria-label={tr('key ของ Workflow', 'Workflow key')} placeholder={tr('key เช่น site_survey', 'key, e.g. site_survey')} value={form.key} onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))} />
+        <input aria-label={tr('ชื่อ Workflow', 'Workflow name')} placeholder={tr('ชื่อ', 'Name')} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+        <TeamSelect label={tr('ทีมเจ้าของ', 'Owner team')} empty="— เลือกทีมเจ้าของ —" teams={teams} value={form.ownerTeam} onChange={(v) => setForm((f) => ({ ...f, ownerTeam: v }))} />
+        <button className="primary" disabled={!form.key || !form.name || !form.ownerTeam} onClick={create}>{tr('สร้าง', 'Create')}</button>
+        <label className="file">{tr('นำเข้าไฟล์', 'Import file')} <input type="file" accept="application/json" onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} /></label>
       </div>
-      <h3>สร้างหน้าจอใหม่</h3>
+      <h3>{tr('สร้างหน้าจอใหม่', 'Create a new screen')}</h3>
       <div className="row">
-        <input aria-label="key ของหน้าจอ" placeholder="key เช่น scr_survey" value={screenForm.key} onChange={(e) => setScreenForm((f) => ({ ...f, key: e.target.value }))} />
-        <input aria-label="ชื่อหน้าจอ" placeholder="ชื่อหน้าจอ" value={screenForm.name} onChange={(e) => setScreenForm((f) => ({ ...f, name: e.target.value }))} />
-        <input aria-label="รหัสขั้นตอน" list="task-node-ids" placeholder="รหัสขั้นตอน (node id)" value={screenForm.nodeId} onChange={(e) => setScreenForm((f) => ({ ...f, nodeId: e.target.value }))} />
+        <input aria-label={tr('key ของหน้าจอ', 'Screen key')} placeholder={tr('key เช่น scr_survey', 'key, e.g. scr_survey')} value={screenForm.key} onChange={(e) => setScreenForm((f) => ({ ...f, key: e.target.value }))} />
+        <input aria-label={tr('ชื่อหน้าจอ', 'Screen name')} placeholder={tr('ชื่อหน้าจอ', 'Screen name')} value={screenForm.name} onChange={(e) => setScreenForm((f) => ({ ...f, name: e.target.value }))} />
+        <input aria-label={tr('รหัสขั้นตอน', 'Step key')} list="task-node-ids" placeholder={tr('รหัสขั้นตอน (node id)', 'Step key (node id)')} value={screenForm.nodeId} onChange={(e) => setScreenForm((f) => ({ ...f, nodeId: e.target.value }))} />
         <datalist id="task-node-ids">{workflowNodes.map((n) => <option key={n} value={n} />)}</datalist>
-        <TeamSelect label="ทีมที่ทำขั้นตอนนี้" empty="— ทีมที่ทำขั้นตอนนี้ —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm((f) => ({ ...f, team: v }))} />
-        <button className="primary" disabled={!screenForm.key || !screenForm.name || !screenForm.nodeId || !form.ownerTeam} onClick={createScreen}>สร้างหน้าจอ</button>
+        <TeamSelect label={tr('ทีมที่ทำขั้นตอนนี้', 'Team doing this step')} empty="— ทีมที่ทำขั้นตอนนี้ —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm((f) => ({ ...f, team: v }))} />
+        <button className="primary" disabled={!screenForm.key || !screenForm.name || !screenForm.nodeId || !form.ownerTeam} onClick={createScreen}>{tr('สร้างหน้าจอ', 'Create screen')}</button>
       </div>
-      <p className="muted small">หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่ · หน้าจอเดียวใช้กับหลายขั้นตอนได้ ข้อมูลที่กรอกจะแยกเก็บตามขั้นตอน</p>
+      <p className="muted small">{tr('หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่ · หน้าจอเดียวใช้กับหลายขั้นตอนได้ ข้อมูลที่กรอกจะแยกเก็บตามขั้นตอน', 'A screen uses the same owner team chosen in “Create a new workflow”. The step key can be picked from the task steps of an existing workflow or typed in. One screen can serve several steps; entered data is stored per step.')}</p>
     </section>
   );
 }
 
 function Editor({ versionId }: { versionId: string }) {
+  const tr = useT();
   const [v, setV] = useState<Version | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [edges, setEdges] = useState<FlowEdge[]>([]);
@@ -342,7 +349,7 @@ function Editor({ versionId }: { versionId: string }) {
       setMsg({ text: label });
       return true;
     } catch (e) {
-      setMsg({ text: e instanceof ApiError && e.status === 409 ? `${e.message} — โหลดใหม่เพื่อดูฉบับล่าสุด` : (e as Error).message, error: true });
+      setMsg({ text: e instanceof ApiError && e.status === 409 ? tr(`${e.message} — โหลดใหม่เพื่อดูฉบับล่าสุด`, `${e.message} — reload to see the latest version`) : (e as Error).message, error: true });
       return false;
     }
   };
@@ -391,7 +398,7 @@ function Editor({ versionId }: { versionId: string }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  const save = () => run('บันทึกแล้ว', async () => {
+  const save = () => run(tr('บันทึกแล้ว', 'Saved'), async () => {
     const saved = await api<Version>('PUT', `/api/versions/${versionId}`, { body, rowVersion: v!.rowVersion });
     setV({ ...v!, rowVersion: saved.rowVersion, body });
     savedState.current = bodyJson;
@@ -420,7 +427,7 @@ function Editor({ versionId }: { versionId: string }) {
       if (dirty && editable && !(await save())) return;
       const found = await check();
       // Say the outcome next to the toolbar, as well as in the list under the canvas.
-      setMsg(found.length ? { text: `ตรวจแล้ว: พบ ${found.length} ปัญหา ดูรายการใต้แผนภาพ`, error: true } : { text: 'ตรวจแล้ว ผ่านทุกข้อ' });
+      setMsg(found.length ? { text: tr(`ตรวจแล้ว: พบ ${found.length} ปัญหา ดูรายการใต้แผนภาพ`, `Validated: ${found.length} problem(s) found, see the list under the diagram`), error: true } : { text: tr('ตรวจแล้ว ผ่านทุกข้อ', 'Validated: all checks passed') });
     } catch (e) { setMsg({ text: (e as Error).message, error: true }); }
   };
   /** Select the step or path a problem is about and bring it into view. */
@@ -447,7 +454,7 @@ function Editor({ versionId }: { versionId: string }) {
   // Swimlane view: drawn from the workflow itself, nothing about it is saved.
   const noteKey = JSON.stringify(body.notes ?? {});
   const lanes = useMemo(() => layoutSwimlanes(body.graph.nodes, body.graph.edges, new Set(Object.keys(body.notes ?? {}))), [checkKey, noteKey]);
-  const teamName = (key: string) => (key === NO_TEAM ? 'ยังไม่ระบุทีม' : teams?.find((t) => t.key === key)?.name ?? key);
+  const teamName = (key: string) => (key === NO_TEAM ? tr('ยังไม่ระบุทีม', 'No team set') : teams?.find((t) => t.key === key)?.name ?? key);
   const answers = useMemo(() => yesNo(body.graph.edges, new Set(body.graph.nodes.filter((n) => n.type === 'exclusive').map((n) => n.id))), [checkKey]);
   const noteNode = (id: string, x: number, y: number) => ({
     id: `${NOTE_PREFIX}${id}`, type: 'note', position: { x, y }, width: NOTE.w, height: NOTE.h, data: { text: body.notes![id] },
@@ -467,7 +474,7 @@ function Editor({ versionId }: { versionId: string }) {
       const at = dragPos?.id === n.id ? dragPos : p;
       const problem = n.className?.includes('has-problem') ? ' has-problem' : '';
       return { ...n, type: 'shape', position: { x: at.x, y: at.y }, width: p.w, height: p.h, className: `sl-node${problem}`,
-        data: shapeData(n.data.node, body.graph.edges, answers, fields) as unknown as FlowNode['data'] };
+        data: shapeData(n.data.node, body.graph.edges, answers, fields, tr) as unknown as FlowNode['data'] };
     });
     const extra = [...lanes.notes].map(([id, p]) => noteNode(id, p.x, p.y));
     return [...bg, ...shapes, ...extra];
@@ -485,7 +492,7 @@ function Editor({ versionId }: { versionId: string }) {
       return { ...e, type: 'smoothstep', sourceHandle: s.source, targetHandle: s.target,
         pathOptions: { borderRadius: 8, offset: 24 }, className: cls, ...(yn ? { zIndex: 1 } : {}),
         // A return is already shown by the dashed line, so Yes/No stays short.
-        label: yn ? (yn === 'yes' ? 'ใช่' : 'ไม่ใช่') : e.label } as FlowEdge;
+        label: yn ? (yn === 'yes' ? tr('ใช่', 'Yes') : tr('ไม่ใช่', 'No')) : e.label } as FlowEdge;
     });
   }, [view, shownEdges, lanes, answers]);
   /** Dropping a human step in another lane gives it to that team. Other steps follow the step before them. */
@@ -498,7 +505,7 @@ function Editor({ versionId }: { versionId: string }) {
     const n = nodes.find((x) => x.id === id);
     if (!n) return;
     if (n.data.node.type !== 'task') {
-      setMsg({ text: 'ขั้นตอนนี้อยู่ช่องเดียวกับขั้นตอนก่อนหน้าโดยอัตโนมัติ ย้ายช่องได้เฉพาะ "งานของคน"', error: true });
+      setMsg({ text: tr('ขั้นตอนนี้อยู่ช่องเดียวกับขั้นตอนก่อนหน้าโดยอัตโนมัติ ย้ายช่องได้เฉพาะ "งานของคน"', 'This step is automatically in the same lane as the step before it. Only “human tasks” can be moved to another lane.'), error: true });
       return;
     }
     setNodes((ns) => ns.map((m) => {
@@ -508,21 +515,21 @@ function Editor({ versionId }: { versionId: string }) {
       return { ...m, data: { node, label: nodeLabel(node) } };
     }));
     setDirty(true);
-    setMsg({ text: `ย้าย "${(n.data.node as { label?: string }).label ?? id}" ไปช่อง ${teamName(target.key)} แล้ว (ยังไม่บันทึก)` });
+    setMsg({ text: tr(`ย้าย "${(n.data.node as { label?: string }).label ?? id}" ไปช่อง ${teamName(target.key)} แล้ว (ยังไม่บันทึก)`, `Moved “${(n.data.node as { label?: string }).label ?? id}” to lane ${teamName(target.key)} (not saved yet)`) });
   };
-  const submit = () => run('ส่งขออนุมัติแล้ว', async () => {
-    if (dirty) throw new Error('บันทึกก่อนส่ง');
-    const title = window.prompt('ชื่อคำขอเปลี่ยนแปลง', `${v!.key} v${v!.version}`);
+  const submit = () => run(tr('ส่งขออนุมัติแล้ว', 'Submitted for approval'), async () => {
+    if (dirty) throw new Error(tr('บันทึกก่อนส่ง', 'Save before submitting'));
+    const title = window.prompt(tr('ชื่อคำขอเปลี่ยนแปลง', 'Title of the change request'), `${v!.key} v${v!.version}`);
     if (!title) return;
     await api('POST', `/api/versions/${versionId}/submit`, { title });
     await load();
   });
   /** The diagram as a picture with the workflow's name on top: a PNG file, or a print page to save as PDF. */
-  const exportPicture = (as: 'png' | 'pdf') => run(as === 'png' ? 'ส่งออกรูปภาพแล้ว' : 'เปิดหน้าพิมพ์แล้ว เลือก "บันทึกเป็น PDF" ได้', async () => {
-    if (!flow || !canvasRef.current) throw new Error('แผนภาพยังไม่พร้อม');
+  const exportPicture = (as: 'png' | 'pdf') => run(as === 'png' ? tr('ส่งออกรูปภาพแล้ว', 'Image exported') : tr('เปิดหน้าพิมพ์แล้ว เลือก "บันทึกเป็น PDF" ได้', 'The print page is open. Choose “Save as PDF”.'), async () => {
+    if (!flow || !canvasRef.current) throw new Error(tr('แผนภาพยังไม่พร้อม', 'The diagram is not ready'));
     const viewport = canvasRef.current.querySelector<HTMLElement>('.react-flow__viewport');
-    if (!viewport) throw new Error('แผนภาพยังไม่พร้อม');
-    const title = `${v!.name ?? v!.key} · ฉบับที่ ${v!.version}${dirty ? ' (ยังไม่บันทึก)' : ''}`;
+    if (!viewport) throw new Error(tr('แผนภาพยังไม่พร้อม', 'The diagram is not ready'));
+    const title = `${v!.name ?? v!.key} · ${tr('ฉบับที่', 'version')} ${v!.version}${dirty ? tr(' (ยังไม่บันทึก)', ' (unsaved)') : ''}`;
     const url = await diagramPicture(viewport, flow.getNodesBounds(flow.getNodes()), title);
     if (as === 'png') {
       const a = document.createElement('a');
@@ -533,7 +540,7 @@ function Editor({ versionId }: { versionId: string }) {
       printPicture(url, title);
     }
   });
-  const exportFile = () => run('ส่งออกแล้ว', async () => {
+  const exportFile = () => run(tr('ส่งออกแล้ว', 'Exported'), async () => {
     const file = await api('GET', `/api/versions/${versionId}/export`);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
@@ -605,8 +612,8 @@ function Editor({ versionId }: { versionId: string }) {
   const renameNode = (to: string) => {
     const from = selNode!.id;
     if (to === from) return;
-    if (!/^[a-z][a-z0-9_]{0,62}$/.test(to)) { setMsg({ text: 'รหัสขั้นตอนต้องเป็น a-z, 0-9, _ และขึ้นต้นด้วยตัวอักษร', error: true }); return; }
-    if (nodes.some((n) => n.id === to)) { setMsg({ text: `มีรหัส ${to} อยู่แล้ว`, error: true }); return; }
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(to)) { setMsg({ text: tr('รหัสขั้นตอนต้องเป็น a-z, 0-9, _ และขึ้นต้นด้วยตัวอักษร', 'A step key may only use a-z, 0-9, _ and must start with a letter'), error: true }); return; }
+    if (nodes.some((n) => n.id === to)) { setMsg({ text: tr(`มีรหัส ${to} อยู่แล้ว`, `The key ${to} already exists`), error: true }); return; }
     setNodes((ns) => ns.map((n) => (n.id === from ? { ...n, id: to, data: { node: { ...n.data.node, id: to }, label: nodeLabel({ ...n.data.node, id: to }) } } : n)));
     setEdges((es) => es.map((e) => {
       if (e.source !== from && e.target !== from) return e;
@@ -638,33 +645,33 @@ function Editor({ versionId }: { versionId: string }) {
     setDirty(true);
   };
 
-  if (!v) return <p className="pad">{msg?.text ?? 'กำลังโหลด…'}</p>;
+  if (!v) return <p className="pad">{msg?.text ?? tr('กำลังโหลด…', 'Loading…')}</p>;
   if (v.kind !== 'workflow') {
     return <ScreenDesigner versionId={versionId} />;
   }
   return (
     <div className="builder">
       <div className="toolbar">
-        <a href="#/builder">← รายการ</a>
+        <a href="#/builder">{tr('← รายการ', '← List')}</a>
         <strong>{v.key} v{v.version}</strong>
         <span className={`badge ${v.status}`}>{v.status}</span>
-        {v.lock && v.lock.username !== me && <span className="badge warn">{v.lock.username} กำลังแก้ไข (อ่านอย่างเดียว)</span>}
-        <span className="seg-toggle" role="group" aria-label="รูปแบบแผนภาพ">
-          <button aria-pressed={view === 'lanes'} onClick={() => setView('lanes')}>ช่องทีม</button>
-          <button aria-pressed={view === 'free'} onClick={() => setView('free')}>อิสระ</button>
+        {v.lock && v.lock.username !== me && <span className="badge warn">{v.lock.username} {tr('กำลังแก้ไข (อ่านอย่างเดียว)', 'is editing (read only)')}</span>}
+        <span className="seg-toggle" role="group" aria-label={tr('รูปแบบแผนภาพ', 'Diagram layout')}>
+          <button aria-pressed={view === 'lanes'} onClick={() => setView('lanes')}>{tr('ช่องทีม', 'Team lanes')}</button>
+          <button aria-pressed={view === 'free'} onClick={() => setView('free')}>{tr('อิสระ', 'Independent')}</button>
         </span>
-        {editable && <button onClick={undo} disabled={!history.current.canUndo && bodyJson === history.current.state} title="ย้อนกลับ (Ctrl+Z)">↶ ย้อนกลับ</button>}
-        {editable && <button onClick={redo} disabled={!history.current.canRedo} title="ทำซ้ำ (Ctrl+Shift+Z)">↷ ทำซ้ำ</button>}
-        {editable && view === 'free' && <button onClick={autoLayout}>จัดวางอัตโนมัติ</button>}
+        {editable && <button onClick={undo} disabled={!history.current.canUndo && bodyJson === history.current.state} title={tr('ย้อนกลับ (Ctrl+Z)', 'Undo (Ctrl+Z)')}>{tr('↶ ย้อนกลับ', '↶ Undo')}</button>}
+        {editable && <button onClick={redo} disabled={!history.current.canRedo} title={tr('ทำซ้ำ (Ctrl+Shift+Z)', 'Redo (Ctrl+Shift+Z)')}>{tr('↷ ทำซ้ำ', '↷ Redo')}</button>}
+        {editable && view === 'free' && <button onClick={autoLayout}>{tr('จัดวางอัตโนมัติ', 'Auto layout')}</button>}
         <span className="spacer" />
-        {editable && <button onClick={save} disabled={!dirty}>บันทึก{dirty ? ' *' : ''}</button>}
-        <button onClick={validate}>ตรวจความถูกต้อง</button>
-        <button aria-pressed={aiOpen} onClick={() => setAiOpen(!aiOpen)}>ผู้ช่วย AI</button>
-        <button aria-pressed={simOpen} onClick={() => setSimOpen(!simOpen)}>ทดสอบจำลอง</button>
-        {editable && <button className="primary" onClick={submit}>ส่งขออนุมัติ</button>}
-        <button onClick={() => exportPicture('png')} title="ดาวน์โหลดแผนภาพเป็นไฟล์รูปภาพ">ส่งออกรูปภาพ</button>
-        <button onClick={() => exportPicture('pdf')} title="เปิดหน้าพิมพ์ แล้วเลือกบันทึกเป็น PDF">พิมพ์ / PDF</button>
-        <button onClick={exportFile} title="ไฟล์ Workflow สำหรับนำเข้าระบบอื่น">ส่งออกไฟล์</button>
+        {editable && <button onClick={save} disabled={!dirty}>{tr('บันทึก', 'Save')}{dirty ? ' *' : ''}</button>}
+        <button onClick={validate}>{tr('ตรวจความถูกต้อง', 'Validate')}</button>
+        <button aria-pressed={aiOpen} onClick={() => setAiOpen(!aiOpen)}>{tr('ผู้ช่วย AI', 'AI assistant')}</button>
+        <button aria-pressed={simOpen} onClick={() => setSimOpen(!simOpen)}>{tr('ทดสอบจำลอง', 'Simulated tests')}</button>
+        {editable && <button className="primary" onClick={submit}>{tr('ส่งขออนุมัติ', 'Submit for approval')}</button>}
+        <button onClick={() => exportPicture('png')} title={tr('ดาวน์โหลดแผนภาพเป็นไฟล์รูปภาพ', 'Download the diagram as an image')}>{tr('ส่งออกรูปภาพ', 'Export image')}</button>
+        <button onClick={() => exportPicture('pdf')} title={tr('เปิดหน้าพิมพ์ แล้วเลือกบันทึกเป็น PDF', 'Open the print page, then choose to save as PDF')}>{tr('พิมพ์ / PDF', 'Print / PDF')}</button>
+        <button onClick={exportFile} title={tr('ไฟล์ Workflow สำหรับนำเข้าระบบอื่น', 'Workflow file to import into another system')}>{tr('ส่งออกไฟล์', 'Export file')}</button>
       </div>
       {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
       <div className="canvas-area">
@@ -717,8 +724,8 @@ function Editor({ versionId }: { versionId: string }) {
               screen={screens[selNode.id] ?? ''} screenOptions={screenOptions} teams={teams} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
           )}
           {selEdge && <EdgeInspector key={selEdge.id} edge={selEdge.data?.edge ?? { id: selEdge.id, from: selEdge.source, to: selEdge.target }} disabled={!editable} onChange={patchEdge} fields={sources as FieldInfo[]} />}
-          {!selected && <p className="muted">เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ</p>}
-          {!selected && view === 'lanes' && <p className="muted">แบบช่องทีม: แต่ละช่องคือทีมที่รับผิดชอบ ระบบจัดวางให้อัตโนมัติ · ลาก "งานของคน" ไปช่องอื่นเพื่อเปลี่ยนทีม · เปลี่ยนทีมที่ยังไม่มีช่องได้จากช่อง "ทีม" เมื่อเลือกขั้นตอน</p>}
+          {!selected && <p className="muted">{tr('เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ', 'Select a node or edge to edit its properties · drag from a handle to draw an edge · press Delete to remove')}</p>}
+          {!selected && view === 'lanes' && <p className="muted">{tr('แบบช่องทีม: แต่ละช่องคือทีมที่รับผิดชอบ ระบบจัดวางให้อัตโนมัติ · ลาก "งานของคน" ไปช่องอื่นเพื่อเปลี่ยนทีม · เปลี่ยนทีมที่ยังไม่มีช่องได้จากช่อง "ทีม" เมื่อเลือกขั้นตอน', 'Team-lane layout: each lane is a responsible team and the system arranges the steps automatically · drag a human task to another lane to change its team · to use a team with no lane, set the “Team” field when a step is selected')}</p>}
           {!selected && <ProjectionPicker projection={projection} sources={sources} disabled={!editable} onChange={(p) => { setProjection(p); setDirty(true); }} />}
         </aside>
       </div>
@@ -728,30 +735,30 @@ function Editor({ versionId }: { versionId: string }) {
   );
 }
 
-const fmtDuration = (ms: number) => {
+const fmtDuration = (ms: number, tr: (th: string, en: string) => string) => {
   const h = Math.round(ms / 3_600_000);
-  if (h >= 24 && h % 24 === 0) return `${h / 24} วัน`;
-  if (h >= 1) return `${h} ชั่วโมง`;
-  return `${Math.max(1, Math.round(ms / 60_000))} นาที`;
+  if (h >= 24 && h % 24 === 0) return tr(`${h / 24} วัน`, `${h / 24} day(s)`);
+  if (h >= 1) return tr(`${h} ชั่วโมง`, `${h} hour(s)`);
+  return tr(`${Math.max(1, Math.round(ms / 60_000))} นาที`, `${Math.max(1, Math.round(ms / 60_000))} min`);
 };
 
 /** What a step shows in the swimlane view: its shape, a short title, and a hint for automatic steps. */
-function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 'yes' | 'no'>, fields: Map<string, FieldInfo>): ShapeData {
+function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 'yes' | 'no'>, fields: Map<string, FieldInfo>, tr: (th: string, en: string) => string): ShapeData {
   const own = (n as { label?: string }).label;
   const base = { shape: shapeOf(n.type), kind: n.type };
   switch (n.type) {
-    case 'start': return { ...base, title: own ?? 'เริ่ม' };
-    case 'end': return { ...base, title: own ?? 'จบ', ...(n.outcome ? { sub: n.outcome } : {}) };
-    case 'service': return { ...base, title: own ?? n.id, sub: 'งานอัตโนมัติ' };
-    case 'timer': return { ...base, title: own ?? n.id, sub: `รอเวลา ${fmtDuration(n.durationMs)}` };
-    case 'wait': return { ...base, title: own ?? n.id, sub: 'รอเหตุการณ์' };
-    case 'parallel': return { ...base, title: own ?? 'แยกทำพร้อมกัน' };
-    case 'join': return { ...base, title: own ?? 'รอรวม' };
+    case 'start': return { ...base, title: own ?? tr('เริ่ม', 'Start') };
+    case 'end': return { ...base, title: own ?? tr('จบ', 'End'), ...(n.outcome ? { sub: n.outcome } : {}) };
+    case 'service': return { ...base, title: own ?? n.id, sub: tr('งานอัตโนมัติ', 'Automatic task') };
+    case 'timer': return { ...base, title: own ?? n.id, sub: tr('รอเวลา', 'Wait') + ` ${fmtDuration(n.durationMs, tr)}` };
+    case 'wait': return { ...base, title: own ?? n.id, sub: tr('รอเหตุการณ์', 'Wait for event') };
+    case 'parallel': return { ...base, title: own ?? tr('แยกทำพร้อมกัน', 'Parallel split') };
+    case 'join': return { ...base, title: own ?? tr('รอรวม', 'Join') };
     case 'exclusive': {
       // The question is the condition of the "ใช่" way, so Yes/No on the arrows reads naturally.
       const yes = edges.find((e) => e.from === n.id && answers.get(e.id) === 'yes');
       const q = yes?.condition !== undefined ? conditionText(yes.condition, fields) : null;
-      return { ...base, title: own ?? (q ? `${q} ?` : 'ตัดสินใจ') };
+      return { ...base, title: own ?? (q ? `${q} ?` : tr('ตัดสินใจ', 'Decision')) };
     }
     default: return { ...base, title: own ?? n.id };
   }
@@ -772,13 +779,14 @@ function nextFreeSpot(ns: FlowNode[]): { x: number; y: number } {
 
 /** The checks' findings under the canvas; a click selects the step or path and brings it into view. */
 function ProblemList({ problems, onFocus }: { problems: Problem[] | null; onFocus: (p: Problem) => void }) {
+  const tr = useT();
   const [open, setOpen] = useState(true);
   if (!problems) return null;
-  if (!problems.length) return <div className="problem-bar ok" role="status">✓ ไม่พบปัญหา พร้อมส่งขออนุมัติ</div>;
+  if (!problems.length) return <div className="problem-bar ok" role="status">{tr('✓ ไม่พบปัญหา พร้อมส่งขออนุมัติ', '✓ No problems found. Ready to submit for approval')}</div>;
   return (
     <div className="problem-bar bad" role="status">
       <button className="link-plain" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? '▾' : '▸'} พบ {problems.length} ปัญหา{open ? '' : ' (กดเพื่อดู)'}
+        {open ? '▾' : '▸'} {tr(`พบ ${problems.length} ปัญหา`, `${problems.length} problem(s) found`)}{open ? '' : tr(' (กดเพื่อดู)', ' (click to view)')}
       </button>
       {open && (
         <ul>
@@ -804,6 +812,7 @@ function NodeInspector({ node, disabled, onChange, onRename, note, onNote, scree
   note: string; onNote: (text: string) => void;
   screen: string; screenOptions: ScreenOption[] | null; teams: Team[] | null; onBindScreen: (key: string) => void; sources: Source[]; dictionary: DictEntry[];
 }) {
+  const tr = useT();
   const n = node as Record<string, any>;
   const [idDraft, setIdDraft] = useState(node.id);
   const num = (k: string, label: string, unit = 1) => (
@@ -817,88 +826,89 @@ function NodeInspector({ node, disabled, onChange, onRename, note, onNote, scree
   return (
     <div>
       <h4>{nodeLabel(node)}</h4>
-      <p className="muted">ชนิด: {node.type}</p>
-      <Field label="รหัสขั้นตอน (id)">
+      <p className="muted">{tr('ชนิด', 'Type')}: {node.type}</p>
+      <Field label={tr('รหัสขั้นตอน (id)', 'Step key (id)')}>
         <input disabled={disabled} value={idDraft} onChange={(e) => setIdDraft(e.target.value)} onBlur={() => onRename(idDraft.trim())}
           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
       </Field>
-      <Field label="หมายเหตุในแผนภาพ">
-        <textarea rows={2} disabled={disabled} value={note} placeholder="เช่น เอกสารที่ต้องแนบ หรือระยะเวลา" onChange={(e) => onNote(e.target.value)} />
+      <Field label={tr('หมายเหตุในแผนภาพ', 'Note in the diagram')}>
+        <textarea rows={2} disabled={disabled} value={note} placeholder={tr('เช่น เอกสารที่ต้องแนบ หรือระยะเวลา', 'e.g. required attachments or duration')} onChange={(e) => onNote(e.target.value)} />
       </Field>
-      <p className="muted small">หมายเหตุแสดงข้างขั้นตอนในแบบ "ช่องทีม" และในรูปที่ส่งออก ไม่มีผลกับการทำงานของ Workflow</p>
+      <p className="muted small">{tr('หมายเหตุแสดงข้างขั้นตอนในแบบ "ช่องทีม" และในรูปที่ส่งออก ไม่มีผลกับการทำงานของ Workflow', 'The note is shown beside the step in the team-lane layout and in exported images. It does not affect how the workflow runs.')}</p>
       {node.type === 'task' && (
         <>
-          {text('label', 'ชื่อขั้นตอน')}
-          <Field label="ทีมที่รับผิดชอบ">
-            <TeamSelect label="ทีมที่รับผิดชอบ" empty="— เลือกทีม —" teams={teams} disabled={disabled} value={n.assignee ?? ''} onChange={(v) => onChange({ assignee: v || undefined })} />
+          {text('label', tr('ชื่อขั้นตอน', 'Step name'))}
+          <Field label={tr('ทีมที่รับผิดชอบ', 'Responsible team')}>
+            <TeamSelect label={tr('ทีมที่รับผิดชอบ', 'Responsible team')} empty="— เลือกทีม —" teams={teams} disabled={disabled} value={n.assignee ?? ''} onChange={(v) => onChange({ assignee: v || undefined })} />
           </Field>
           <NoTeamsHint teams={teams} />
-          <Field label="หน้าจอของขั้นตอน">
-            <select aria-label="หน้าจอของขั้นตอน" disabled={disabled || screenOptions === null} value={screen} onChange={(e) => onBindScreen(e.target.value)}>
-              <option value="">{screenOptions === null ? 'กำลังโหลดหน้าจอ…' : screenOptions.length ? '— ไม่มี —' : '— ยังไม่มีหน้าจอ —'}</option>
-              {screen && !screenOptions?.some((o) => o.key === screen) && <option value={screen}>{screen} (ไม่พบ)</option>}
+          <Field label={tr('หน้าจอของขั้นตอน', 'Screen of the step')}>
+            <select aria-label={tr('หน้าจอของขั้นตอน', 'Screen of the step')} disabled={disabled || screenOptions === null} value={screen} onChange={(e) => onBindScreen(e.target.value)}>
+              <option value="">{screenOptions === null ? tr('กำลังโหลดหน้าจอ…', 'Loading screens…') : screenOptions.length ? tr('— ไม่มี —', '— None —') : tr('— ยังไม่มีหน้าจอ —', '— No screens yet —')}</option>
+              {screen && !screenOptions?.some((o) => o.key === screen) && <option value={screen}>{screen} {tr('(ไม่พบ)', '(not found)')}</option>}
               {screenOptions?.map((o) => (
                 <option key={o.key} value={o.key} disabled={!o.published && o.key !== screen}>
-                  {o.name} ({o.key}){o.published ? '' : ' · ยังไม่อนุมัติ'}
+                  {o.name} ({o.key}){o.published ? '' : tr(' · ยังไม่อนุมัติ', ' · not approved')}
                 </option>
               ))}
             </select>
           </Field>
-          {screenOptions && !screenOptions.length && <p className="muted small">สร้างหน้าจอได้ที่หน้ารายการ “ออกแบบ Workflow” แล้วส่งอนุมัติ จึงจะเลือกที่นี่ได้</p>}
-          {screenOptions?.some((o) => !o.published) && <p className="muted small">หน้าจอที่ยังไม่อนุมัติจะเลือกได้หลังได้รับอนุมัติแล้ว</p>}
-          {num('slaMs', 'SLA (ชั่วโมง)', 3_600_000)}
-          <Field label="นับ SLA แบบ">
+          {screenOptions && !screenOptions.length && <p className="muted small">{tr('สร้างหน้าจอได้ที่หน้ารายการ “ออกแบบ Workflow” แล้วส่งอนุมัติ จึงจะเลือกที่นี่ได้', 'Create screens on the “Design workflow” list page and submit them for approval; then they can be chosen here')}</p>}
+          {screenOptions?.some((o) => !o.published) && <p className="muted small">{tr('หน้าจอที่ยังไม่อนุมัติจะเลือกได้หลังได้รับอนุมัติแล้ว', 'A screen that is not approved yet can be chosen once it is approved')}</p>}
+          {num('slaMs', tr('SLA (ชั่วโมง)', 'SLA (hours)'), 3_600_000)}
+          <Field label={tr('นับ SLA แบบ', 'Count SLA as')}>
             <select disabled={disabled} value={n.slaCalendar ?? 'elapsed'} onChange={(e) => onChange({ slaCalendar: e.target.value === 'elapsed' ? undefined : e.target.value })}>
-              <option value="elapsed">นับเวลาต่อเนื่อง</option>
-              <option value="business">นับเฉพาะเวลาทำการ (จ.–ศ. 08:30–16:30 ไม่รวมวันหยุด)</option>
+              <option value="elapsed">{tr('นับเวลาต่อเนื่อง', 'Continuous time')}</option>
+              <option value="business">{tr('นับเฉพาะเวลาทำการ (จ.–ศ. 08:30–16:30 ไม่รวมวันหยุด)', 'Business hours only (Mon–Fri 08:30–16:30, excluding holidays)')}</option>
             </select>
           </Field>
-          {num('maxVisits', 'ทำซ้ำได้สูงสุด (ครั้ง, ค่าเริ่มต้น 20)')}
-          <Field label="เกิน SLA แล้วส่งต่อให้ทีม">
-            <TeamSelect label="เกิน SLA แล้วส่งต่อให้ทีม" empty="ไม่ส่งต่อ" teams={teams} disabled={disabled} value={n.escalateTo ?? ''} onChange={(v) => onChange({ escalateTo: v || undefined })} />
+          {num('maxVisits', tr('ทำซ้ำได้สูงสุด (ครั้ง, ค่าเริ่มต้น 20)', 'Maximum repeats (times, default 20)'))}
+          <Field label={tr('เกิน SLA แล้วส่งต่อให้ทีม', 'On SLA breach, escalate to team')}>
+            <TeamSelect label={tr('เกิน SLA แล้วส่งต่อให้ทีม', 'On SLA breach, escalate to team')} empty="ไม่ส่งต่อ" teams={teams} disabled={disabled} value={n.escalateTo ?? ''} onChange={(v) => onChange({ escalateTo: v || undefined })} />
           </Field>
         </>
       )}
-      {node.type === 'service' && <>{text('handler', 'Handler')}{num('maxAttempts', 'จำนวนครั้งที่ลองสูงสุด')}{num('timeoutMs', 'Timeout (วินาที)', 1000)}</>}
+      {node.type === 'service' && <>{text('handler', 'Handler')}{num('maxAttempts', tr('จำนวนครั้งที่ลองสูงสุด', 'Maximum attempts'))}{num('timeoutMs', tr('Timeout (วินาที)', 'Timeout (seconds)'), 1000)}</>}
       {node.type === 'service' && (
-        <MappingRules title="ข้อมูลที่ส่งให้ Handler (Input)" input rules={n.input ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
+        <MappingRules title={tr('ข้อมูลที่ส่งให้ Handler (Input)', 'Data sent to the handler (input)')} input rules={n.input ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
           onChange={(r) => onChange({ input: r })} />
       )}
       {(node.type === 'task' || node.type === 'service' || node.type === 'wait') && (
-        <MappingRules title="Data Mapping หลังจบขั้นตอน" rules={n.mapping ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
+        <MappingRules title={tr('Data Mapping หลังจบขั้นตอน', 'Data mapping after the step')} rules={n.mapping ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
           onChange={(r) => onChange({ mapping: r })} />
       )}
-      {node.type === 'timer' && num('durationMs', 'รอ (ชั่วโมง)', 3_600_000)}
+      {node.type === 'timer' && num('durationMs', tr('รอ (ชั่วโมง)', 'Wait (hours)'), 3_600_000)}
       {node.type === 'wait' && (
         <>
-          {text('event', 'เหตุการณ์ (connector.event)')}
-          <JsonField label="Key ที่ใช้จับคู่เหตุการณ์ (JSON Logic) เช่น {&quot;var&quot;:&quot;a_request.ref&quot;}" value={n.correlate} disabled={disabled} onChange={(v) => onChange({ correlate: v })} />
+          {text('event', tr('เหตุการณ์ (connector.event)', 'Event (connector.event)'))}
+          <JsonField label={tr('Key ที่ใช้จับคู่เหตุการณ์ (JSON Logic) เช่น {"var":"a_request.ref"}', 'Key used to match the event (JSON Logic), e.g. {"var":"a_request.ref"}')} value={n.correlate} disabled={disabled} onChange={(v) => onChange({ correlate: v })} />
         </>
       )}
       {node.type === 'join' && (
         <>
-          <Field label="นโยบาย">
+          <Field label={tr('นโยบาย', 'Policy')}>
             <select disabled={disabled} value={n.policy} onChange={(e) => onChange({ policy: e.target.value })}>
-              <option value="all">รอครบทุกสาย</option>
-              <option value="n_of_m">รอ N จาก M สาย</option>
+              <option value="all">{tr('รอครบทุกสาย', 'Wait for all branches')}</option>
+              <option value="n_of_m">{tr('รอ N จาก M สาย', 'Wait for N of M branches')}</option>
             </select>
           </Field>
           {n.policy === 'n_of_m' && num('n', 'N')}
         </>
       )}
-      {node.type === 'end' && text('outcome', 'ผลลัพธ์')}
+      {node.type === 'end' && text('outcome', tr('ผลลัพธ์', 'Outcome'))}
     </div>
   );
 }
 
 function JsonField({ label, value, disabled, onChange }: { label: string; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
+  const tr = useT();
   const [draft, setDraft] = useState(value === undefined ? '' : JSON.stringify(value));
   const [err, setErr] = useState<string | null>(null);
   return (
     <>
       <Field label={label}>
         <textarea rows={2} disabled={disabled} value={draft} onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => { try { onChange(draft.trim() ? JSON.parse(draft) : undefined); setErr(null); } catch { setErr('JSON ไม่ถูกต้อง'); } }} />
+          onBlur={() => { try { onChange(draft.trim() ? JSON.parse(draft) : undefined); setErr(null); } catch { setErr(tr('JSON ไม่ถูกต้อง', 'Invalid JSON')); } }} />
       </Field>
       {err && <p className="error">{err}</p>}
     </>
@@ -906,23 +916,24 @@ function JsonField({ label, value, disabled, onChange }: { label: string; value:
 }
 
 function EdgeInspector({ edge, disabled, onChange, fields }: { edge: any; disabled: boolean; onChange: (p: Record<string, unknown>) => void; fields: FieldInfo[] }) {
+  const tr = useT();
   return (
     <div>
-      <h4>เส้นทาง {edge.from} → {edge.to}</h4>
-      <Field label="เป็นทางค่าเริ่มต้นของทางเลือก (ใช้เมื่อไม่มีเงื่อนไขอื่นเป็นจริง)">
+      <h4>{tr('เส้นทาง', 'Path')} {edge.from} → {edge.to}</h4>
+      <Field label={tr('เป็นทางค่าเริ่มต้นของทางเลือก (ใช้เมื่อไม่มีเงื่อนไขอื่นเป็นจริง)', 'Default path of the choice (used when no other condition is true)')}>
         <input type="checkbox" disabled={disabled} checked={!!edge.default} onChange={(e) => onChange({ default: e.target.checked })} />
       </Field>
       {(!edge.default || edge.condition !== undefined) && (
         <ConditionEditor value={edge.condition} fields={fields} disabled={disabled} onChange={(c) => onChange({ condition: c })} />
       )}
-      <Field label="เป็นทางส่งกลับแก้ไข (Return)">
+      <Field label={tr('เป็นทางส่งกลับแก้ไข (Return)', 'Is a return path (send back for correction)')}>
         <input type="checkbox" disabled={disabled} checked={!!edge.return} onChange={(e) => onChange({ return: e.target.checked, ...(e.target.checked ? {} : { onReturn: undefined }) })} />
       </Field>
       {edge.return && (
-        <Field label="ถ้าส่งกลับจากในงานคู่ขนาน งานสาขาอื่น">
+        <Field label={tr('ถ้าส่งกลับจากในงานคู่ขนาน งานสาขาอื่น', 'If sent back from inside parallel work, the other branches')}>
           <select disabled={disabled} value={edge.onReturn ?? 'cancel_siblings'} onChange={(e) => onChange({ onReturn: e.target.value === 'cancel_siblings' ? undefined : e.target.value })}>
-            <option value="cancel_siblings">ยกเลิก แล้วเริ่มคู่ขนานใหม่ทั้งหมด</option>
-            <option value="keep_siblings">เก็บผลไว้ ทำใหม่เฉพาะสาขาที่ส่งกลับ</option>
+            <option value="cancel_siblings">{tr('ยกเลิก แล้วเริ่มคู่ขนานใหม่ทั้งหมด', 'Cancel and restart the whole parallel block')}</option>
+            <option value="keep_siblings">{tr('เก็บผลไว้ ทำใหม่เฉพาะสาขาที่ส่งกลับ', 'Keep results; redo only the branch that was sent back')}</option>
           </select>
         </Field>
       )}
