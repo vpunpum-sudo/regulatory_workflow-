@@ -201,7 +201,7 @@ function ArtifactList() {
   const createScreen = async () => {
     try {
       const { key, name, nodeId, team } = screenForm;
-      const body = { nodeId, dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: team ? [team] : [] }] };
+      const body = { nodeId, dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: team ? [team] : ['*'] }] };
       const v = await api('POST', '/api/artifacts', { kind: 'screen', key, name, ownerTeam: form.ownerTeam, body });
       window.location.hash = `#/builder/${v.id}`;
     } catch (e) { setMsg((e as Error).message); }
@@ -264,7 +264,7 @@ function ArtifactList() {
         <input aria-label={tr('ชื่อหน้าจอ', 'Screen name')} placeholder={tr('ชื่อหน้าจอ', 'Screen name')} value={screenForm.name} onChange={(e) => setScreenForm((f) => ({ ...f, name: e.target.value }))} />
         <input aria-label={tr('รหัสขั้นตอน', 'Step key')} list="task-node-ids" placeholder={tr('รหัสขั้นตอน (node id)', 'Step key (node id)')} value={screenForm.nodeId} onChange={(e) => setScreenForm((f) => ({ ...f, nodeId: e.target.value }))} />
         <datalist id="task-node-ids">{workflowNodes.map((n) => <option key={n} value={n} />)}</datalist>
-        <TeamSelect label={tr('ทีมที่ทำขั้นตอนนี้', 'Team doing this step')} empty="— ทีมที่ทำขั้นตอนนี้ —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm((f) => ({ ...f, team: v }))} />
+        <TeamSelect label={tr('ทีมที่ทำขั้นตอนนี้', 'Team doing this step')} empty={tr('— ทุกทีม (ตามทีมของขั้นตอน) —', '— All teams (the step\'s team) —')} teams={teams} value={screenForm.team} onChange={(v) => setScreenForm((f) => ({ ...f, team: v }))} />
         <button className="primary" disabled={!screenForm.key || !screenForm.name || !screenForm.nodeId || !form.ownerTeam} onClick={createScreen}>{tr('สร้างหน้าจอ', 'Create screen')}</button>
       </div>
       <p className="muted small">{tr('หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่ · หน้าจอเดียวใช้กับหลายขั้นตอนได้ ข้อมูลที่กรอกจะแยกเก็บตามขั้นตอน', 'A screen uses the same owner team chosen in “Create a new workflow”. The step key can be picked from the task steps of an existing workflow or typed in. One screen can serve several steps; entered data is stored per step.')}</p>

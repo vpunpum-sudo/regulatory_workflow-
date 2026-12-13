@@ -93,9 +93,11 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     const used = new Set<string>(teams);
     body?.fields.forEach((f) => Object.keys(f.access).forEach((r) => used.add(r)));
     body?.actions.forEach((a) => a.roles.forEach((r) => used.add(r)));
-    return [...used].sort();
+    used.delete(ALL);
+    return [ALL, ...[...used].sort()];
   }, [teams, body]);
-  const ownerRoles = useMemo(() => body?.actions.flatMap((a) => a.roles) ?? [], [body]);
+  // New fields start open to every team of the step (access follows the step's team); restrict per field if needed.
+  const ownerRoles = useMemo(() => { const r = body?.actions.flatMap((a) => a.roles) ?? []; return r.length ? r : [ALL]; }, [body]);
 
   const preview = useMemo(() => {
     if (!body || !v) return null;
@@ -202,7 +204,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
           <div className="row">
             <label>{tr('มุมมองของ', 'View as')} <select value={role} onChange={(e) => setRole(e.target.value)}>
               <option value={ALL}>{tr('ทุกช่อง (ออกแบบ)', 'All fields (design)')}</option>
-              {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+              {roles.filter((r) => r !== ALL).map((r) => <option key={r} value={r}>{r}</option>)}
             </select></label>
             <span className="segmented">
               {(Object.keys(DEVICE_WIDTH) as Device[]).map((d) => <button key={d} className={device === d ? 'active' : ''} onClick={() => setDevice(d)}>{tr(...DEVICE[d])}</button>)}
@@ -332,7 +334,7 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, o
       <table className="access">
         <tbody>
           {roles.map((r) => (
-            <tr key={r}><td>{r}</td><td>
+            <tr key={r}><td>{r === ALL ? tr('ทุกทีม', 'All teams') : r}</td><td>
               <select aria-label={tr(`สิทธิ์ ${r}`, `Access ${r}`)} disabled={disabled} value={f.access[r] ?? 'hidden'} onChange={(e) => {
                 const access = { ...f.access };
                 if (e.target.value === 'hidden') delete access[r]; else access[r] = e.target.value as FieldAccess;
@@ -400,20 +402,20 @@ function ScreenPanel({ body, roles, disabled, onChange }: { body: ScreenBody; ro
   return (
     <div>
       <h4>{tr('ปุ่มของหน้าจอ', 'Screen buttons')}</h4>
-      <p className="muted small">{tr('ทีมที่มีปุ่มคือทีมที่ทำขั้นตอนนี้ · คลิกช่องในหน้าจอเพื่อแก้คุณสมบัติ', 'The teams that get the buttons are the teams doing this step. Click a field on the screen to edit its properties.')}</p>
+      <p className="muted small">{tr('“ทุกทีม” = ทีมที่ทำขั้นตอนนี้ (ตั้งที่ขั้นตอนใน Workflow) หรือเลือกจำกัดเฉพาะทีม · คลิกช่องในหน้าจอเพื่อแก้คุณสมบัติ', '“All teams” = the team doing this step (set on the step in the workflow), or pick one team to restrict. Click a field on the screen to edit its properties.')}</p>
       {body.actions.map((a, i) => (
         <div key={a.id} className="action">
           <Field label={tr('ข้อความบนปุ่ม', 'Button text')}><input disabled={disabled} value={a.label.th} onChange={(e) => setAction(i, { label: { ...a.label, th: e.target.value } })} /></Field>
           <Field label={tr('ทีมที่กดได้', 'Teams who can press it')}>
             <select aria-label={tr('ทีมที่กดได้', 'Teams who can press it')} disabled={disabled} value={a.roles[0] ?? ''} onChange={(e) => setAction(i, { roles: e.target.value ? [e.target.value] : [] })}>
               <option value="">—</option>
-              {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+              {roles.map((r) => <option key={r} value={r}>{r === ALL ? tr('ทุกทีม', 'All teams') : r}</option>)}
             </select>
           </Field>
           <button disabled={disabled || body.actions.length < 2} className="small" onClick={() => onChange({ ...body, actions: body.actions.filter((_, j) => j !== i) })}>{tr('ลบปุ่ม', 'Delete button')}</button>
         </div>
       ))}
-      <button disabled={disabled} onClick={() => onChange({ ...body, actions: [...body.actions, { id: `action_${body.actions.length + 1}`, label: { th: 'ส่งงาน' }, roles: [] }] })}>{tr('+ เพิ่มปุ่ม', '+ Add button')}</button>
+      <button disabled={disabled} onClick={() => onChange({ ...body, actions: [...body.actions, { id: `action_${body.actions.length + 1}`, label: { th: 'ส่งงาน' }, roles: [ALL] }] })}>{tr('+ เพิ่มปุ่ม', '+ Add button')}</button>
     </div>
   );
 }

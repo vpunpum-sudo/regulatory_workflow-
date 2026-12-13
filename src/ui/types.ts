@@ -1,6 +1,9 @@
 import type { Condition } from '../runtime/types.js';
 
 /** Who may see / change a field on a screen. Anything not listed is hidden (deny by default). */
+/** Role key meaning every team: whoever opens the step. The step's own team is what limits who gets to the screen. */
+export const ALL_TEAMS = '*';
+
 export type FieldAccess = 'edit' | 'read' | 'hidden';
 
 export type Device = 'desktop' | 'tablet' | 'mobile';

@@ -8,6 +8,7 @@ import { validateGraph } from '../runtime/definition.js';
 import type { WorkflowGraph } from '../runtime/types.js';
 import type { ComponentRegistry } from '../ui/registry.js';
 import { validateScreen } from '../ui/screen.js';
+import { ALL_TEAMS } from '../ui/types.js';
 import { sharedDataProblems } from '../data/checks.js';
 import type { DataType } from '../data/checks.js';
 import type { DataService } from '../data/service.js';
@@ -548,8 +549,8 @@ export class ArtifactService {
       made.set(sc.key, newKey);
       const mapped: ScreenBody = {
         ...sc.body,
-        fields: sc.body.fields.map((f) => ({ ...f, access: Object.fromEntries(Object.entries(f.access).map(([t, m]) => [teamMap[t]!, m])) })),
-        actions: (sc.body.actions ?? []).map((act) => ({ ...act, roles: act.roles.map((t) => teamMap[t]!) })),
+        fields: sc.body.fields.map((f) => ({ ...f, access: Object.fromEntries(Object.entries(f.access).map(([t, m]) => [t === ALL_TEAMS ? t : teamMap[t]!, m])) })),
+        actions: (sc.body.actions ?? []).map((act) => ({ ...act, roles: act.roles.map((t) => (t === ALL_TEAMS ? t : teamMap[t]!)) })),
       };
       const v = await this.create(p, 'screen', newKey, sc.name, ownerTeam, mapped);
       copied.push({ from: sc.key, key: newKey, versionId: v.id });
@@ -592,8 +593,8 @@ export class ArtifactService {
       if (n.escalateTo) used.add(n.escalateTo);
     }
     for (const sc of sources) {
-      for (const f of sc.body.fields) for (const t of Object.keys(f.access)) used.add(t);
-      for (const act of sc.body.actions ?? []) for (const t of act.roles) used.add(t);
+      for (const f of sc.body.fields) for (const t of Object.keys(f.access)) if (t !== ALL_TEAMS) used.add(t);
+      for (const act of sc.body.actions ?? []) for (const t of act.roles) if (t !== ALL_TEAMS) used.add(t);
     }
     return { body, version: src.rows[0]!.version, sources, used };
   }
