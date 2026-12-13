@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { FieldHistory } from './FieldHistory';
 
 /**
  * Shared data (Phase 4, FR-DM-01 / FR-DM-10): the Data Dictionary and Reference Datasets.
@@ -22,6 +23,7 @@ export function SharedData() {
   const [form, setForm] = useState(blankField);
   const [dsForm, setDsForm] = useState({ key: '', name: '', columns: 'name', classification: 'public', ownerTeam: '' });
   const [open, setOpen] = useState<string | null>(null);
+  const [history, setHistory] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const [f, d] = await Promise.all([api<DictField[]>('GET', '/api/data/fields'), api<Dataset[]>('GET', '/api/data/datasets')]);
@@ -68,12 +70,13 @@ export function SharedData() {
               <td><code>{f.key}</code></td><td>{f.labelTh}{f.labelEn ? <span className="muted"> · {f.labelEn}</span> : null}</td><td>{f.dataType}</td>
               <td><span className={`badge ${f.classification === 'personal' || f.classification === 'confidential' ? 'warn' : ''}`}>{CLASS_TH[f.classification]}</span></td>
               <td>{f.ownerTeam}</td><td className="muted">{f.description}</td>
-              <td><button className="small" onClick={() => setForm({ ...f, labelEn: f.labelEn ?? '', description: f.description ?? '' })}>แก้ไข</button></td>
+              <td><button className="small" onClick={() => setForm({ ...f, labelEn: f.labelEn ?? '', description: f.description ?? '' })}>แก้ไข</button> <button className="small" onClick={() => setHistory(f.key)}>ประวัติ</button></td>
             </tr>
           ))}
           {!fields.length && <tr><td colSpan={7} className="muted">ยังไม่มีรายการ</td></tr>}
         </tbody>
       </table>
+      {history && <FieldHistory fieldKey={history} onClose={() => setHistory(null)} />}
       <div className="row wrap" aria-label="เพิ่มหรือแก้รายการพจนานุกรม">
         <input aria-label="key ของข้อมูล" placeholder="key เช่น customer.phone" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
         <input aria-label="ชื่อ (ไทย)" placeholder="ชื่อ (ไทย)" value={form.labelTh} onChange={(e) => setForm({ ...form, labelTh: e.target.value })} />
