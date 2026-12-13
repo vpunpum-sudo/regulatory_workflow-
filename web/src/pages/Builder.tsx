@@ -195,7 +195,7 @@ function ArtifactList() {
   const createScreen = async () => {
     try {
       const { key, name, nodeId, team } = screenForm;
-      const body = { nodeId, dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: team ? [team] : [] }] };
+      const body = { nodeId, dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: team ? [team] : ['*'] }] };
       const v = await api('POST', '/api/artifacts', { kind: 'screen', key, name, ownerTeam: form.ownerTeam, body });
       window.location.hash = `#/builder/${v.id}`;
     } catch (e) { setMsg((e as Error).message); }
@@ -258,7 +258,7 @@ function ArtifactList() {
         <input aria-label="ชื่อหน้าจอ" placeholder="ชื่อหน้าจอ" value={screenForm.name} onChange={(e) => setScreenForm((f) => ({ ...f, name: e.target.value }))} />
         <input aria-label="รหัสขั้นตอน" list="task-node-ids" placeholder="รหัสขั้นตอน (node id)" value={screenForm.nodeId} onChange={(e) => setScreenForm((f) => ({ ...f, nodeId: e.target.value }))} />
         <datalist id="task-node-ids">{workflowNodes.map((n) => <option key={n} value={n} />)}</datalist>
-        <TeamSelect label="ทีมที่ทำขั้นตอนนี้" empty="— ทีมที่ทำขั้นตอนนี้ —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm((f) => ({ ...f, team: v }))} />
+        <TeamSelect label="ทีมที่ทำขั้นตอนนี้" empty="— ทุกทีม (ตามทีมของขั้นตอน) —" teams={teams} value={screenForm.team} onChange={(v) => setScreenForm((f) => ({ ...f, team: v }))} />
         <button className="primary" disabled={!screenForm.key || !screenForm.name || !screenForm.nodeId || !form.ownerTeam} onClick={createScreen}>สร้างหน้าจอ</button>
       </div>
       <p className="muted small">หน้าจอใช้ทีมเจ้าของเดียวกับที่เลือกในส่วน “สร้าง Workflow ใหม่” · รหัสขั้นตอนเลือกได้จากขั้นตอนงานใน Workflow ที่มีอยู่ หรือพิมพ์ใหม่ · หน้าจอเดียวใช้กับหลายขั้นตอนได้ ข้อมูลที่กรอกจะแยกเก็บตามขั้นตอน</p>

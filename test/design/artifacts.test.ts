@@ -146,6 +146,37 @@ describe('One screen at several steps', () => {
   });
 });
 
+describe('Screen permissions follow the step owner', () => {
+  test('"*" (every team) gives the step\'s team its fields and buttons; a named team stays restricted', async () => {
+    const body: ScreenBody = {
+      nodeId: 'n',
+      dataSchema: { type: 'object', properties: { n: { type: 'object', properties: { a: { type: 'string' }, secret: { type: 'string' } } } } },
+      fields: [
+        { path: 'n.a', component: 'core.text', label: { th: 'ก' }, access: { '*': 'edit' }, layout: { desktop: { span: 6 } } },
+        { path: 'n.secret', component: 'core.text', label: { th: 'ลับ' }, access: { '*': 'read', team_c: 'edit' }, layout: { desktop: { span: 6 } } },
+      ],
+      actions: [{ id: 'submit', label: { th: 'ส่งงาน' }, roles: ['*'] }],
+    };
+    const s = await svc.create(people.dana!, 'screen', 'scr_all', 'ทุกทีม', 'platform', body);
+    await svc.review(people.erin!, await svc.submit(people.dana!, s.id, 'v1'), 'approve');
+    const graph = {
+      nodes: [{ id: 'start', type: 'start' }, { id: 'n', type: 'task', assignee: 'team_b' }, { id: 'end', type: 'end' }],
+      edges: [{ id: 'e1', from: 'start', to: 'n' }, { id: 'e2', from: 'n', to: 'end' }],
+    } as WorkflowBody['graph'];
+    const wf = await svc.create(people.dana!, 'workflow', 'all_teams', 'ทุกทีม', 'platform', { graph, screens: { n: 'scr_all' } });
+    assert.deepEqual(await svc.validate(wf.id), [], 'no "no action for team" problem');
+    const { definitionId } = await svc.review(people.erin!, await svc.submit(people.dana!, wf.id, 'v1'), 'approve');
+    const screens = new TaskScreenService(backend, new ComponentRegistry(), (id) => svc.screensForDefinition(id));
+    const inst = await backend.start(definitionId!, {}, 'alice');
+    const t = (await backend.listTasks(inst.id)).find((x) => x.nodeId === 'n' && x.status === 'open')!;
+    const view = await screens.open(t.id, 'team_b');
+    assert.deepEqual(view.fields.map((f) => [f.path, f.mode]), [['n.a', 'edit'], ['n.secret', 'read']]);
+    assert.deepEqual(view.actions.map((a) => a.id), ['submit']);
+    await assert.rejects(screens.submit(t.id, 'bob', 'team_b', { n: { a: 'x', secret: 'y' } }), SubmissionRejected);
+    await screens.submit(t.id, 'bob', 'team_b', { n: { a: 'x' } });
+  });
+});
+
 describe('Publishing a workflow with its screens', () => {
   test('release pins screen versions, registers the runtime definition, and task screens resolve from it', async () => {
     // screen for a_request
