@@ -246,7 +246,7 @@ export class DataService {
    * Field-level data permission (FR-DM-06): a value whose dictionary entry is personal or
    * confidential is shown only to members of the entry's owner team (and platform admins).
    */
-  private async hiddenFor(p: Principal): Promise<(path: string) => boolean> {
+  async hiddenFor(p: Principal): Promise<(path: string) => boolean> {
     if (p.roles.has('platform_admin')) return () => false;
     const restricted = [...(await this.dictionary()).values()]
       .filter((f) => (f.classification === 'personal' || f.classification === 'confidential') && !p.teams.has(f.ownerTeam))

@@ -12,6 +12,7 @@
  * Every change is written to the audit log.
  */
 import type { Db } from '../db/pool.js';
+import type { DataService } from '../data/service.js';
 import { NotFoundError, ValidationError } from '../engine/errors.js';
 import type { Principal } from '../iam/directory.js';
 import { Policy, decide } from '../iam/policy.js';
@@ -28,7 +29,7 @@ export interface Scope {
 export class OpsService {
   private readonly policy: Policy;
 
-  constructor(private readonly db: Db, private readonly backend: ExecutionBackend) {
+  constructor(private readonly db: Db, private readonly backend: ExecutionBackend, private readonly data?: DataService) {
     this.policy = new Policy(db);
   }
 
@@ -40,6 +41,43 @@ export class OpsService {
     const keys = rows.filter((r) => decide(p, 'ops.read', { type: 'workflow', id: r.key, team: r.team }).allow).map((r) => r.key as string);
     if (!keys.length) await this.policy.enforce(p, 'ops.read', { type: 'workflow' }); // audited deny with the reason
     return { keys };
+  }
+
+  /**
+   * A short "what is this item" line for each instance: its business key, else the first values the
+   * person starting it filled in (projected fields first). Values the viewer may not see (personal or
+   * confidential, outside their team) are left out. Without a data service only the business key is used.
+   */
+  async titles(p: Principal, ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!ids.length || !this.data) return out;
+    const hidden = await this.data.hiddenFor(p);
+    const { rows } = await this.db.query(
+      `SELECT i.id, i.data->'input' AS input,
+              (SELECT jsonb_object_agg(f.path, f.value_text) FROM rt.instance_fields f WHERE f.instance_id = i.id AND f.value_text IS NOT NULL) AS fields
+         FROM rt.instances i WHERE i.id = ANY($1)`, [ids]);
+    for (const r of rows) {
+      const found: Array<[string, string, boolean]> = [];
+      const add = (path: string, v: unknown) => {
+        if (hidden(path) || v === null || v === undefined || typeof v === 'object') return;
+        const text = String(v).trim();
+        if (text) found.push([path, text.length > 40 ? `${text.slice(0, 39)}…` : text, typeof v === 'string']);
+      };
+      for (const [k, v] of Object.entries((r.fields ?? {}) as Record<string, unknown>)) add(k, v);
+      const walk = (o: unknown, prefix: string, depth: number) => {
+        if (!o || typeof o !== 'object' || Array.isArray(o) || depth > 2) return;
+        for (const [k, v] of Object.entries(o as Row)) {
+          if (typeof v === 'object' && v !== null) walk(v, `${prefix}${k}.`, depth + 1);
+          else add(`${prefix}${k}`, v);
+        }
+      };
+      walk(r.input, '', 0);
+      // Projected fields were chosen by the designer, so they come first; then text before numbers.
+      const picked = [...new Map(found.map((f) => [f[0], f])).values()]
+        .sort((x, y) => Number(y[2]) - Number(x[2])).slice(0, 2).map((f) => f[1]);
+      if (picked.length) out.set(r.id as string, picked.join(' · '));
+    }
+    return out;
   }
 
   async dashboard(p: Principal) {
@@ -96,7 +134,7 @@ export class OpsService {
   async instances(p: Principal, f: { workflow?: string; status?: string; limit?: number } = {}) {
     const s = await this.scope(p);
     const { rows } = await this.db.query(
-      `SELECT i.id, i.business_key, i.status, i.created_at, i.ended_at, d.key, d.version,
+      `SELECT i.id, i.business_key, i.status, i.created_at, i.ended_at, d.key, d.version, d.graph,
               (SELECT array_agg(DISTINCT node_id ORDER BY node_id) FROM rt.tokens k WHERE k.instance_id = i.id AND k.status IN ('active', 'waiting')) AS at,
               (SELECT count(*)::int FROM rt.incidents x WHERE x.instance_id = i.id AND x.status = 'open') AS incidents,
               (SELECT CASE WHEN bool_or(t.sla_state = 'breached') THEN 'breached' WHEN bool_or(t.sla_state = 'warning') THEN 'warning' END
@@ -106,9 +144,11 @@ export class OpsService {
         ORDER BY i.created_at DESC LIMIT $4`,
       [s.keys, f.workflow ?? null, f.status ?? null, Math.min(f.limit ?? 50, 200)],
     );
+    const titles = await this.titles(p, rows.map((r) => r.id as string));
     return rows.map((r) => ({
-      id: r.id, businessKey: r.business_key, status: r.status, workflow: r.key, release: r.version,
-      startedAt: r.created_at, endedAt: r.ended_at, at: r.at ?? [], openIncidents: r.incidents, sla: r.sla ?? 'ok',
+      id: r.id, businessKey: r.business_key, title: r.business_key ?? titles.get(r.id) ?? null, status: r.status, workflow: r.key, release: r.version,
+      startedAt: r.created_at, endedAt: r.ended_at, at: r.at ?? [],
+      atLabels: ((r.at ?? []) as string[]).map((n) => ((r.graph as WorkflowGraph).nodes.find((x) => x.id === n) as { label?: string } | undefined)?.label ?? n), openIncidents: r.incidents, sla: r.sla ?? 'ok',
     }));
   }
 
@@ -126,6 +166,7 @@ export class OpsService {
     const history = await this.backend.history(id);
     return {
       id, workflow: key, status: inst.status, businessKey: inst.businessKey,
+      title: inst.businessKey ?? (await this.titles(p, [id])).get(id) ?? null,
       at: inst.activeNodes.map((n) => ({ nodeId: n, label: label(n) })),
       tasks: tasks.map((t) => ({
         id: t.id, nodeId: t.node_id, label: label(t.node_id), status: t.status, sla: t.sla_state, dueAt: t.due_at,

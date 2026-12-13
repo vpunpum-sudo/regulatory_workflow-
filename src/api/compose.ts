@@ -51,7 +51,7 @@ export function composeApi(db: Db, o: {
     deps: {
       db, backend, inbox, files: new FileService(db, o.store, inbox), artifacts, data, integration,
       webhooks: new InboundWebhooks(db, backend, gateway), migrations: new MigrationService(db, backend),
-      simulation, assistant, components, ops: new OpsService(db, backend), audit: new AuditService(db),
+      simulation, assistant, components, ops: new OpsService(db, backend, data), audit: new AuditService(db),
       verifier: o.verifier, rateLimit: o.rateLimit,
     },
   };
