@@ -1,3 +1,4 @@
+import { useT } from '../locale';
 import { useEffect, useState } from 'react';
 import type { MappingRule } from '../../../src/data/mapping';
 
@@ -11,11 +12,11 @@ import type { MappingRule } from '../../../src/data/mapping';
 export interface Source { path: string; type: string; from: string; via: string }
 export interface DictEntry { key: string; labelTh: string; dataType: string; classification: string }
 
-const CONVERT: Array<[string, string]> = [
-  ['', 'ใช้ค่าตามเดิม'], ['to_number', 'แปลงเป็นตัวเลข'], ['to_integer', 'แปลงเป็นจำนวนเต็ม'], ['to_string', 'แปลงเป็นข้อความ'],
-  ['to_date', 'แปลงเป็นวันที่'], ['to_boolean', 'แปลงเป็นใช่/ไม่ใช่'], ['trim', 'ตัดช่องว่างหัวท้าย'], ['upper', 'ตัวพิมพ์ใหญ่'], ['lower', 'ตัวพิมพ์เล็ก'],
+const CONVERT: Array<[string, string, string]> = [
+  ['', 'ใช้ค่าตามเดิม', 'Keep as is'], ['to_number', 'แปลงเป็นตัวเลข', 'To number'], ['to_integer', 'แปลงเป็นจำนวนเต็ม', 'To integer'], ['to_string', 'แปลงเป็นข้อความ', 'To text'],
+  ['to_date', 'แปลงเป็นวันที่', 'To date'], ['to_boolean', 'แปลงเป็นใช่/ไม่ใช่', 'To yes/no'], ['trim', 'ตัดช่องว่างหัวท้าย', 'Trim spaces'], ['upper', 'ตัวพิมพ์ใหญ่', 'Uppercase'], ['lower', 'ตัวพิมพ์เล็ก', 'Lowercase'],
 ];
-const VIA_TH: Record<string, string> = { start: 'ข้อมูลตอนเริ่ม', screen: 'หน้าจอ', mapping: 'Mapping', output: 'ผลของขั้นตอน' };
+const VIA: Record<string, [string, string]> = { start: ['ข้อมูลตอนเริ่ม', 'Start data'], screen: ['หน้าจอ', 'Screen'], mapping: ['Mapping', 'Mapping'], output: ['ผลของขั้นตอน', 'Step output'] };
 
 /** `{var: p}` or `{fn: [{var: p}]}` as [path, fn]; null for anything else. */
 function simple(expr: unknown): [string, string] | null {
@@ -40,6 +41,7 @@ export function MappingRules({ title, rules, onChange, sources, dictionary, disa
   /** Input rules build a handler's input: free target names, no conflict rule. */
   input?: boolean;
 }) {
+  const tr = useT();
   const set = (i: number, patch: Partial<MappingRule>) => {
     const next = rules.map((r, j) => {
       if (j !== i) return r;
@@ -56,13 +58,13 @@ export function MappingRules({ title, rules, onChange, sources, dictionary, disa
   return (
     <div className="mapping">
       <h5>{title}</h5>
-      {rules.length === 0 && <p className="muted">ยังไม่มีกฎ</p>}
+      {rules.length === 0 && <p className="muted">{tr('ยังไม่มีกฎ', 'No rules yet')}</p>}
       {rules.map((r, i) => (
         <Rule key={i} n={i + 1} rule={r} sources={sources} dictionary={dictionary} disabled={disabled} input={input}
           onPatch={(p) => set(i, p)} onRemove={() => remove(i)} />
       ))}
       {!disabled && (
-        <button type="button" onClick={() => onChange([...rules, { target: '', expr: { var: sources[0]?.path ?? '' } }])}>+ เพิ่มกฎ</button>
+        <button type="button" onClick={() => onChange([...rules, { target: '', expr: { var: sources[0]?.path ?? '' } }])}>{tr('+ เพิ่มกฎ', '+ Add rule')}</button>
       )}
       {!input && (
         <datalist id="dictionary-keys">
@@ -77,60 +79,61 @@ function Rule({ n, rule, sources, dictionary, disabled, input, onPatch, onRemove
   n: number; rule: MappingRule; sources: Source[]; dictionary: DictEntry[]; disabled: boolean; input?: boolean;
   onPatch: (p: Partial<MappingRule>) => void; onRemove: () => void;
 }) {
+  const tr = useT();
   const s = simple(rule.expr);
   const [advanced, setAdvanced] = useState(!s);
   const [draft, setDraft] = useState(JSON.stringify(rule.expr));
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => setDraft(JSON.stringify(rule.expr)), [rule.expr]);
   const dict = dictionary.find((d) => d.key === rule.target);
-  const label = `กฎ ${n}`;
+  const label = tr(`กฎ ${n}`, `Rule ${n}`);
   return (
     <fieldset className="rule" aria-label={label}>
       <legend>{label}</legend>
-      <label className="field"><span>{input ? 'ชื่อค่าที่ส่งให้ Handler' : 'เขียนลงข้อมูล (target)'}</span>
+      <label className="field"><span>{input ? tr('ชื่อค่าที่ส่งให้ Handler', 'Name of the value sent to the handler') : tr('เขียนลงข้อมูล (target)', 'Write to data (target)')}</span>
         <input disabled={disabled} value={rule.target} list={input ? undefined : 'dictionary-keys'} placeholder={input ? 'phone' : 'customer.phone'}
           onChange={(e) => onPatch({ target: e.target.value.trim() })} />
       </label>
       {dict && (
         <p className="muted small">
           {dict.labelTh} · {dict.dataType}
-          {(dict.classification === 'personal' || dict.classification === 'confidential') && <span className="badge warn"> ข้อมูล{dict.classification === 'personal' ? 'ส่วนบุคคล' : 'ลับ'}</span>}
+          {(dict.classification === 'personal' || dict.classification === 'confidential') && <span className="badge warn"> {dict.classification === 'personal' ? tr('ข้อมูลส่วนบุคคล', 'Personal data') : tr('ข้อมูลลับ', 'Confidential data')}</span>}
         </p>
       )}
       {!advanced && s ? (
         <>
-          <label className="field"><span>มาจาก</span>
+          <label className="field"><span>{tr('มาจาก', 'Comes from')}</span>
             <select disabled={disabled} value={s[0]} onChange={(e) => onPatch({ expr: build(e.target.value, s[1]) })}>
-              {!sources.some((x) => x.path === s[0]) && <option value={s[0]}>{s[0] || '— เลือก —'}</option>}
-              {sources.map((x) => <option key={x.path} value={x.path}>{x.path} ({x.type}, {VIA_TH[x.via] ?? x.via})</option>)}
+              {!sources.some((x) => x.path === s[0]) && <option value={s[0]}>{s[0] || tr('— เลือก —', '— Select —')}</option>}
+              {sources.map((x) => <option key={x.path} value={x.path}>{x.path} ({x.type}, {VIA[x.via] ? tr(...VIA[x.via]!) : x.via})</option>)}
             </select>
           </label>
-          <label className="field"><span>แปลงค่า</span>
+          <label className="field"><span>{tr('แปลงค่า', 'Transform')}</span>
             <select disabled={disabled} value={s[1]} onChange={(e) => onPatch({ expr: build(s[0], e.target.value) })}>
-              {CONVERT.map(([f, th]) => <option key={f} value={f}>{th}</option>)}
+              {CONVERT.map(([f, th, en]) => <option key={f} value={f}>{tr(th, en)}</option>)}
             </select>
           </label>
         </>
       ) : (
         <label className="field"><span>Expression (JSON Logic)</span>
           <textarea rows={3} disabled={disabled} value={draft} onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => { try { onPatch({ expr: JSON.parse(draft) }); setErr(null); } catch { setErr('JSON ไม่ถูกต้อง'); } }} />
+            onBlur={() => { try { onPatch({ expr: JSON.parse(draft) }); setErr(null); } catch { setErr(tr('JSON ไม่ถูกต้อง', 'Invalid JSON')); } }} />
         </label>
       )}
       {err && <p className="error">{err}</p>}
       <label className="check"><input type="checkbox" disabled={disabled || (advanced && !simple(rule.expr))} checked={advanced}
-        onChange={(e) => setAdvanced(e.target.checked)} /> เขียน Expression เอง</label>
-      <label className="check"><input type="checkbox" disabled={disabled} checked={!!rule.required} onChange={(e) => onPatch({ required: e.target.checked })} /> ต้องมีค่า</label>
+        onChange={(e) => setAdvanced(e.target.checked)} /> {tr('เขียน Expression เอง', 'Write the expression yourself')}</label>
+      <label className="check"><input type="checkbox" disabled={disabled} checked={!!rule.required} onChange={(e) => onPatch({ required: e.target.checked })} /> {tr('ต้องมีค่า', 'Must have a value')}</label>
       {!input && (
-        <label className="field"><span>ถ้ามีค่าอยู่แล้วและไม่ตรงกัน</span>
+        <label className="field"><span>{tr('ถ้ามีค่าอยู่แล้วและไม่ตรงกัน', 'If a value exists and differs')}</span>
           <select disabled={disabled} value={rule.onConflict ?? 'overwrite'} onChange={(e) => onPatch({ onConflict: e.target.value === 'overwrite' ? undefined : e.target.value as MappingRule['onConflict'] })}>
-            <option value="overwrite">เขียนทับ</option>
-            <option value="keep">เก็บค่าเดิม</option>
-            <option value="fail">หยุดและแจ้งข้อผิดพลาด</option>
+            <option value="overwrite">{tr('เขียนทับ', 'Overwrite')}</option>
+            <option value="keep">{tr('เก็บค่าเดิม', 'Keep the existing value')}</option>
+            <option value="fail">{tr('หยุดและแจ้งข้อผิดพลาด', 'Stop and report an error')}</option>
           </select>
         </label>
       )}
-      {!disabled && <button type="button" className="link" onClick={onRemove}>ลบกฎ</button>}
+      {!disabled && <button type="button" className="link" onClick={onRemove}>{tr('ลบกฎ', 'Delete rule')}</button>}
     </fieldset>
   );
 }
@@ -139,12 +142,13 @@ function Rule({ n, rule, sources, dictionary, disabled, input, onPatch, onRemove
 export function ProjectionPicker({ projection, sources, disabled, onChange }: {
   projection: string[]; sources: Source[]; disabled: boolean; onChange: (p: string[]) => void;
 }) {
+  const tr = useT();
   const candidates = sources.filter((s) => s.via === 'mapping' || s.via === 'screen');
   const all = [...new Set([...candidates.map((s) => s.path), ...projection])];
   return (
     <div className="mapping">
-      <h5>ฟิลด์สำหรับค้นหาและรายงาน</h5>
-      {all.length === 0 && <p className="muted">บันทึก Workflow ที่มีหน้าจอหรือ Mapping ก่อน แล้วเลือกฟิลด์ได้ที่นี่</p>}
+      <h5>{tr('ฟิลด์สำหรับค้นหาและรายงาน', 'Fields for search and reports')}</h5>
+      {all.length === 0 && <p className="muted">{tr('บันทึก Workflow ที่มีหน้าจอหรือ Mapping ก่อน แล้วเลือกฟิลด์ได้ที่นี่', 'Save a workflow that has screens or mappings first, then pick fields here')}</p>}
       {all.map((p) => (
         <label key={p} className="check">
           <input type="checkbox" disabled={disabled} checked={projection.includes(p)}
