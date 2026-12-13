@@ -70,6 +70,15 @@ try {
   await inspector.getByLabel('สิทธิ์ team_d').selectOption('read');
   step('data from an earlier step added read-only');
 
+  // Screen template (FR-UI-10): copy the survey screen's own fields to this step.
+  await palette.getByLabel('แบบหน้าจอ').selectOption('scr_b_survey');
+  await palette.getByRole('button', { name: '+ ใส่ช่องจากแบบนี้' }).click();
+  await page.locator('.bar', { hasText: 'ใส่ช่องจากแบบหน้าจอแล้ว' }).waitFor();
+  const frameNow = page.locator('.frame');
+  assert(await frameNow.getByText('ระยะจากจุดเชื่อม (ม.)').count() === 1, 'template fields are on the screen');
+  assert(await frameNow.locator('[data-path="d_check.distance_m"]').count() === 1, 'template fields moved to this step');
+  step('fields copied from a screen template (scr_b_survey) to this step');
+
   await page.getByRole('button', { name: /^บันทึก/ }).click();
   await page.locator('.bar', { hasText: 'บันทึกแล้ว' }).waitFor();
   await page.getByRole('button', { name: 'ตรวจความถูกต้อง' }).click();

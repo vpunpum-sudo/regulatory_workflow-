@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { moveField, newField, ownFieldsOf, rebuildSchema, renameField, schemaForComponent, type ScreenBody } from '../../src/ui/designer.js';
+import { fromTemplate, moveField, newField, ownFieldsOf, rebuildSchema, renameField, schemaForComponent, type ScreenBody } from '../../src/ui/designer.js';
 import { validateScreen, schemaAt } from '../../src/ui/screen.js';
 import { ComponentRegistry, coreComponents } from '../../src/ui/registry.js';
 
@@ -83,4 +83,22 @@ test('ownFieldsOf lists only the screen node\'s own fields with their schema', (
   const own = ownFieldsOf('scr', b);
   assert.equal(own.length, 1);
   assert.deepEqual(own[0]!.schema, schemaForComponent('core.date'));
+});
+
+test('a screen template copies the source step\'s own fields to this step, with conditions and access moved', async () => {
+  const { designScreen } = await import('./fixtures.js');
+  const target: ScreenBody = { nodeId: 'x_design', dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_x'] }] };
+  const first = fromTemplate(target, designScreen, ['team_x']);
+  assert.deepEqual(first.added, ['x_design.route_length_m', 'x_design.cable_type', 'x_design.needs_permit', 'x_design.permit_no', 'x_design.notes']);
+  assert.deepEqual(first.skipped, []);
+  const permit = first.body.fields.find((f) => f.path === 'x_design.permit_no')!;
+  assert.deepEqual(permit.visibleWhen, { '==': [{ var: 'x_design.needs_permit' }, true] });
+  assert.deepEqual(permit.access, { team_x: 'edit' });
+  assert.ok(!first.body.fields.some((f) => f.path.startsWith('a_request.')), 'fields of earlier steps are not copied');
+  const b = withSchema(first.body);
+  assert.doesNotThrow(() => validateScreen({ ...b, key: 'scr_x', version: 1 }, registry));
+  // As a section: applying it again adds nothing and names what was skipped.
+  const again = fromTemplate(b, designScreen, ['team_x']);
+  assert.deepEqual(again.added, []);
+  assert.equal(again.skipped.length, 5);
 });
