@@ -11,6 +11,9 @@ export interface ShapeData extends Record<string, unknown> {
   /** Items waiting at this step (tracking view), and how many of them are late. */
   count?: number;
   late?: number;
+  /** How long this item spent at the step (tracking view), already formatted; `slow` marks the slowest. */
+  time?: string;
+  slow?: boolean;
 }
 export interface LaneData extends Record<string, unknown> { name: string; empty?: boolean }
 
@@ -40,6 +43,7 @@ function ShapeNode({ data }: NodeProps) {
         {d.sub && <span className="sl-sub">{d.sub}</span>}
       </div>
       {d.count !== undefined && d.count > 0 && <span className={`sl-count${d.late ? ' late' : ''}`} title={d.late ? `${d.count} (${d.late} late)` : String(d.count)}>{d.count}</span>}
+      {d.time && <span className={`sl-time${d.slow ? ' slow' : ''}`}>⏱ {d.time}</span>}
       {d.state === 'done' && <span className="sl-check" aria-hidden="true">✓</span>}
       <Handles />
     </div>

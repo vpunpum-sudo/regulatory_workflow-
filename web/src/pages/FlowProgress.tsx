@@ -23,7 +23,10 @@ export interface FlowView {
 /** Optional per-step numbers (the workflow overview): items waiting, and how many are late. */
 export type StepCounts = Map<string, { count: number; late: number }>;
 
-export function FlowProgress({ flow, counts, height = 420, onStep, picked }: { flow: Pick<FlowView, 'nodes' | 'edges'> & Partial<FlowView>; counts?: StepCounts; height?: number; onStep?: (nodeId: string) => void; picked?: string | null }) {
+/** Optional per-step time spent by one item, already formatted; `slow` is the slowest step. */
+export type StepTimes = Map<string, { text: string; slow?: boolean }>;
+
+export function FlowProgress({ flow, counts, times, height = 420, onStep, picked }: { flow: Pick<FlowView, 'nodes' | 'edges'> & Partial<FlowView>; counts?: StepCounts; times?: StepTimes; height?: number; onStep?: (nodeId: string) => void; picked?: string | null }) {
   const tr = useT();
   const nodes = flow.nodes as unknown as WorkflowNode[];
   const edges = flow.edges as unknown as WorkflowEdge[];
@@ -43,12 +46,13 @@ export function FlowProgress({ flow, counts, height = 420, onStep, picked }: { f
       const p = layout.nodes.get(n.id)!;
       const state = active.has(n.id) ? 'current' : done.has(n.id) ? 'done' : undefined;
       const c = counts?.get(n.id);
-      const data: ShapeData = { ...shapeData(n, edges, answers, new Map(), tr), ...(state ? { state } : {}), ...(c ? { count: c.count, late: c.late } : {}) };
+      const tm = times?.get(n.id);
+      const data: ShapeData = { ...shapeData(n, edges, answers, new Map(), tr), ...(state ? { state } : {}), ...(c ? { count: c.count, late: c.late } : {}), ...(tm ? { time: tm.text, slow: tm.slow } : {}) };
       return { id: n.id, type: 'shape', position: { x: p.x, y: p.y }, width: p.w, height: p.h, data, draggable: false,
         className: `sl-node${state === 'current' ? ' sl-current' : ''}${picked === n.id ? ' selected' : ''}` };
     });
     return [...bg, ...shapes];
-  }, [layout, flow.active, flow.done, counts, picked, tr('th', 'en')]);
+  }, [layout, flow.active, flow.done, counts, times, picked, tr('th', 'en')]);
 
   const rfEdges = useMemo(() => edges.map((e) => {
     const a = layout.nodes.get(e.from);

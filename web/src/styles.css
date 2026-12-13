@@ -208,6 +208,15 @@ button.link-plain { background: none; border: none; padding: 0; color: inherit; 
 .sl-check { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%; background: #2e9d5b; color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
 .sl-count { position: absolute; top: -9px; right: -9px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: #1f5fbf; color: #fff; font-size: 12px; font-weight: 700; line-height: 22px; text-align: center; }
 .sl-count.late { background: #d9363e; }
+.sl-time { position: absolute; left: 50%; bottom: -11px; transform: translateX(-50%); white-space: nowrap; padding: 0 7px; border-radius: 999px; background: #fff; border: 1px solid #9aa7ad; color: #2b3a40; font-size: 11px; line-height: 17px; }
+.sl-time.slow { background: #fff1f0; border-color: #d9363e; color: #a3202a; font-weight: 700; }
+.status-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.status-tabs button.active { border-color: #1f5fbf; background: #e6efff; font-weight: 600; }
+.status-tabs input { min-width: 220px; }
+.time-summary { display: flex; gap: 18px; flex-wrap: wrap; margin: 8px 0; }
+.time-summary > div { padding: 6px 12px; border: 1px solid var(--line, #d5dde0); border-radius: 8px; }
+.time-summary b { display: block; font-size: 18px; }
+tr.slowest td { background: rgba(217, 54, 62, 0.08); }
 .react-flow__edge.sl-taken .react-flow__edge-path { stroke: #2e9d5b; stroke-width: 3; }
 .flow-legend .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; margin-right: 6px; border: 1px solid; }
 .flow-legend .chip.done { background: #d4efdc; border-color: #7cc596; color: #1d5b36; }
