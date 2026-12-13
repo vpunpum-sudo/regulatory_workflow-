@@ -269,6 +269,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), config: body?.config,
       rowVersion: typeof body?.rowVersion === 'number' ? body.rowVersion : undefined,
     }));
+    route('POST', '/api/integration/connectors/import-openapi', async ({ p, body }) => integ.draftFromOpenApi(p, body?.spec));
     route('POST', '/api/integration/connectors/:key/test', async ({ p, params, body }) => {
       const input = body?.input ?? {};
       if (typeof input !== 'object' || Array.isArray(input)) throw new ValidationError('body.input must be an object');
