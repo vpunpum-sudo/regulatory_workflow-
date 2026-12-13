@@ -4,7 +4,10 @@ import type { Principal } from '../iam/directory.js';
 import { Policy, decide, type Action } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected, type TaskScreenService } from '../ui/task-screens.js';
+import { getPath } from '../ui/screen.js';
 import type { ScreenProjection } from '../ui/types.js';
+
+const MAX_DRAFT_BYTES = 256 * 1024;
 
 /**
  * Task inbox (FR-TASK): my tasks, team queue, claim / release, delegate within the team,
@@ -116,6 +119,7 @@ export class TaskInbox {
   async release(p: Principal, taskId: string): Promise<void> {
     await this.authorize(p, 'task.claim', taskId);
     await this.db.query('DELETE FROM work.claims WHERE task_id = $1 AND user_id = $2', [taskId, p.userId]);
+    await this.db.query('DELETE FROM work.task_drafts WHERE task_id = $1 AND user_id = $2', [taskId, p.userId]);
     await this.audit(p, 'task.release', taskId, {});
   }
 
@@ -133,6 +137,7 @@ export class TaskInbox {
     if (!target.rowCount) throw new ValidationError(`${toUsername} is not an active task worker of ${t.team_key}`);
     await this.db.query('UPDATE work.claims SET user_id = $2, delegated_by = $3, claimed_at = now() WHERE task_id = $1 AND user_id = $3',
       [taskId, target.rows[0]!.id, p.userId]);
+    await this.db.query('DELETE FROM work.task_drafts WHERE task_id = $1', [taskId]);
     await this.audit(p, 'task.delegate', taskId, { to: toUsername });
   }
 
@@ -146,6 +151,7 @@ export class TaskInbox {
       if (!team.rowCount) throw new ValidationError(`unknown team "${toTeam}"`);
       if (!team.rows[0]!.active) throw new ValidationError(`team "${toTeam}" is deactivated`);
       await tx.query('DELETE FROM work.claims WHERE task_id = $1', [taskId]);
+      await tx.query('DELETE FROM work.task_drafts WHERE task_id = $1', [taskId]);
       await tx.query(
         `INSERT INTO work.routing (task_id, team_key, routed_by, reason) VALUES ($1, $2, $3, $4)
          ON CONFLICT (task_id) DO UPDATE SET team_key = EXCLUDED.team_key, routed_by = EXCLUDED.routed_by, reason = EXCLUDED.reason, routed_at = now()`,
@@ -169,10 +175,40 @@ export class TaskInbox {
     return rows;
   }
 
-  /** The task's screen as this user may see it. */
+  /** The task's screen as this user may see it; the claimant's own draft is laid over the values. */
   async open(p: Principal, taskId: string): Promise<ScreenProjection> {
     const t = await this.authorize(p, 'task.read', taskId);
-    return this.screens.open(taskId, t.team_key!);
+    const projection = await this.screens.open(taskId, t.team_key!);
+    if (t.claimed_by !== p.userId) return projection;
+    const d = await this.db.query<{ data: Record<string, unknown>; updated_at: Date }>(
+      'SELECT data, updated_at FROM work.task_drafts WHERE task_id = $1 AND user_id = $2', [taskId, p.userId]);
+    if (!d.rows[0]) return projection;
+    for (const f of projection.fields) {
+      if (f.mode !== 'edit' || f.hidden) continue;
+      const v = getPath(d.rows[0].data, f.path);
+      if (v !== undefined) f.value = v;
+    }
+    projection.draft = { savedAt: d.rows[0].updated_at.toISOString() };
+    return projection;
+  }
+
+  /** Keep what the claimant has typed so far, without validating completeness or forwarding. */
+  async saveDraft(p: Principal, taskId: string, payload: Record<string, unknown>): Promise<{ savedAt: string }> {
+    const t = await this.authorize(p, 'task.complete', taskId);
+    if (t.claimed_by !== p.userId) throw new ConflictError('claim the task before saving a draft');
+    if (JSON.stringify(payload).length > MAX_DRAFT_BYTES) throw new ValidationError('draft is too large');
+    await this.screens.checkDraft(taskId, t.team_key!, payload);
+    const r = await this.db.query<{ updated_at: Date }>(
+      `INSERT INTO work.task_drafts (task_id, user_id, data) VALUES ($1, $2, $3)
+       ON CONFLICT (task_id) DO UPDATE SET user_id = EXCLUDED.user_id, data = EXCLUDED.data, updated_at = now() RETURNING updated_at`,
+      [taskId, p.userId, JSON.stringify(payload)],
+    );
+    return { savedAt: r.rows[0]!.updated_at.toISOString() };
+  }
+
+  async discardDraft(p: Principal, taskId: string): Promise<void> {
+    await this.authorize(p, 'task.complete', taskId);
+    await this.db.query('DELETE FROM work.task_drafts WHERE task_id = $1 AND user_id = $2', [taskId, p.userId]);
   }
 
   /** The screen of a task the user has claimed and may complete (for uploads before submitting). */
@@ -207,6 +243,7 @@ export class TaskInbox {
       }
       throw err;
     }
+    await this.db.query('DELETE FROM work.task_drafts WHERE task_id = $1', [taskId]);
     await this.audit(p, 'task.complete', taskId, {});
     return task;
   }

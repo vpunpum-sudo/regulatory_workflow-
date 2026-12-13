@@ -160,3 +160,26 @@ test('bad input is rejected with 422, not 500', async () => {
   assert.equal((await call('alice', 'POST', '/api/workflows/nope/instances', {})).status, 404);
   assert.equal((await call('alice', 'POST', '/api/workflows/engineering/instances', { input: [1] })).status, 422);
 });
+
+test('drafts: saved with relaxed validation, reopened for the claimant only, cleared on submit', async () => {
+  const started = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {} });
+  const [t] = (await call('alice', 'GET', '/api/tasks')).body.filter((x: any) => x.instanceId === started.body.instanceId);
+  const url = `/api/tasks/${t.taskId}/draft`;
+  const partial = { a_request: { customer: { name: 'ร่าง' } } };
+  assert.equal((await call('alice', 'PUT', url, { data: 'x' })).status, 422);
+  assert.equal((await call('bob', 'PUT', url, { data: partial })).status, 403, 'not their task');
+  assert.equal((await call('alice', 'PUT', url, { data: { a_request: { nope: 1 } } })).status, 422, 'unknown fields are still refused');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/complete`, { data: partial })).status, 422, 'submit still validates fully');
+  const saved = await call('alice', 'PUT', url, { data: partial });
+  assert.equal(saved.status, 200, 'an incomplete form can be kept as a draft');
+  const screen = (await call('alice', 'GET', `/api/tasks/${t.taskId}/screen`)).body;
+  assert.equal(screen.fields.find((f: any) => f.path === 'a_request.customer.name').value, 'ร่าง');
+  assert.ok(screen.draft.savedAt);
+  assert.equal((await call('alice', 'PUT', url, { data: { a_request: { customer: { name: 'ร่าง 2' } } } })).status, 200, 'one draft per task, replaced');
+  assert.equal((await db.query('SELECT 1 FROM work.task_drafts WHERE task_id = $1', [t.taskId])).rowCount, 1);
+  assert.equal((await call('alice', 'DELETE', url)).status, 200);
+  assert.equal((await call('alice', 'GET', `/api/tasks/${t.taskId}/screen`)).body.draft, undefined, 'discarded');
+  await call('alice', 'PUT', url, { data: partial });
+  assert.equal((await call('alice', 'POST', `/api/tasks/${t.taskId}/complete`, { data: { a_request: sampleRequest } })).status, 200);
+  assert.equal((await db.query('SELECT 1 FROM work.task_drafts WHERE task_id = $1', [t.taskId])).rowCount, 0, 'cleared on submit');
+});

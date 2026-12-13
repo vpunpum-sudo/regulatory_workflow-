@@ -57,6 +57,18 @@ export class TaskScreenService {
     return this.backend.completeTask(taskId, actor, result.output);
   }
 
+  /**
+   * A draft is saved with relaxed validation: required fields and value rules are not checked, but
+   * the user still may not write fields their team cannot edit, or fields the screen does not have.
+   */
+  async checkDraft(taskId: string, role: string, payload: Record<string, unknown>): Promise<void> {
+    const { screen, data, task } = await this.context(taskId, role);
+    if (task.status !== 'open') throw new ConflictError(`task ${taskId} is ${task.status}`);
+    const result = applySubmission(screen, role, data, payload);
+    const errors = result.errors.filter((e) => e.code === 'forbidden' || e.code === 'unknown_field');
+    if (errors.length) throw new SubmissionRejected(errors);
+  }
+
   private async context(taskId: string, role: string) {
     const task = await this.backend.getTask(taskId);
     const inst = await this.backend.getInstance(task.instanceId);
