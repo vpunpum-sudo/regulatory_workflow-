@@ -202,8 +202,9 @@ export const coreComponents: ComponentManifest[] = [
   core({ key: 'core.checkbox', version: '1.0.0', name: { th: 'ช่องทำเครื่องหมาย', en: 'Checkbox' }, category: 'basic', binds: ['boolean'],
     configSchema: { type: 'object', additionalProperties: false },
     examples: { config: {}, valid: [true, false], invalid: ['true', 1] } }),
-  core({ key: 'doc.file', version: '1.0.0', name: { th: 'แนบไฟล์', en: 'File upload' }, category: 'document', binds: ['array'],
-    configSchema: { type: 'object', properties: { accept: { type: 'array', items: { type: 'string' } }, maxSizeMb: { type: 'number' } }, additionalProperties: false },
+  // 1.1.0: versions (upload a new version of a file; earlier versions stay readable).
+  core({ key: 'doc.file', version: '1.1.0', name: { th: 'แนบไฟล์', en: 'File upload' }, category: 'document', binds: ['array'],
+    configSchema: { type: 'object', properties: { accept: { type: 'array', items: { type: 'string' } }, maxSizeMb: { type: 'number' }, versions: { type: 'boolean' } }, additionalProperties: false },
     validation: { rules: ['file.type', 'file.size', 'file.owner'] },
     permissions: { requires: ['field.read', 'field.write', 'file.upload', 'file.read'], dataClassMax: 'confidential' },
     errors: [

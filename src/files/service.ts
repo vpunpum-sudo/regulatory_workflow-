@@ -17,7 +17,7 @@ import type { ObjectStore } from './s3.js';
  *   task and field. File type is checked from the bytes, not the name or the browser's claim.
  */
 
-export interface FileMeta { id: string; name: string; contentType: string; size: number; fieldPath: string; uploadedAt: Date }
+export interface FileMeta { id: string; name: string; contentType: string; size: number; fieldPath: string; uploadedAt: Date; version: number; replacesId: string | null }
 
 export interface FileContent { meta: FileMeta; bytes: Buffer }
 
@@ -40,7 +40,10 @@ export function cleanName(name: string): string {
 }
 
 type Row = Record<string, any>;
-const toMeta = (r: Row): FileMeta => ({ id: r.id, name: r.name, contentType: r.content_type, size: r.size_bytes, fieldPath: r.field_path, uploadedAt: r.uploaded_at });
+const toMeta = (r: Row): FileMeta => ({
+  id: r.id, name: r.name, contentType: r.content_type, size: r.size_bytes, fieldPath: r.field_path, uploadedAt: r.uploaded_at,
+  version: r.version_no ?? 1, replacesId: r.replaces_id ?? null,
+});
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function fileFields(projection: ScreenProjection) {
@@ -51,10 +54,27 @@ const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is s
 export class FileService {
   constructor(private readonly db: Db, private readonly store: ObjectStore, private readonly inbox: TaskInbox) {}
 
-  async upload(p: Principal, taskId: string, fieldPath: string, name: string, bytes: Buffer): Promise<FileMeta> {
+  /**
+   * `replaces`: upload a new version of a file in this field (config.versions). The earlier file is
+   * kept and linked; the field value then holds the new id in its place.
+   */
+  async upload(p: Principal, taskId: string, fieldPath: string, name: string, bytes: Buffer, replaces?: string): Promise<FileMeta> {
     const { projection, instanceId } = await this.inbox.openClaimed(p, taskId);
     const field = fileFields(projection).find((f) => f.path === fieldPath);
     if (!field || field.mode !== 'edit') throw new ForbiddenError(`field ${fieldPath} does not take files on this screen`);
+    let previous: { id: string; version: number } | null = null;
+    if (replaces) {
+      if (field.config.versions !== true) throw new ValidationError(`field ${fieldPath} does not keep file versions`);
+      if (!UUID.test(replaces)) throw new NotFoundError('file not found');
+      // Only the current file: one in the field now, or one this user just uploaded to it here.
+      const { rows } = await this.db.query(
+        `SELECT id, version_no FROM files.objects WHERE id = $1 AND instance_id = $2 AND field_path = $3
+            AND (id = ANY($4) OR (task_id = $5 AND uploaded_by = $6))
+            AND NOT EXISTS (SELECT 1 FROM files.objects n WHERE n.replaces_id = files.objects.id AND n.attached_at IS NOT NULL)`,
+        [replaces, instanceId, fieldPath, idsOf(field.value), taskId, p.userId]);
+      if (!rows[0]) throw new ValidationError('a new version must replace a current file of this field');
+      previous = { id: rows[0].id, version: rows[0].version_no };
+    }
     if (!bytes.length) throw new ValidationError('empty file');
     const maxMb = typeof field.config.maxSizeMb === 'number' ? field.config.maxSizeMb : DEFAULT_MAX_MB;
     if (bytes.length > maxMb * 1024 * 1024) throw new ValidationError(`file is larger than ${maxMb} MB`);
@@ -65,11 +85,12 @@ export class FileService {
     const key = `${instanceId}/${id}`;
     await this.store.put(key, bytes, type);
     const { rows } = await this.db.query(
-      `INSERT INTO files.objects (id, instance_id, task_id, field_path, name, content_type, size_bytes, sha256, storage_key, uploaded_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-      [id, instanceId, taskId, fieldPath, cleanName(name), type, bytes.length, createHash('sha256').update(bytes).digest('hex'), key, p.userId],
+      `INSERT INTO files.objects (id, instance_id, task_id, field_path, name, content_type, size_bytes, sha256, storage_key, uploaded_by, replaces_id, version_no)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+      [id, instanceId, taskId, fieldPath, cleanName(name), type, bytes.length, createHash('sha256').update(bytes).digest('hex'), key, p.userId,
+        previous?.id ?? null, previous ? previous.version + 1 : 1],
     );
-    await this.audit(p, 'file.upload', id, { taskId, fieldPath, size: bytes.length, type });
+    await this.audit(p, 'file.upload', id, { taskId, fieldPath, size: bytes.length, type, ...(previous ? { replaces: previous.id, version: previous.version + 1 } : {}) });
     return toMeta(rows[0]);
   }
 
@@ -163,6 +184,16 @@ export class FileService {
     if (claimedBy === p.userId) {
       const editable = fileFields(projection).filter((f) => f.mode === 'edit').map((f) => f.path);
       const { rows } = await this.db.query('SELECT id FROM files.objects WHERE task_id = $1 AND uploaded_by = $2 AND field_path = ANY($3)', [taskId, p.userId, editable]);
+      for (const r of rows) ids.add(r.id);
+    }
+    // Earlier versions of a file the user sees, in fields that keep versions.
+    const versioned = fileFields(projection).filter((f) => f.config.versions === true).map((f) => f.path);
+    if (versioned.length && ids.size) {
+      const { rows } = await this.db.query(
+        `WITH RECURSIVE chain AS (
+           SELECT id, replaces_id FROM files.objects WHERE id = ANY($1) AND field_path = ANY($2)
+           UNION SELECT o.id, o.replaces_id FROM files.objects o JOIN chain c ON o.id = c.replaces_id
+         ) SELECT id FROM chain`, [[...ids], versioned]);
       for (const r of rows) ids.add(r.id);
     }
     return ids;

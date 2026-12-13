@@ -91,6 +91,22 @@ before(async () => {
   };
   const wf = await artifacts.create(dana, 'workflow', 'docs_flow', 'docs', 'platform', { graph, screens: { a_req: 'scr_req', b_rev: 'scr_rev' } } as never);
   await artifacts.review(erin, await artifacts.submit(dana, wf.id, 'v1'), 'approve');
+  // Document versioning: the same flow with a field that keeps versions.
+  const vSchema = { type: 'object', properties: { v_req: { type: 'object', properties: { docs: { type: 'array', items: { type: 'string' } } } } } };
+  const vDocs = (access: Record<string, 'edit' | 'read'>) => ({ path: 'v_req.docs', component: 'doc.file', label: { th: 'แบบแปลน' }, config: { versions: true }, access, layout: { desktop: { span: 12 } } });
+  for (const [key, body] of [
+    ['scr_vreq', { nodeId: 'v_req', dataSchema: vSchema, fields: [vDocs({ team_a: 'edit' })], actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }] }],
+    ['scr_vrev', { nodeId: 'v_rev', dataSchema: vSchema, fields: [vDocs({ team_b: 'read' })], actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_b'] }] }],
+  ] as const) {
+    const v = await artifacts.create(dana, 'screen', key, key, 'platform', body as unknown as ScreenBody);
+    await artifacts.review(erin, await artifacts.submit(dana, v.id, key), 'approve');
+  }
+  const vGraph = {
+    nodes: [{ id: 'start', type: 'start' }, { id: 'v_req', type: 'task', assignee: 'team_a' }, { id: 'v_rev', type: 'task', assignee: 'team_b' }, { id: 'end', type: 'end' }],
+    edges: [{ id: 'e1', from: 'start', to: 'v_req' }, { id: 'e2', from: 'v_req', to: 'v_rev' }, { id: 'e3', from: 'v_rev', to: 'end' }],
+  };
+  const vwf = await artifacts.create(dana, 'workflow', 'versions_flow', 'versions', 'platform', { graph: vGraph, screens: { v_req: 'scr_vreq', v_rev: 'scr_vrev' } } as never);
+  await artifacts.review(erin, await artifacts.submit(dana, vwf.id, 'v1'), 'approve');
   const inbox = new TaskInbox(db, backend, new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id)));
   server = createApi({
     db, backend, inbox, files: new FileService(db, store, inbox),
@@ -208,6 +224,37 @@ test('AT-35: annotations are a layer beside the file; the file keeps its hash', 
   assert.equal((await call('carol', 'GET', url)).status, 403);
   const audit = (await db.query(`SELECT count(*)::int AS n FROM audit.log WHERE action = 'file.annotate' AND resource_id = $1`, [pdf.id])).rows[0].n;
   assert.equal(audit, 2);
+});
+
+test('document versions: a new upload replaces a current file, earlier versions stay readable', async () => {
+  const up = (user: string, taskId: string, field: string, bytes: Buffer, replaces?: string) =>
+    call(user, 'POST', `/api/tasks/${taskId}/files?field=${encodeURIComponent(field)}&name=plan.pdf${replaces ? `&replaces=${replaces}` : ''}`, bytes);
+  // A field without config.versions does not take a new version.
+  await call('alice', 'POST', '/api/workflows/docs_flow/instances', { input: {} });
+  const plain = (await call('alice', 'GET', '/api/tasks?view=team')).body.find((t: any) => t.nodeId === 'a_req');
+  await call('alice', 'POST', `/api/tasks/${plain.taskId}/claim`);
+  const p1 = (await up('alice', plain.taskId, 'a_req.docs', PDF)).body;
+  assert.equal((await up('alice', plain.taskId, 'a_req.docs', PDF, p1.id)).status, 422);
+
+  await call('alice', 'POST', '/api/workflows/versions_flow/instances', { input: {} });
+  const a = (await call('alice', 'GET', '/api/tasks?view=team')).body.find((t: any) => t.nodeId === 'v_req');
+  await call('alice', 'POST', `/api/tasks/${a.taskId}/claim`);
+  const v1 = (await up('alice', a.taskId, 'v_req.docs', PDF)).body;
+  assert.deepEqual([v1.version, v1.replacesId], [1, null]);
+  const v2 = await up('alice', a.taskId, 'v_req.docs', PNG, v1.id);
+  assert.equal(v2.status, 200, JSON.stringify(v2.body));
+  assert.deepEqual([v2.body.version, v2.body.replacesId], [2, v1.id]);
+  assert.equal((await up('alice', a.taskId, 'v_req.docs', PDF, '00000000-0000-4000-8000-000000000000')).status, 422, 'only a current file of this field');
+  assert.equal((await call('alice', 'POST', `/api/tasks/${a.taskId}/complete`, { data: { v_req: { docs: [v2.body.id] } } })).status, 200);
+
+  // Team B sees version 2 in the field and may open version 1 through it; nothing else.
+  const b = (await call('bob', 'GET', '/api/tasks?view=team')).body.find((t: any) => t.nodeId === 'v_rev');
+  const listed = (await call('bob', 'GET', `/api/tasks/${b.taskId}/files`)).body;
+  assert.deepEqual(listed.map((f: any) => f.version).sort(), [1, 2]);
+  assert.equal((await call('bob', 'GET', `/api/tasks/${b.taskId}/files/${v1.id}`)).status, 200);
+  assert.equal((await call('bob', 'GET', `/api/tasks/${b.taskId}/files/${p1.id}`)).status, 404, 'files of other instances stay out of reach');
+  const audit = (await db.query(`SELECT data FROM audit.log WHERE action = 'file.upload' AND resource_id = $1`, [v2.body.id])).rows[0].data;
+  assert.deepEqual([audit.replaces, audit.version], [v1.id, 2]);
 });
 
 test('S3Store round trip against the Dev/Test object store (SeaweedFS)', async () => {

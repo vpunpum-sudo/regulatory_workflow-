@@ -26,6 +26,8 @@ export const screenCss = `
 .wf-bar-track { background: rgba(127,127,127,.15); border-radius: 4px; height: 14px; overflow: hidden; }
 .wf-bar-fill { display: block; height: 100%; background: #2f6fde; border-radius: 4px; }
 .wf-bar-value { font-variant-numeric: tabular-nums; }
+.wf-new-version { cursor: pointer; margin-left: 6px; }
+.wf-versions { margin: 2px 0 4px; font-size: 14px; }
 .wf-table-search { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
 .wf-table-search input { flex: 1; max-width: 320px; }
 .wf-cell label { font-size: 14px; color: #333; }
@@ -70,10 +72,11 @@ export const screenCss = `
 type Field = ScreenProjection['fields'][number];
 
 /** Attachments for doc.file fields, supplied by the page that shows a task (none in previews). */
-export interface FileMeta { id: string; name: string; contentType: string; size: number; fieldPath: string }
+export interface FileMeta { id: string; name: string; contentType: string; size: number; fieldPath: string; version?: number; replacesId?: string | null }
 export interface FileApi {
   list(): Promise<FileMeta[]>;
-  upload(fieldPath: string, file: File): Promise<FileMeta>;
+  /** `replaces`: upload a new version of that file (doc.file with config.versions). */
+  upload(fieldPath: string, file: File, replaces?: string): Promise<FileMeta>;
   /** Object URL of the file's bytes, for the viewer. */
   open(id: string): Promise<string>;
   /** A richer viewer (e.g. with annotations, AT-35); without it the plain viewer is used. */
@@ -123,6 +126,23 @@ function FileControl({ f }: { f: Field }) {
       }
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
+  const replace = async (old: string, list: FileList | null) => {
+    const file = list?.[0];
+    if (!file) return;
+    setBusy(true); setError(null);
+    try {
+      const m = await files.upload(f.path, file, old);
+      setMeta((x) => ({ ...x, [m.id]: m }));
+      setIds((x) => x.map((y) => (y === old ? m.id : y)));
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  // Earlier versions of a file, newest first (the list holds them when the field keeps versions).
+  const olderThan = (m: FileMeta) => {
+    const out: FileMeta[] = [];
+    for (let cur = m.replacesId ? meta[m.replacesId] : undefined; cur && out.length < 50; cur = cur.replacesId ? meta[cur.replacesId] : undefined) out.push(cur);
+    return out;
+  };
+  const versions = f.config.versions === true;
   const view = async (m: FileMeta) => {
     try { setViewing({ file: m, url: await files.open(m.id) }); } catch (e) { setError((e as Error).message); }
   };
@@ -136,6 +156,20 @@ function FileControl({ f }: { f: Field }) {
             <li key={x}>
               {m ? <button type="button" className="wf-link" onClick={() => view(m)}>{m.name}</button> : <span className="na">ไฟล์ที่ไม่มีสิทธิ์ดู</span>}
               {m && <span className="na"> · {kb(m.size)}</span>}
+              {m && versions && <span className="na"> · ฉบับที่ {m.version ?? 1}</span>}
+              {m && versions && f.mode === 'edit' && (
+                <label className="wf-link wf-new-version">อัปโหลดฉบับใหม่
+                  <input type="file" accept={accept} hidden aria-label={`อัปโหลดฉบับใหม่ของ ${m.name}`} disabled={busy}
+                    onChange={(e) => { void replace(x, e.target.files); e.target.value = ''; }} />
+                </label>
+              )}
+              {m && versions && olderThan(m).length > 0 && (
+                <details className="wf-versions"><summary>ฉบับก่อนหน้า ({olderThan(m).length})</summary>
+                  <ul>{olderThan(m).map((o) => (
+                    <li key={o.id}><button type="button" className="wf-link" onClick={() => view(o)}>ฉบับที่ {o.version ?? 1}: {o.name}</button><span className="na"> · {kb(o.size)}</span></li>
+                  ))}</ul>
+                </details>
+              )}
               {f.mode === 'edit' && <button type="button" className="wf-link" aria-label={`เอาออก ${m?.name ?? ''}`} onClick={() => setIds((y) => y.filter((z) => z !== x))}>เอาออก</button>}
             </li>
           );

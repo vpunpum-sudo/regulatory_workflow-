@@ -216,7 +216,7 @@ export function createApi(deps: ApiDeps): ApiServer {
     const files = deps.files;
     // Upload: raw bytes in the body, ?field=<doc.file path>&name=<file name>.
     route('POST', '/api/tasks/:id/files', async ({ p, params, body, query }) =>
-      files.upload(p, params.id!, query.get('field') ?? '', query.get('name') ?? 'file', body as Buffer), true);
+      files.upload(p, params.id!, query.get('field') ?? '', query.get('name') ?? 'file', body as Buffer, query.get('replaces') ?? undefined), true);
     route('GET', '/api/tasks/:id/files', async ({ p, params }) => files.list(p, params.id!));
     route('GET', '/api/tasks/:id/files/:fileId/annotations', async ({ p, params }) => files.annotations(p, params.id!, params.fileId!));
     route('PUT', '/api/tasks/:id/files/:fileId/annotations', async ({ p, params, body }) =>
