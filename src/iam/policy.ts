@@ -101,7 +101,8 @@ export function decide(p: Principal, action: Action, r: Resource, settings: Poli
     case 'ops.manage':
       // Process Owner: dashboard and exceptions of the workflows their teams own (FR-EXC-04).
       if (!has('process_owner')) return { allow: false, reason: 'needs process_owner or platform_admin' };
-      if (!r.team) return { allow: false, reason: 'workflow has no owner team' };
+      // A workflow with no owner team is operated by the process owners of its org unit.
+      if (!r.team) return r.orgUnit && p.orgUnits.has(r.orgUnit) ? { allow: true, reason: `process_owner of ${r.orgUnit}` } : { allow: false, reason: 'workflow has no owner team' };
       return p.teams.has(r.team) ? { allow: true, reason: `process_owner of ${r.team}` } : { allow: false, reason: `owned by ${r.team}` };
     case 'instance.start':
       return has('task_worker') ? { allow: true, reason: 'task_worker' } : { allow: false, reason: 'needs task_worker' };
