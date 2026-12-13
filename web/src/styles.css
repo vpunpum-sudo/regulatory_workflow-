@@ -212,3 +212,7 @@ button.link-plain { background: none; border: none; padding: 0; color: inherit; 
 .flow-legend .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; margin-right: 6px; border: 1px solid; }
 .flow-legend .chip.done { background: #d4efdc; border-color: #7cc596; color: #1d5b36; }
 .flow-legend .chip.now { background: #cfe2ff; border-color: #1f5fbf; color: #153f80; }
+tr.bottleneck td { background: rgba(217, 54, 62, 0.08); }
+.chip-bn { margin-left: 6px; padding: 0 7px; border-radius: 999px; background: #d9363e; color: #fff; font-size: 11px; }
+.advice { margin: 6px 0 10px; padding-left: 18px; }
+.ops-grid .card.wf-card { grid-column: 1 / -1; }

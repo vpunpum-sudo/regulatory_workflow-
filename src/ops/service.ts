@@ -104,7 +104,7 @@ export class OpsService {
     const keys = s.keys;
     const q = (sql: string, args: unknown[] = []) => this.db.query(sql, [keys, ...args]).then((r) => r.rows);
     const IN = `($1::text[] IS NULL OR d.key = ANY($1))`;
-    const [instances, tasks, incidents, steps, teams, calls] = await Promise.all([
+    const [instances, tasks, incidents, steps, teams, calls, waiting, graphs] = await Promise.all([
       q(`SELECT d.key, i.status, count(*)::int AS n FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id
           WHERE ${IN} GROUP BY 1, 2`),
       q(`SELECT d.key, t.sla_state, count(*)::int AS n FROM work.open_tasks t JOIN rt.instances i ON i.id = t.instance_id
@@ -126,13 +126,25 @@ export class OpsService {
                 count(*) FILTER (WHERE c.error IS NOT NULL OR c.status >= 400)::int AS failed
            FROM integ.call_log c JOIN rt.instances i ON i.id = c.instance_id JOIN rt.definitions d ON d.id = i.definition_id
           WHERE ${IN} AND c.created_at > now() - interval '24 hours' GROUP BY 1 ORDER BY 1`),
+      // Where the running items are waiting now: per step and team, how many, how long, how many late.
+      q(`SELECT d.key, t.node_id, t.team_key AS team, count(*)::int AS n,
+                count(*) FILTER (WHERE t.claimed_by IS NULL)::int AS unclaimed,
+                count(*) FILTER (WHERE t.sla_state = 'warning')::int AS warning,
+                count(*) FILTER (WHERE t.sla_state = 'breached')::int AS breached,
+                round(avg(extract(epoch FROM now() - t.created_at)))::int AS avg_wait_s,
+                round(max(extract(epoch FROM now() - t.created_at)))::int AS max_wait_s,
+                max((SELECT x->>'label' FROM jsonb_array_elements(d.graph->'nodes') x WHERE x->>'id' = t.node_id LIMIT 1)) AS label
+           FROM work.open_tasks t JOIN rt.instances i ON i.id = t.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+          WHERE ${IN} AND i.status = 'running' GROUP BY 1, 2, 3 ORDER BY n DESC, max_wait_s DESC`),
+      // The latest release of each workflow, for the picture.
+      q(`SELECT DISTINCT ON (d.key) d.key, d.graph FROM rt.definitions d WHERE ${IN} ORDER BY d.key, d.version DESC`),
     ]);
     const byKey = new Map<string, Row>();
     const wf = (key: string) => {
       if (!byKey.has(key)) {
         byKey.set(key, {
           key, instances: { running: 0, suspended: 0, completed: 0, cancelled: 0, failed: 0 },
-          openTasks: { ok: 0, warning: 0, breached: 0 }, openIncidents: 0, steps: [],
+          openTasks: { ok: 0, warning: 0, breached: 0 }, openIncidents: 0, steps: [], waiting: [], flow: null,
         });
       }
       return byKey.get(key)!;
@@ -143,6 +155,13 @@ export class OpsService {
     for (const r of tasks) wf(r.key).openTasks[r.sla_state] = r.n;
     for (const r of incidents) wf(r.key).openIncidents = r.n;
     for (const r of steps) wf(r.key).steps.push({ nodeId: r.node_id, completed: r.n, avgSeconds: r.avg_s, maxSeconds: r.max_s });
+    for (const r of waiting) {
+      wf(r.key).waiting.push({
+        nodeId: r.node_id, label: r.label ?? r.node_id, team: r.team, count: r.n, unclaimed: r.unclaimed, warning: r.warning,
+        breached: r.breached, avgWaitSeconds: r.avg_wait_s, maxWaitSeconds: r.max_wait_s,
+      });
+    }
+    for (const r of graphs) wf(r.key).flow = flowOf(r.graph as WorkflowGraph, [], []);
     return {
       workflows: [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key)),
       teams: teams.map((r) => ({ team: r.team, open: r.open, unclaimed: r.unclaimed, breached: r.breached })),
