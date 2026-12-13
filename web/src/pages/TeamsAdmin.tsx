@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLive } from '../live';
 import { api } from '../api';
 import { useT } from '../locale';
 
@@ -36,6 +37,7 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
     } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => void load(), [refresh]);
+  useLive(load);
   const run = async (what: string, fn: () => Promise<unknown>) => {
     try { await fn(); setSaved(what); setError(null); await load(); onChanged?.(); } catch (e) { setError((e as Error).message); setSaved(null); }
   };

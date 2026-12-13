@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLive } from '../live';
 import { api } from '../api';
 import { dateLocale, useLocale, useT } from '../locale';
 
@@ -31,6 +32,7 @@ export function AuditLog() {
     try { setRows(await api<Row[]>('GET', `/api/audit?${q}`)); setError(null); } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => void load(), []);
+  useLive(load);
   const verify = async () => {
     try { setCheck(await api<Check>('GET', '/api/audit/verify')); } catch (e) { setError((e as Error).message); }
   };
