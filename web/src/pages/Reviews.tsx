@@ -99,6 +99,17 @@ function RegressionView({ versionId }: { versionId: string }) {
 
 interface CR { id: string; title: string; source: string; requested_by: string; kind: string; key: string; version: number; version_id: string; created_at: string }
 
+/** Turn a policy denial on publish into a sentence that says what to do (the raw reason stays in the audit log). */
+export function reviewErrorText(message: string, t: (th: string, en: string) => string): string {
+  if (message.includes('needs change_approver')) return t(
+    'บัญชีนี้ยังไม่มีบทบาท "ผู้อนุมัติการเปลี่ยนแปลง" (change_approver): แม้เป็นผู้ดูแลระบบก็ต้องได้รับบทบาทนี้จึงจะเผยแพร่ได้ ให้ผู้ดูแลระบบเพิ่มบทบาทนี้ที่หน้าจัดการสิทธิ์ หรือใช้บัญชีของผู้อนุมัติ',
+    'This account does not hold the Change approver role. Even platform admins need it to publish. Add the role on the Access page, or use an approver account.');
+  if (message.includes('separation of duties')) return t(
+    'ผู้ขอกับผู้อนุมัติต้องเป็นคนละคน: ให้ผู้อนุมัติอีกคนเป็นผู้อนุมัติคำขอนี้ หรือเปิดการอนุมัติด้วยตนเองในหน้าจัดการสิทธิ์',
+    'The requester and the approver must be different people. Ask another approver, or enable self-approval on the Access page.');
+  return message;
+}
+
 export function Reviews() {
   const t = useT();
   const [rows, setRows] = useState<CR[]>([]);
@@ -126,7 +137,7 @@ export function Reviews() {
       const r = await api('POST', `/api/change-requests/${c.id}/review`, { decision, comment });
       setMsg({ text: decision === 'approve' ? `${t('เผยแพร่แล้ว', 'Published')}${r.releaseId ? t(' (สร้าง Release ใหม่)', ' (new release created)') : ''}` : t('ส่งกลับแล้ว', 'Sent back') });
       load();
-    } catch (e) { setMsg({ text: (e as Error).message, error: true }); }
+    } catch (e) { setMsg({ text: reviewErrorText((e as Error).message, t), error: true }); }
   };
 
   return (
@@ -176,7 +187,7 @@ function ComponentReviews() {
       setMsg({ text: decision === 'approve' ? t(`เผยแพร่ ${r.key} ${r.version} แล้ว`, `Published ${r.key} ${r.version}`) : t('ไม่อนุมัติแล้ว', 'Rejected') });
       if (out.regression) setResult({ key: r.key, regression: out.regression });
       load();
-    } catch (e) { setMsg({ text: (e as Error).message, error: true }); }
+    } catch (e) { setMsg({ text: reviewErrorText((e as Error).message, t), error: true }); }
   };
   const pending = rows.filter((r) => r.status === 'in_review');
   if (!pending.length && !result && !msg) return null;
