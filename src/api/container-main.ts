@@ -32,7 +32,7 @@ import { PgExecutionBackend, PgExecutionWorker } from '../runtime/pg-backend.js'
 import { WorkerRunner } from '../runtime/worker-runner.js';
 import { ApiMetrics, startObservability } from '../obs/metrics.js';
 import { composeApi } from './compose.js';
-import { createApi } from './server.js';
+import { createApi, perInstanceLimits } from './server.js';
 
 const need = (name: string) => {
   const v = process.env[name];
@@ -68,7 +68,8 @@ const { deps, components } = composeApi(db, {
   store,
   provider: await providerFromEnv(process.env.AI_PROVIDER ?? 'off'),
   verifier,
-  rateLimit: { perUser: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 600) },
+  // Counters are per process; with several API instances (RATE_LIMIT_INSTANCES) each gets its share of the limit.
+  rateLimit: perInstanceLimits({ perUser: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 600), authFailuresPerIp: 30, openPerIp: 300 }, Number(process.env.RATE_LIMIT_INSTANCES ?? 1)),
 });
 await components.load();
 
