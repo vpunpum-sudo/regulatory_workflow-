@@ -5,6 +5,8 @@ import { Policy, decide, type Action } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected, type TaskScreenService } from '../ui/task-screens.js';
 import { getPath } from '../ui/screen.js';
+import { flowOf } from '../ops/service.js';
+import type { WorkflowGraph } from '../runtime/types.js';
 import type { ScreenProjection } from '../ui/types.js';
 
 const MAX_DRAFT_BYTES = 256 * 1024;
@@ -23,7 +25,11 @@ export interface InboxItem {
   claimedBy: string | null;
   dueAt: Date | null;
   slaState: 'ok' | 'warning' | 'breached';
+  /** When the step reached this team's queue (the work was sent). */
   createdAt: Date;
+  /** When the current holder accepted it, and their username; null while it waits in the queue. */
+  claimedAt: Date | null;
+  claimedByName: string | null;
   /** Key of the workflow definition and the step's label, for display. */
   workflowKey: string;
   label: string | null;
@@ -50,18 +56,21 @@ interface TaskRow {
   due_at: Date | null;
   sla_state: 'ok' | 'warning' | 'breached';
   created_at: Date;
+  claimed_at: Date | null;
+  claimed_by_name: string | null;
   workflow_key: string;
   label: string | null;
 }
 
 const toItem = (r: TaskRow, deleteBlock: DeleteBlock | null): InboxItem => ({
   taskId: r.id, instanceId: r.instance_id, nodeId: r.node_id, team: r.team_key, claimedBy: r.claimed_by,
-  dueAt: r.due_at, slaState: r.sla_state, createdAt: r.created_at, workflowKey: r.workflow_key, label: r.label, deleteBlock,
+  dueAt: r.due_at, slaState: r.sla_state, createdAt: r.created_at, claimedAt: r.claimed_at ?? null, claimedByName: r.claimed_by_name ?? null, workflowKey: r.workflow_key, label: r.label, deleteBlock,
 });
 
-const OPEN = `SELECT o.*, d.key AS workflow_key,
+const OPEN = `SELECT o.*, d.key AS workflow_key, cu.username AS claimed_by_name,
          (SELECT n->>'label' FROM jsonb_array_elements(d.graph->'nodes') n WHERE n->>'id' = o.node_id) AS label
-    FROM work.open_tasks o JOIN rt.instances i ON i.id = o.instance_id JOIN rt.definitions d ON d.id = i.definition_id`;
+    FROM work.open_tasks o JOIN rt.instances i ON i.id = o.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+    LEFT JOIN iam.users cu ON cu.id = o.claimed_by`;
 
 // Overdue first, then by due date, then oldest.
 const ORDER = `ORDER BY (sla_state = 'breached') DESC, (sla_state = 'warning') DESC, due_at NULLS LAST, created_at`;
@@ -124,6 +133,18 @@ export class TaskInbox {
     await this.backend.cancel(t.instance_id, p.username, `deleted by creator: ${why}`);
     await this.db.query('DELETE FROM work.task_drafts WHERE task_id = $1', [taskId]);
     await this.audit(p, 'task.delete', taskId, { instanceId: t.instance_id, node: t.node_id, reason: why });
+  }
+
+  /** Where this work item is in its workflow: the flow drawn for the instance (names and shapes only). */
+  async flow(p: Principal, taskId: string) {
+    const t = await this.authorize(p, 'task.read', taskId);
+    const [inst, history, def] = await Promise.all([
+      this.backend.getInstance(t.instance_id),
+      this.backend.history(t.instance_id),
+      this.db.query<{ graph: WorkflowGraph }>(
+        'SELECT d.graph FROM rt.instances i JOIN rt.definitions d ON d.id = i.definition_id WHERE i.id = $1', [t.instance_id]),
+    ]);
+    return flowOf(def.rows[0]!.graph, inst.activeNodes, history);
   }
 
   /**

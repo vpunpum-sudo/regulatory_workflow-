@@ -242,6 +242,7 @@ export function createApi(deps: ApiDeps): ApiServer {
   });
   route('GET', '/api/tasks', async ({ p, query }) => (query.get('view') === 'team' ? deps.inbox.team(p) : deps.inbox.mine(p)));
   route('GET', '/api/tasks/:id/screen', async ({ p, params }) => deps.inbox.open(p, params.id!));
+  route('GET', '/api/tasks/:id/flow', async ({ p, params }) => deps.inbox.flow(p, params.id!));
   route('POST', '/api/tasks/:id/claim', async ({ p, params }) => (await deps.inbox.claim(p, params.id!), { ok: true }));
   route('POST', '/api/tasks/:id/release', async ({ p, params }) => (await deps.inbox.release(p, params.id!), { ok: true }));
   route('POST', '/api/tasks/:id/delegate', async ({ p, params, body }) => (await deps.inbox.delegate(p, params.id!, str(body, 'username')), { ok: true }));

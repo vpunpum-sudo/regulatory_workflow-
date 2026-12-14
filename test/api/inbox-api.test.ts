@@ -193,6 +193,19 @@ test('drafts: saved with relaxed validation, reopened for the claimant only, cle
   assert.equal((await db.query('SELECT 1 FROM work.task_drafts WHERE task_id = $1', [t.taskId])).rowCount, 0, 'cleared on submit');
 });
 
+test('inbox items carry sent and accepted times, and the task has a flow position', async () => {
+  const r = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {} });
+  const t = (await call('alice', 'GET', '/api/tasks?view=team')).body.find((x: any) => x.instanceId === r.body.instanceId);
+  assert.ok(t.createdAt, 'sent time');
+  assert.ok(t.claimedAt, 'accepted time is recorded when the creator holds the task');
+  assert.equal(t.claimedByName, 'alice');
+  const flow = (await call('alice', 'GET', `/api/tasks/${t.taskId}/flow`)).body;
+  assert.ok(flow.nodes.length > 0 && flow.active.includes(t.nodeId), 'the step the task sits at is marked active');
+  assert.equal((await call('bob', 'GET', `/api/tasks/${t.taskId}/flow`)).status, 403, 'another team cannot read it');
+  await call('alice', 'POST', `/api/tasks/${t.taskId}/release`);
+  assert.equal((await call('alice', 'GET', '/api/tasks?view=team')).body.find((x: any) => x.taskId === t.taskId).claimedAt, null);
+});
+
 test('delete own work item: creator only, in own box, before forwarding, with a reason', async () => {
   const mk = async (u: string) => {
     const r = await call(u, 'POST', '/api/workflows/engineering/instances', { input: {} });
