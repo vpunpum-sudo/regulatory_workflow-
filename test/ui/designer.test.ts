@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fromTemplate, moveField, newField, ownFieldsOf, rebuildSchema, renameField, schemaForComponent, type ScreenBody } from '../../src/ui/designer.js';
+import { fromTemplate, moveField, newField, offeredFields, ownFieldsOf, rebuildSchema, renameField, schemaForComponent, type ScreenBody } from '../../src/ui/designer.js';
 import { validateScreen, schemaAt } from '../../src/ui/screen.js';
 import { ComponentRegistry, coreComponents } from '../../src/ui/registry.js';
 
@@ -101,4 +101,18 @@ test('a screen template copies the source step\'s own fields to this step, with 
   const again = fromTemplate(b, designScreen, ['team_x']);
   assert.deepEqual(again.added, []);
   assert.equal(again.skipped.length, 5);
+});
+
+test('data offered from an earlier step is the path under the step that uses the screen, not the template\'s empty step', () => {
+  // A screen saved without a step ("") has paths like ".field_1"; used at task_1 its values live at task_1.field_1.
+  const base: ScreenBody = { nodeId: '', dataSchema: { type: 'object', properties: {} }, fields: [], actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }] };
+  const withField = { ...base, fields: [newField(base, 'eng.map_draw', 'แผนที่', ['team_a'])] };
+  const body = { ...withField, dataSchema: rebuildSchema(withField) };
+  assert.match(body.fields[0]!.path, /^\.field_/);
+  const screens = [{ key: 'test', body }];
+  const used = offeredFields(screens, [{ screens: { task_1: 'test', task_2: 'other' } }]);
+  assert.deepEqual(used.map((f) => f.path), [`task_1${body.fields[0]!.path}`]);
+  assert.deepEqual(offeredFields(screens, []), [], 'a template used by no step offers nothing unusable');
+  const named = [{ key: 'scr', body: { ...body, nodeId: 'p_req', fields: [{ ...body.fields[0]!, path: 'p_req.field_1' }] } }];
+  assert.deepEqual(offeredFields(named, []).map((f) => f.path), ['p_req.field_1']);
 });
