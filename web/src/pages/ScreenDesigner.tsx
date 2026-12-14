@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiPanel } from './AiPanel';
+import { ConditionEditor } from './ConditionEditor';
+import type { FieldInfo } from '../conditions';
 import { useT } from '../locale';
 import { api, ApiError } from '../api';
 import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
@@ -286,8 +288,6 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
     if (val === undefined || val === '' || val === false) delete next[k];
     onPatch({ config: Object.keys(next).length ? next : undefined });
   };
-  const [cond, setCond] = useState(f.visibleWhen !== undefined ? JSON.stringify(f.visibleWhen) : '');
-  const [condErr, setCondErr] = useState<string | null>(null);
   const span = (d: Device) => f.layout[d]?.span ?? (d === 'mobile' ? 12 : f.layout.desktop.span);
   const setSpan = (d: Device, n: number) => onPatch({ layout: { ...f.layout, [d]: { span: Math.min(12, Math.max(1, n)) } } });
 
@@ -358,11 +358,9 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
       })}
 
       {own && !STATIC_COMPONENTS.has(f.component) && f.component !== 'core.computed' && f.component !== 'core.chart' && <Field label={tr('ต้องกรอก', 'Required')}><input type="checkbox" disabled={disabled} checked={f.required === true} onChange={(e) => onPatch({ required: e.target.checked || undefined })} /></Field>}
-      <Field label={tr('แสดงเมื่อ (JSON Logic) เช่น {"==":[{"var":"x.y"},true]}', 'Show when (JSON Logic), e.g. {"==":[{"var":"x.y"},true]}')}>
-        <textarea rows={2} disabled={disabled} value={cond} onChange={(e) => setCond(e.target.value)}
-          onBlur={() => { if (!cond.trim()) { setCondErr(null); onPatch({ visibleWhen: undefined }); return; } try { onPatch({ visibleWhen: JSON.parse(cond) }); setCondErr(null); } catch { setCondErr(tr('JSON ไม่ถูกต้อง', 'Invalid JSON')); } }} />
-      </Field>
-      {condErr && <p className="error">{condErr}</p>}
+      <h4>{tr('แสดงช่องนี้เมื่อ', 'Show this field when')}</h4>
+      <p className="muted small">{tr('เลือกช่อง เงื่อนไข และค่า หรือแก้เป็น JSON Logic ในกล่องขั้นสูง (ไม่ตั้ง = แสดงเสมอ)', 'Pick a field, a comparison and a value, or edit the JSON Logic in the advanced box (empty = always shown).')}</p>
+      <ConditionEditor key={f.path} value={f.visibleWhen} fields={condFields(body, f.path)} disabled={disabled} onChange={(c) => onPatch({ visibleWhen: c as FieldDef['visibleWhen'] })} />
 
       <h4>{tr('สิทธิ์ต่อทีม', 'Permissions per team')}</h4>
       <table className="access">
@@ -395,6 +393,16 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
       </div>
     </div>
   );
+}
+
+const COMPONENT_TYPE: Record<string, string> = { 'core.number': 'number', 'core.computed': 'number', 'core.checkbox': 'boolean', 'core.date': 'date', 'core.datetime': 'datetime' };
+const NOT_COMPARABLE = new Set(['core.table', 'core.chart', 'core.multiselect', 'core.signature', 'doc.file', 'eng.map_point', 'eng.map_draw', 'core.heading', 'core.divider', 'core.help', 'core.image', 'core.section']);
+/** The other fields of the screen a condition can compare (the designer's form reads their type and fixed options). */
+function condFields(body: ScreenBody, self: string): FieldInfo[] {
+  return body.fields.filter((x) => x.path !== self && !NOT_COMPARABLE.has(x.component)).map((x) => ({
+    path: x.path, type: COMPONENT_TYPE[x.component] ?? 'string', label: x.label.th,
+    ...(Array.isArray(x.config?.options) && !x.config?.reference ? { options: x.config!.options as Array<{ value: string; label: string }> } : {}),
+  }));
 }
 
 function JsonConfig({ name, value, disabled, onChange }: { name: string; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
@@ -439,6 +447,7 @@ function ScreenPanel({ body, roles, disabled, onChange }: { body: ScreenBody; ro
       <p className="muted small">{tr('“ทุกทีม” = ทีมที่ทำขั้นตอนนี้ (ตั้งที่ขั้นตอนใน Workflow) หรือเลือกจำกัดเฉพาะทีม · คลิกช่องในหน้าจอเพื่อแก้คุณสมบัติ', '“All teams” = the team doing this step (set on the step in the workflow), or pick one team to restrict. Click a field on the screen to edit its properties.')}</p>
       {body.actions.map((a, i) => (
         <div key={a.id} className="action">
+          {a.kind === 'clear' && <p className="muted small">{tr('ปุ่มล้างข้อมูล: ล้างสิ่งที่กรอกบนหน้าจอเท่านั้น ไม่ส่งงาน', 'Clear button: only empties what was typed; it does not submit the work.')}</p>}
           <Field label={tr('ข้อความบนปุ่ม', 'Button text')}><input disabled={disabled} value={a.label.th} onChange={(e) => setAction(i, { label: { ...a.label, th: e.target.value } })} /></Field>
           <Field label={tr('ทีมที่กดได้', 'Teams who can press it')}>
             <select aria-label={tr('ทีมที่กดได้', 'Teams who can press it')} disabled={disabled} value={a.roles[0] ?? ''} onChange={(e) => setAction(i, { roles: e.target.value ? [e.target.value] : [] })}>
@@ -449,7 +458,10 @@ function ScreenPanel({ body, roles, disabled, onChange }: { body: ScreenBody; ro
           <button disabled={disabled || body.actions.length < 2} className="small" onClick={() => onChange({ ...body, actions: body.actions.filter((_, j) => j !== i) })}>{tr('ลบปุ่ม', 'Delete button')}</button>
         </div>
       ))}
-      <button disabled={disabled} onClick={() => onChange({ ...body, actions: [...body.actions, { id: `action_${body.actions.length + 1}`, label: { th: 'ส่งงาน' }, roles: [ALL] }] })}>{tr('+ เพิ่มปุ่ม', '+ Add button')}</button>
+      <div className="row">
+        <button disabled={disabled} onClick={() => onChange({ ...body, actions: [...body.actions, { id: `action_${body.actions.length + 1}`, label: { th: 'ส่งงาน' }, roles: [ALL] }] })}>{tr('+ เพิ่มปุ่ม', '+ Add button')}</button>
+        <button disabled={disabled} onClick={() => onChange({ ...body, actions: [...body.actions, { id: `clear_${body.actions.length + 1}`, kind: 'clear', label: { th: 'ล้างข้อมูล', en: 'Clear' }, roles: [ALL] }] })}>{tr('+ เพิ่มปุ่มล้างข้อมูล', '+ Add clear button')}</button>
+      </div>
     </div>
   );
 }

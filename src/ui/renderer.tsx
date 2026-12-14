@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactElement, type ReactNode } from 'react';
+import { Fragment, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactElement, type ReactNode } from 'react';
 import type { ComponentRegistry } from './registry.js';
 import { EMAIL_PATTERN, NATIONAL_ID_PATTERN, PHONE_PATTERN, URL_PATTERN, formatNationalId, isThaiNationalId } from './formats.js';
 import { computedValue, getPath, shownOn } from './screen.js';
@@ -676,6 +676,8 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
   // Values on screen, kept current while the user types, so computed fields update live.
   const base = () => onScreen(projection, {});
   const [live, setLive] = useState<Record<string, unknown> | null>(null);
+  // "Clear" buttons remount the fields so every control returns to an empty state.
+  const [clearGen, setClearGen] = useState(0);
   // Computed fields and live conditions both follow the values as the user types.
   const hasComputed = projection.fields.some((f) => f.component === 'core.computed' || f.component === 'core.chart' || f.visibleWhen !== undefined);
   const update = (form: HTMLFormElement) => {
@@ -721,7 +723,8 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
   };
   // A collapsible section groups the fields after it, up to the next section.
   const groups: Array<{ section?: Field; fields: Field[] }> = [];
-  for (const f of projection.fields) {
+  const fieldsNow = clearGen ? projection.fields.map((f) => (f.mode === 'edit' ? { ...f, value: undefined } : f)) : projection.fields;
+  for (const f of fieldsNow) {
     if (f.component === 'core.section') groups.push({ section: f, fields: [] });
     else if (groups.length) groups[groups.length - 1]!.fields.push(f);
     else groups.push({ fields: [f] });
@@ -733,12 +736,14 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
     <form className="wf-screen" data-screen={projection.key} data-version={projection.version} noValidate
       onInput={(e) => update(e.currentTarget)} onChange={(e) => update(e.currentTarget)}
       ref={(el) => { if (el && hasComputed && live === null) queueMicrotask(() => update(el)); }}>
-      {groups.map((g) => g.section ? (
+      <Fragment key={clearGen}>{groups.map((g) => g.section ? (
         <Section key={g.section.path} f={g.section} locale={locale} shown={g.section.visibleWhen === undefined ? true : shownOn(g.section, live ?? base())}
           selected={selectedPath === g.section.path} onSelect={onSelectField}>{g.fields.map(cell)}</Section>
-      ) : g.fields.map(cell))}
+      ) : g.fields.map(cell))}</Fragment>
       <div className="wf-actions">
-        {projection.actions.map((a) => <button key={a.id} type="submit" name="action" value={a.id}>{labelOf(a.label, locale)}</button>)}
+        {projection.actions.map((a) => a.kind === 'clear'
+          ? <button key={a.id} type="button" className="wf-clear" data-action={a.id} onClick={() => { setClearGen((n) => n + 1); setLive(null); }}>{labelOf(a.label, locale)}</button>
+          : <button key={a.id} type="submit" name="action" value={a.id}>{labelOf(a.label, locale)}</button>)}
       </div>
     </form>
     </div>

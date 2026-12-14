@@ -194,7 +194,7 @@ export function project(screen: ScreenDefinition, role: string, data: Record<str
         ...(hidden ? { hidden: true } : {}),
       };
     }),
-    actions: screen.actions.filter((a) => allowsRole(a.roles, role)).map((a) => ({ id: a.id, label: a.label })),
+    actions: screen.actions.filter((a) => allowsRole(a.roles, role)).map((a) => ({ id: a.id, label: a.label, ...(a.kind === 'clear' ? { kind: 'clear' as const } : {}) })),
   };
 }
 

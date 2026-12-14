@@ -248,3 +248,18 @@ test('team picker, signature and image', () => {
   const evil = { ...s, fields: s.fields.map((f) => (f.component === 'core.image' ? { ...f, config: { url: 'javascript:alert(1)' } } : f)) };
   assert.doesNotMatch(renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(evil, 'team_a', {}), registry })), /javascript:/);
 });
+
+test('a clear button is shown to the role, never submits, and is marked in the projection', () => {
+  const b: ScreenBody = {
+    nodeId: 'c', dataSchema: {},
+    fields: [{ path: 'c.name', component: 'core.text', label: { th: 'ชื่อ' }, access: { team_a: 'edit' }, layout: d }],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }, { id: 'clear', kind: 'clear', label: { th: 'ล้างข้อมูล', en: 'Clear' }, roles: ['team_a'] }],
+  };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_c', version: 1 };
+  const proj = project(s, 'team_a', {});
+  assert.deepEqual(proj.actions.map((a) => [a.id, a.kind]), [['submit', undefined], ['clear', 'clear']]);
+  const html = renderToStaticMarkup(createElement(ScreenRenderer, { projection: proj, registry, locale: 'en' }));
+  assert.match(html, /<button type="submit" value="submit" name="action">ส่ง<\/button>/);
+  assert.match(html, /<button type="button" class="wf-clear" data-action="clear">Clear<\/button>/);
+  assert.equal(project(s, 'team_b', {}).actions.length, 0);
+});

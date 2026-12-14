@@ -40,6 +40,8 @@ export interface FieldDef {
 
 export interface ActionDef {
   id: string;
+  /** "submit" (default) sends the form; "clear" only empties it in the browser and sends nothing. */
+  kind?: 'submit' | 'clear';
   label: { th: string; en?: string };
   roles: string[];
 }
@@ -80,7 +82,7 @@ export interface ScreenProjection {
     /** true when the condition does not hold for the data as stored; the value is then left out. */
     hidden?: boolean;
   }>;
-  actions: Array<{ id: string; label: { th: string; en?: string } }>;
+  actions: Array<{ id: string; label: { th: string; en?: string }; kind?: 'submit' | 'clear' }>;
   /** Set when the field values include a draft the viewer saved earlier (not yet submitted). */
   draft?: { savedAt: string };
 }
