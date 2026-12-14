@@ -35,6 +35,8 @@ export function Integrations() {
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [form, setForm] = useState({ key: '', name: '', ownerTeam: '', config: JSON.stringify(example, null, 2), rowVersion: undefined as number | undefined });
   const [oas, setOas] = useState({ text: '', warnings: [] as string[], problems: [] as string[] });
+  const [aiAsk, setAiAsk] = useState('');
+  const [aiNote, setAiNote] = useState<{ summary: string; questions: string[]; problems: string[] } | null>(null);
   const [secret, setSecret] = useState({ key: '', value: '', ownerTeam: '', expiresAt: '' });
   const [host, setHost] = useState({ host: '', note: '' });
   const [trial, setTrial] = useState({ connector: '', operation: '', input: '{}' });
@@ -68,6 +70,19 @@ export function Integrations() {
     let spec: unknown;
     try { spec = JSON.parse(oas.text); } catch { throw new Error(tr('เอกสาร OpenAPI ต้องเป็น JSON (ยังไม่รองรับ YAML)', 'The OpenAPI document must be JSON (YAML is not supported yet)')); }
     const d = await api<{ title: string; config: unknown; warnings: string[]; problems: string[] }>('POST', '/api/integration/connectors/import-openapi', { spec });
+    setOas((o) => ({ ...o, warnings: d.warnings, problems: d.problems }));
+    const key = d.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(?![a-z])/, 'api_').slice(0, 40);
+    setForm((f) => ({ ...f, key, name: d.title, config: JSON.stringify(d.config, null, 2), rowVersion: undefined }));
+  });
+  /** FR-AI-04: the AI picks and names the operations of the OpenAPI document; the result only fills the form. */
+  const aiNames = () => run(tr('AI เสนอชื่อ operation แล้ว ตรวจในฟอร์มด้านล่างก่อนบันทึก', 'The AI suggested operation names. Check them in the form below before saving.'), async () => {
+    let spec: unknown;
+    try { spec = JSON.parse(oas.text); } catch { throw new Error(tr('เอกสาร OpenAPI ต้องเป็น JSON (ยังไม่รองรับ YAML)', 'The OpenAPI document must be JSON (YAML is not supported yet)')); }
+    const r = await api<{ status: string; summary: string; problems: string[]; questions: string[]; draft: { title: string; config: unknown; warnings: string[]; problems: string[] } | null }>(
+      'POST', '/api/ai/connector-draft', { spec, request: aiAsk.trim() });
+    setAiNote({ summary: r.summary, questions: r.questions, problems: r.status === 'suggested' ? [] : r.problems });
+    if (r.status !== 'suggested' || !r.draft) throw new Error(r.problems[0] ?? tr('AI ยังไม่ได้ผลลัพธ์', 'The AI gave no result'));
+    const d = r.draft;
     setOas((o) => ({ ...o, warnings: d.warnings, problems: d.problems }));
     const key = d.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(?![a-z])/, 'api_').slice(0, 40);
     setForm((f) => ({ ...f, key, name: d.title, config: JSON.stringify(d.config, null, 2), rowVersion: undefined }));
@@ -127,6 +142,11 @@ export function Integrations() {
         <p className="muted">{tr('สร้างฉบับร่างในฟอร์มด้านล่าง เป็นโหมด Mock ไม่มี Auth ไม่เรียก API จริงและยังไม่บันทึก คุณต้องตั้ง Secret และสลับเป็น Live เอง', 'Fills the form below with a draft: mock mode, no auth, no real call and nothing saved. You set the secret and switch to live yourself.')}</p>
         <textarea aria-label={tr('เอกสาร OpenAPI', 'OpenAPI document')} rows={4} value={oas.text} onChange={(e) => setOas({ ...oas, text: e.target.value })} />
         <div className="row"><button disabled={!oas.text.trim()} onClick={importOpenApi}>{tr('สร้างฉบับร่าง', 'Make a draft')}</button></div>
+        <div className="row">
+          <input aria-label={tr('บอก AI ว่าต้องใช้ operation อะไร', 'Tell the AI which operations you need')} placeholder={tr('เช่น ใช้แค่ดูสถานะ ไม่เอาของแอดมิน', 'e.g. only status lookups, no admin calls')} value={aiAsk} onChange={(e) => setAiAsk(e.target.value)} />
+          <button disabled={!oas.text.trim() || !aiAsk.trim()} onClick={aiNames}>{tr('ให้ AI เลือกและตั้งชื่อ operation', 'AI: pick and name operations')}</button>
+        </div>
+        {aiNote && <div className="muted">{aiNote.summary}{aiNote.questions.map((q) => <div key={q}>? {q}</div>)}</div>}
         {oas.warnings.length > 0 && <ul className="warn">{oas.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
         {oas.problems.length > 0 && <ul className="error">{oas.problems.map((w) => <li key={w}>{w}</li>)}</ul>}
       </div>
