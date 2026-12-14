@@ -82,6 +82,21 @@ recordings.push({
     { summary: 'ทดสอบเส้นทางหลักของการขอซื้อ', assumptions: ['ใช้ข้อมูลสมมติ'], questions: [], cases: [{ name: goodCase.name, body: JSON.stringify(goodCase) }] },
   ],
 });
+const OAS = {
+  openapi: '3.0.0', info: { title: 'Permit API' }, servers: [{ url: 'https://permits.example.org' }],
+  paths: {
+    '/permits/{permitId}': { get: { operationId: 'getPermitById', summary: 'Look up a permit by id', responses: { 200: { content: { 'application/json': { example: { id: 'P-1' } } } } } } },
+    '/admin/reset': { post: { operationId: 'adminReset', summary: 'Reset everything', responses: { 204: {} } } },
+  },
+};
+recordings.push({
+  template: 'connector-names@1', request: 'ใช้แค่ดูสถานะใบอนุญาต ไม่เอาของแอดมิน',
+  outputs: [
+    { summary: 'x', assumptions: [], questions: [], operations: [{ from: 'ghost', key: 'x', keep: true }] },
+    { summary: 'เก็บเฉพาะการดูใบอนุญาต', assumptions: ['ตัดงานของแอดมินออก'], questions: [], operations: [
+      { from: 'get_permit_by_id', key: 'get_permit_status', keep: true }, { from: 'admin_reset', key: 'admin_reset', keep: false }] },
+  ],
+});
 recordings.push({
   template: 'process-insights@1', request: 'ขั้นตอนไหนช้าที่สุด',
   outputs: [
@@ -297,6 +312,21 @@ test('text inside the draft is redacted before it reaches the model', async () =
   const sent = provider.calls.slice(calls).map((c) => c.prompt).join('\n');
   assert.ok(sent.includes('<current_graph>') && sent.includes('[EMAIL]'));
   assert.ok(!sent.includes('somchai@example.com'));
+});
+
+test('the AI picks and names operations on an OpenAPI draft; the draft is checked and nothing is saved', async () => {
+  assert.equal((await call('bob', 'POST', '/api/ai/connector-draft', { spec: OAS, request: 'x' })).status, 403);
+  const r = await call('dana', 'POST', '/api/ai/connector-draft', { spec: OAS, request: 'ใช้แค่ดูสถานะใบอนุญาต ไม่เอาของแอดมิน' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'suggested', JSON.stringify(r.body.problems));
+  assert.equal(r.body.attempts, 2, 'the first answer named an operation that does not exist');
+  assert.deepEqual(Object.keys(r.body.draft.config.operations), ['get_permit_status']);
+  assert.deepEqual(r.body.draft.config.fixtures.map((f: any) => f.operation), ['get_permit_status']);
+  assert.equal(r.body.draft.config.mode, 'mock');
+  assert.deepEqual(r.body.draft.problems, []);
+  const sent = provider.calls.slice(-2).map((c) => c.prompt).join('\n');
+  assert.ok(sent.includes('Look up a permit by id') && !sent.includes('P-1'), 'summaries go to the model, examples do not');
+  assert.equal((await call('dana', 'POST', '/api/ai/connector-draft', { spec: { swagger: '2.0' }, request: 'x' })).status, 422);
 });
 
 test('the AI points at bottlenecks from aggregate timings only; advice, nothing changed (FR-AI-06)', async () => {

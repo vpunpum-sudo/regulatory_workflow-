@@ -540,6 +540,7 @@ export function createApi(deps: ApiDeps): ApiServer {
     route('GET', '/api/versions/:id/ai/proposals', async ({ p, params }) => ai.list(p, params.id!));
     route('POST', '/api/versions/:id/ai/proposals', async ({ p, params, body }) => ai.propose(p, params.id!, str(body, 'request')));
     route('POST', '/api/versions/:id/ai/test-cases', async ({ p, params, body }) => ai.suggestCases(p, params.id!, (body as { request?: string } | undefined)?.request));
+    route('POST', '/api/ai/connector-draft', async ({ p, body }) => ai.suggestConnector(p, body?.spec, str(body, 'request')));
     route('POST', '/api/ai/proposals/:id/apply', async ({ p, params }) => ai.apply(p, params.id!));
     route('POST', '/api/ai/proposals/:id/discard', async ({ p, params }) => (await ai.discard(p, params.id!), { ok: true }));
   }
@@ -680,6 +681,17 @@ export function createApi(deps: ApiDeps): ApiServer {
   });
   /** The route table, for the deny-by-default test that walks every route. */
   return Object.assign(server, { routeTable: routes.map(([method, , , , open, path]) => ({ method, path, open })) });
+}
+
+/**
+ * Limits for one of several identical API instances. Counters live in each instance's memory, so a client spread over
+ * N instances could use N times the limit; giving each instance 1/N of it keeps the total near the intended value
+ * (exact when requests are spread evenly, which a round-robin proxy does). `instances` comes from RATE_LIMIT_INSTANCES.
+ */
+export function perInstanceLimits(limits: NonNullable<ApiDeps['rateLimit']>, instances: number): NonNullable<ApiDeps['rateLimit']> {
+  const n = Number.isInteger(instances) && instances >= 1 ? instances : 1;
+  const share = (v: number | undefined) => (v === undefined ? undefined : Math.max(1, Math.ceil(v / n)));
+  return { perUser: share(limits.perUser), authFailuresPerIp: share(limits.authFailuresPerIp), openPerIp: share(limits.openPerIp) };
 }
 
 /** Fixed one-minute window per key; small and in memory (one API process per node in Dev/Test). */
