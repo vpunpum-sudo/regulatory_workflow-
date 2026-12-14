@@ -19,8 +19,18 @@ export interface AiAdminView {
   defaults: AiConfig;
   updatedAt: string | null;
   updatedBy: string | null;
-  /** Whether ANTHROPIC_API_KEY is set on the API. The key itself is never sent. */
+  /** Whether a key is available. The key itself is never sent. */
   apiKeyConfigured: boolean;
+  apiKey: {
+    /** 'saved' = entered on this page (wins); 'environment' = ANTHROPIC_API_KEY; 'none'. */
+    source: 'saved' | 'environment' | 'none';
+    /** Last 4 characters of the saved key only. */
+    last4: string | null;
+    /** False when INTEGRATION_KEK is missing: a key cannot be stored on the page. */
+    canStore: boolean;
+    /** Whether ANTHROPIC_API_KEY is also set (the fallback if the saved key is removed). */
+    environmentSet: boolean;
+  };
   providers: readonly string[];
   usage: {
     used: number;
@@ -60,7 +70,8 @@ export class AiAdmin {
     ]);
     return {
       config, defaultModel: DEFAULT_MODEL, source: this.cfg.isSaved ? 'saved' : 'environment', defaults: this.defaults,
-      updatedAt: u?.at ?? null, updatedBy: u?.by ?? null, apiKeyConfigured: this.cfg.apiKeyConfigured, providers: AI_PROVIDERS,
+      updatedAt: u?.at ?? null, updatedBy: u?.by ?? null, apiKeyConfigured: this.cfg.apiKeyConfigured,
+      apiKey: { source: this.cfg.keySource, last4: this.cfg.keyLast4, canStore: this.cfg.canStoreKey, environmentSet: this.cfg.environmentKeySet }, providers: AI_PROVIDERS,
       usage: {
         used: Number(total.rows[0]!.used), limit: config.monthlyTokenBudget, calls: Number(total.rows[0]!.calls),
         byUser: byUser.rows.map((r) => ({ user: r.user, tokens: Number(r.tokens), calls: Number(r.calls) })),
@@ -79,7 +90,7 @@ export class AiAdmin {
     const next = parseConfig(body);
     const before = await this.cfg.refresh(true);
     if (next.provider === 'anthropic') {
-      if (!this.cfg.apiKeyConfigured) throw new ValidationError('ANTHROPIC_API_KEY is not set on the API; set it in the environment first (the key is never entered or stored on this page)');
+      if (!this.cfg.apiKeyConfigured) throw new ValidationError('no API key yet: enter one on this page (or set ANTHROPIC_API_KEY on the API) before switching to the real model');
       const confirmed = (body as { confirmRealModel?: unknown }).confirmRealModel === true;
       if (before.provider !== 'anthropic' && !confirmed) {
         throw new ValidationError('switching to the real model needs confirmation: it sends redacted workflow text to Anthropic and needs the owner\'s approval (ADR-006); send confirmRealModel: true');
@@ -90,6 +101,24 @@ export class AiAdmin {
       before: { provider: before.provider, model: before.model, monthlyTokenBudget: before.monthlyTokenBudget, userMonthlyTokenBudget: before.userMonthlyTokenBudget },
       after: next, confirmedRealModel: next.provider === 'anthropic' && before.provider !== 'anthropic',
     });
+    return this.view(p);
+  }
+
+  /** Seal and save the API key (write-only). The audit entry names the action, never the key. */
+  async setKey(p: Principal, body: unknown): Promise<AiAdminView> {
+    await this.policy.enforce(p, 'iam.manage', { type: 'settings', id: 'ai_api_key' });
+    const before = (await this.cfg.refresh(true), this.cfg.keySource);
+    await this.cfg.saveKey(p.userId, (body as { apiKey?: unknown } | undefined)?.apiKey);
+    await this.audit(p, 'ai.key.set', { replaced: before === 'saved', previousSource: before });
+    return this.view(p);
+  }
+
+  async removeKey(p: Principal): Promise<AiAdminView> {
+    await this.policy.enforce(p, 'iam.manage', { type: 'settings', id: 'ai_api_key' });
+    await this.cfg.refresh(true);
+    const had = this.cfg.keySource === 'saved';
+    await this.cfg.removeKey();
+    await this.audit(p, 'ai.key.remove', { hadSavedKey: had, fallback: this.cfg.keySource });
     return this.view(p);
   }
 

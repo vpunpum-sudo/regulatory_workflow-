@@ -549,6 +549,9 @@ export function createApi(deps: ApiDeps): ApiServer {
     route('GET', '/api/admin/ai', async ({ p }) => aiAdmin.view(p));
     route('PUT', '/api/admin/ai', async ({ p, body }) => aiAdmin.update(p, body));
     route('DELETE', '/api/admin/ai', async ({ p }) => aiAdmin.reset(p));
+    // The API key is write-only: PUT seals it, nothing ever returns it (the view shows its source and last 4 characters).
+    route('PUT', '/api/admin/ai/key', async ({ p, body }) => aiAdmin.setKey(p, body));
+    route('DELETE', '/api/admin/ai/key', async ({ p }) => aiAdmin.removeKey(p));
     route('POST', '/api/admin/ai/test', async ({ p }) => aiAdmin.test(p));
   }
 

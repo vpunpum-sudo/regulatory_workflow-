@@ -51,7 +51,7 @@ export function composeApi(db: Db, o: {
   const simulation = new SimulationService(db, artifacts, new Simulator(db, registry));
   // Settings come from the AI settings page (saved) over the environment's defaults. Callers that pass a
   // fixed `provider` (tests) keep exactly that provider and those budgets.
-  const aiCfg = o.provider ? null : (o.aiConfigService ?? new AiConfigService(db, o.aiDefaults ?? configFromEnv()));
+  const aiCfg = o.provider ? null : (o.aiConfigService ?? new AiConfigService(db, o.aiDefaults ?? configFromEnv(), process.env, undefined, o.keyring));
   const assistantOpts = aiCfg
     ? {
       provider: aiCfg.provider,
