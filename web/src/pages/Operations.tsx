@@ -59,6 +59,33 @@ function bottleneckOf(w: Waiting[]): Waiting | null {
   return w.length ? [...w].sort((a, b) => score(b) - score(a))[0]! : null;
 }
 
+/** FR-AI-06: on request, the AI reads this workflow's timings and gives advice. Nothing is changed. */
+function AiInsights({ workflow }: { workflow: string }) {
+  const tr = useT();
+  const [busy, setBusy] = useState(false);
+  const [r, setR] = useState<{ status: string; summary: string; problems: string[]; questions: string[]; findings: Array<{ nodeId: string; issue: string; evidence: string; suggestion: string }> } | null>(null);
+  const [err, setErr] = useState('');
+  const ask = async () => {
+    setBusy(true); setErr('');
+    try { setR(await api('POST', '/api/ai/process-insights', { workflow })); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="ai-insights">
+      <button disabled={busy} onClick={ask}>{busy ? tr('AI กำลังวิเคราะห์…', 'AI is analysing…') : tr('ให้ AI วิเคราะห์คอขวด', 'AI: analyse bottlenecks')}</button>
+      {err && <p className="error small">{err}</p>}
+      {r && r.status !== 'suggested' && <p className="small muted">{r.status === 'no_data' ? r.summary : (r.problems[0] ?? r.status)}</p>}
+      {r && r.status === 'suggested' && (
+        <div className="small">
+          <p>{r.summary}</p>
+          {r.findings.length > 0 && <ul aria-label={tr('ข้อค้นพบจาก AI', 'AI findings')}>{r.findings.map((f, i) => <li key={i}><b>{f.nodeId}</b>: {f.issue} <span className="muted">({f.evidence})</span> → {f.suggestion}</li>)}</ul>}
+          {r.questions.map((q) => <p key={q} className="muted">? {q}</p>)}
+          <p className="muted">{tr('เป็นคำแนะนำจาก AI เท่านั้น ยังไม่มีการแก้ workflow', 'Advice from the AI only; nothing was changed in the workflow')}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Per step: the numbers of the waiting items, the bottleneck marked, and what to do next. */
 function WaitingByStep({ w, items, onOpen }: { w: WfStats; items: InstanceRow[]; onOpen: (id: string) => void }) {
   const tr = useT();
@@ -258,6 +285,7 @@ export function Operations() {
                 <span className={w.openIncidents ? 'late' : ''}>{tr('ข้อขัดข้อง', 'Incidents')} <b>{w.openIncidents}</b></span>
               </div>
               <WaitingByStep w={w} items={instances} onOpen={showInstance} />
+              <AiInsights workflow={w.key} />
               {w.steps.length > 0 && (
                 <table aria-label={tr(`เวลาต่อขั้นตอน ${w.key}`, `Time per step ${w.key}`)} className="small">
                   <thead><tr><th>{tr('ขั้นตอน', 'Step')}</th><th>{tr('เสร็จแล้ว', 'Done')}</th><th>{tr('เฉลี่ย', 'Average')}</th><th>{tr('นานสุด', 'Longest')}</th></tr></thead>
