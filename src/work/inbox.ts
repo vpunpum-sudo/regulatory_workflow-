@@ -90,7 +90,9 @@ export class TaskInbox {
 
   /** Open tasks of the user's teams, claimed or not. */
   async team(p: Principal): Promise<InboxItem[]> {
-    if (!p.roles.has('task_worker')) return [];
+    // Platform admin covers every role (the policy allows it), so an admin who is in a team sees that team's queue too.
+    if (!p.roles.has('task_worker') && !p.roles.has('platform_admin')) return [];
+    if (p.roles.has('ai_service')) return [];
     const { rows } = await this.db.query<TaskRow>(`${OPEN} WHERE o.team_key = ANY($1) ${ORDER}`, [[...p.teams]]);
     return this.withDeleteState(p, rows);
   }
