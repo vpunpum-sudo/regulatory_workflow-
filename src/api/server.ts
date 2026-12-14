@@ -549,6 +549,12 @@ export function createApi(deps: ApiDeps): ApiServer {
   const ops = deps.ops;
   if (ops) {
     route('GET', '/api/ops/dashboard', async ({ p }) => ops.dashboard(p));
+    // FR-AI-06: advice on bottlenecks from the workflow's aggregate timings (ops.read); nothing is changed.
+    const insightsAi = deps.assistant;
+    if (insightsAi) {
+      route('POST', '/api/ai/process-insights', async ({ p, body }) =>
+        insightsAi.insights(p, await ops.workflowStats(p, str(body, 'workflow')), (body as { request?: string } | undefined)?.request));
+    }
     route('GET', '/api/ops/instances', async ({ p, query }) => ops.instances(p, {
       workflow: query.get('workflow') ?? undefined, status: query.get('status') ?? undefined, q: query.get('q') ?? undefined, limit: Number(query.get('limit') ?? 50),
     }));

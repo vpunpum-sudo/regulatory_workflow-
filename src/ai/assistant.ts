@@ -26,6 +26,7 @@ import { redact, redactJson } from './redact.js';
 import { CONNECTOR_SYSTEM, CONNECTOR_TEMPLATE, applyConnectorNames, connectorNamesSchema, connectorPrompt, connectorRepair, draftFromOpenApi } from './connector-names.js';
 import type { OpenApiDraft } from '../integration/openapi.js';
 import { CASES_SYSTEM, CASES_TEMPLATE, casesPrompt, casesRepair, caseSetSchema, checkCaseSet, type CaseSet } from './testcases.js';
+import { INSIGHTS_SYSTEM, INSIGHTS_TEMPLATE, insightsPrompt, insightsProblems, insightsRepair, insightsSchema, type Insights, type WorkflowStats } from './insights.js';
 import type { SimCase, SimReport } from '../sim/simulator.js';
 
 export type ProposalStatus = 'proposed' | 'needs_clarification' | 'invalid' | 'unavailable' | 'budget_exceeded' | 'applied' | 'discarded';
@@ -166,6 +167,18 @@ function placeNewNodes(layout: Layout | undefined, graph: WorkflowBody['graph'])
     pending = pending.filter((p) => p !== id);
   }
   return out;
+}
+
+export interface InsightsResult {
+  status: 'suggested' | 'invalid' | 'unavailable' | 'budget_exceeded' | 'no_data';
+  provider: string;
+  template: string;
+  attempts: number;
+  summary: string;
+  assumptions: string[];
+  questions: string[];
+  problems: string[];
+  findings: Insights['findings'];
 }
 
 export class AiAssistant {
@@ -325,6 +338,72 @@ export class AiAssistant {
       await tx.query(
         `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, 'ai.suggest_connector', 'connector_draft', $3, 'info', $4)`,
         [p.userId, p.subject, 'openapi', { status: out.status, attempts: out.attempts, template: CONNECTOR_TEMPLATE, provider: this.opts.provider.name, operations: out.draft ? Object.keys(out.draft.config.operations).length : 0 }]);
+    });
+    return out;
+  }
+
+  /**
+   * FR-AI-06: the AI reads the aggregate timings of a workflow (the caller has already checked the
+   * person may read them) and points at bottlenecks. Advice only: nothing is changed or saved.
+   * Only counts, durations and step labels go to the model, never instance data.
+   */
+  async insights(p: Principal, stats: WorkflowStats, request = 'Where are the bottlenecks of this workflow and what should we change?'): Promise<InsightsResult> {
+    const text = request.trim();
+    if (!text || text.length > 2000) throw new ValidationError('ask in 1 to 2000 characters');
+    const red = redact(text);
+    const out: InsightsResult = { status: 'suggested', provider: this.opts.provider.name, template: INSIGHTS_TEMPLATE, attempts: 0, summary: '', assumptions: [], questions: [], problems: [], findings: [] };
+    const usage: Array<{ attempt: number; model: string | null; input: number; output: number; outcome: string }> = [];
+    if (!stats.steps.length && !stats.waiting.length) {
+      out.status = 'no_data';
+      out.summary = 'ยังไม่มีข้อมูลการทำงานของ workflow นี้พอให้วิเคราะห์';
+      return out;
+    }
+    if (await this.overBudget(p, out.problems)) {
+      out.status = 'budget_exceeded';
+    } else {
+      const max = this.opts.maxAttempts ?? 3;
+      const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+      let prompt = insightsPrompt(stats, red.text);
+      for (let attempt = 1; attempt <= max; attempt++) {
+        out.attempts = attempt;
+        let response;
+        try {
+          response = await this.opts.provider.complete({ system: INSIGHTS_SYSTEM, prompt, history: [...history], schema: insightsSchema, maxTokens: this.opts.maxTokensPerCall ?? 16000 });
+        } catch (err) {
+          const reason = err instanceof AiUnavailableError ? err.message : `provider error: ${(err as Error).message}`;
+          usage.push({ attempt, model: null, input: 0, output: 0, outcome: 'unavailable' });
+          out.status = 'unavailable';
+          out.problems = [`AI ใช้งานไม่ได้ขณะนี้ (${reason})`];
+          break;
+        }
+        const answer = response.output as Insights;
+        const problems = insightsProblems(stats, answer);
+        usage.push({ attempt, model: response.model, input: response.usage.inputTokens, output: response.usage.outputTokens, outcome: problems.length ? 'invalid' : 'suggested' });
+        if (!problems.length) {
+          out.problems = [];
+          out.status = 'suggested';
+          out.summary = answer.summary ?? '';
+          out.assumptions = answer.assumptions ?? [];
+          out.questions = answer.questions ?? [];
+          out.findings = answer.findings;
+          break;
+        }
+        out.problems = problems;
+        out.status = 'invalid';
+        history.push({ role: 'user', content: prompt }, { role: 'assistant', content: JSON.stringify(response.output) });
+        prompt = insightsRepair(response.output, problems);
+      }
+    }
+    await withTransaction(this.db, async (tx) => {
+      for (const u of usage) {
+        await tx.query(
+          `INSERT INTO design.ai_usage (proposal_id, actor, provider, model, template, attempt, input_tokens, output_tokens, outcome, redactions)
+           VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [p.userId, this.opts.provider.name, u.model, INSIGHTS_TEMPLATE, u.attempt, u.input, u.output, u.outcome, JSON.stringify(red.counts)]);
+      }
+      await tx.query(
+        `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, 'ai.process_insights', 'workflow', $3, 'info', $4)`,
+        [p.userId, p.subject, stats.key, { status: out.status, attempts: out.attempts, template: INSIGHTS_TEMPLATE, provider: this.opts.provider.name, findings: out.findings.length }]);
     });
     return out;
   }

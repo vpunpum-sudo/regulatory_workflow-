@@ -1,3 +1,4 @@
+import { INSIGHTS_SYSTEM, INSIGHTS_TEMPLATE } from './insights.js';
 import type { ScreenBody, WorkflowBody } from '../design/artifacts.js';
 import { workflowDataProblems } from '../data/workflow-data.js';
 import { ValidationError } from '../engine/errors.js';
@@ -111,4 +112,4 @@ export function goldenRecordings(): Recording[] {
   return GOLDEN_SET.map((c) => ({ template: CURRENT_TEMPLATE[c.kind], request: redact(c.request).text, outputs: c.recorded }));
 }
 
-export const templateOfSystem = (system: string) => (system === CASES_SYSTEM ? CASES_TEMPLATE : system === CONNECTOR_SYSTEM ? CONNECTOR_TEMPLATE : Object.values(TEMPLATES).find((t) => t.system === system)?.id);
+export const templateOfSystem = (system: string) => (system === CASES_SYSTEM ? CASES_TEMPLATE : system === CONNECTOR_SYSTEM ? CONNECTOR_TEMPLATE : system === INSIGHTS_SYSTEM ? INSIGHTS_TEMPLATE : Object.values(TEMPLATES).find((t) => t.system === system)?.id);

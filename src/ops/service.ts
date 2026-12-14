@@ -101,6 +101,45 @@ export class OpsService {
     return out;
   }
 
+  /**
+   * Timings of one workflow for the AI insights (FR-AI-06): time per finished step and what waits
+   * now. Two aggregate queries limited to one workflow; no instance data leaves this method.
+   */
+  async workflowStats(p: Principal, key: string) {
+    const a = (await this.db.query(
+      `SELECT t.key AS team, o.key AS org FROM design.artifacts a LEFT JOIN iam.teams t ON t.id = a.owner_team_id
+         JOIN iam.org_units o ON o.id = a.org_unit_id WHERE a.kind = 'workflow' AND a.key = $1`, [key])).rows[0];
+    if (!a) throw new NotFoundError(`workflow "${key}" not found`);
+    await this.policy.enforce(p, 'ops.read', { type: 'workflow', id: key, team: a.team ?? undefined, orgUnit: a.org ?? undefined });
+    const [steps, waiting, graph] = await Promise.all([
+      this.db.query(
+        `SELECT t.node_id, count(*)::int AS n,
+                round(avg(extract(epoch FROM t.completed_at - t.created_at)))::int AS avg_s,
+                round(max(extract(epoch FROM t.completed_at - t.created_at)))::int AS max_s
+           FROM rt.tasks t JOIN rt.instances i ON i.id = t.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+          WHERE d.key = $1 AND t.status = 'completed' AND t.completed_at IS NOT NULL GROUP BY 1 ORDER BY avg_s DESC NULLS LAST LIMIT 50`, [key]),
+      this.db.query(
+        `SELECT t.node_id, t.team_key AS team, count(*)::int AS n,
+                count(*) FILTER (WHERE t.claimed_by IS NULL)::int AS unclaimed,
+                count(*) FILTER (WHERE t.sla_state = 'warning')::int AS warning,
+                count(*) FILTER (WHERE t.sla_state = 'breached')::int AS breached,
+                round(avg(extract(epoch FROM now() - t.created_at)))::int AS avg_wait_s,
+                round(max(extract(epoch FROM now() - t.created_at)))::int AS max_wait_s
+           FROM work.open_tasks t JOIN rt.instances i ON i.id = t.instance_id JOIN rt.definitions d ON d.id = i.definition_id
+          WHERE d.key = $1 AND i.status = 'running' GROUP BY 1, 2 ORDER BY n DESC LIMIT 50`, [key]),
+      this.db.query(`SELECT graph FROM rt.definitions WHERE key = $1 ORDER BY version DESC LIMIT 1`, [key]),
+    ]);
+    return {
+      key,
+      graph: (graph.rows[0]?.graph ?? null) as WorkflowGraph | null,
+      steps: steps.rows.map((r) => ({ nodeId: r.node_id as string, completed: r.n as number, avgSeconds: r.avg_s as number | null, maxSeconds: r.max_s as number | null })),
+      waiting: waiting.rows.map((r) => ({
+        nodeId: r.node_id as string, team: r.team as string, count: r.n as number, unclaimed: r.unclaimed as number, warning: r.warning as number,
+        breached: r.breached as number, avgWaitSeconds: r.avg_wait_s as number | null, maxWaitSeconds: r.max_wait_s as number | null,
+      })),
+    };
+  }
+
   async dashboard(p: Principal) {
     const s = await this.scope(p);
     const keys = s.keys;
