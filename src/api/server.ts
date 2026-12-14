@@ -138,7 +138,8 @@ export function createApi(deps: ApiDeps): ApiServer {
   route('GET', '/api/teams', async () => (await deps.db.query(
     'SELECT t.key, t.name, o.key AS "orgUnit" FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.active ORDER BY t.key')).rows);
   // Liveness for the host and the keep-awake ping (no sign-in, says nothing about data).
-  route('GET', '/api/health', async () => ({ ok: true }), false, true);
+  // Plain: the process is up. With ?db=1 it also asks the database (one cheap query), so an uptime check sees a lost database too.
+  route('GET', '/api/health', async ({ query }) => { if (query.get('db') === '1') await deps.db.query('SELECT 1'); return { ok: true }; }, false, true);
   // Push channel: one long-lived response that says which topics changed, never what changed. The page
   // refetches through the normal routes, so team and role rules apply exactly as before.
   route('GET', '/api/events', async ({ p }) => {
