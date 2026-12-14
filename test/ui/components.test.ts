@@ -161,7 +161,7 @@ test('multi-select: schema, limits, reference options and rendering', () => {
   for (const bad of [[], ['a', 'b', 'c'], ['z'], ['a', 'a']]) assert.ok(!applySubmission(s, 'team_a', {}, { m: { tags: bad } }).ok, JSON.stringify(bad));
   const proj = project(s, 'team_a', {});
   assert.deepEqual(checkForm(proj, { m: { tags: [] } }).length, 1);
-  assert.deepEqual(checkForm(proj, { m: { tags: ['a', 'b', 'c'] } }, 'en').map((e) => e.message), ['Select at most 2']);
+  assert.deepEqual(checkForm(proj, { m: { tags: ['a', 'b', 'c'] } }, 'en').map((e) => e.message), ['Choose at most 2']);
   assert.match(renderToStaticMarkup(createElement(ScreenRenderer, { projection: proj, registry })), /type="checkbox"[^>]*name="m.tags" value="b"/);
   assert.match(renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_b', { m: { tags: ['a', 'c'] } }), registry })), /เอ, ซี/);
   // Reference-backed: the server swaps in the current codes as the allowed items.

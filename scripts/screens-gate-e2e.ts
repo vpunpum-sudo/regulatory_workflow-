@@ -151,7 +151,9 @@ async function build(page: any, key: string, name: string, def: ScreenBody): Pro
     await inspector.getByLabel('ป้ายชื่อ (ไทย)').fill(f.label.th);
     await inspector.getByLabel('ป้ายชื่อ (อังกฤษ)').fill(f.label.en ?? '');
     if (f.visibleWhen !== undefined) {
-      const cond = inspector.getByLabel(/^แสดงเมื่อ/);
+      // The designer shows a condition form; the JSON Logic box is behind "advanced".
+      await inspector.getByRole('button', { name: 'แก้เป็น JSON Logic (ขั้นสูง)' }).click();
+      const cond = inspector.getByLabel(/^เงื่อนไข \(JSON Logic\)/);
       await cond.fill(JSON.stringify(f.visibleWhen));
       await cond.blur();
     }
