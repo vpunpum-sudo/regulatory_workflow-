@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlarmClock, ArrowRight, CheckCircle2, ClipboardCheck, Clock, Inbox, Users, AlertTriangle, type LucideIcon } from 'lucide-react';
+import { useLive } from '../live';
 import { api } from '../api';
 
 /**
@@ -69,16 +70,18 @@ export function Overview({ name, canReview, canOps, locale = 'th' }: { name: str
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const refresh = () => {
     Promise.all([api<Task[]>('GET', '/api/tasks'), api<Task[]>('GET', '/api/tasks?view=team')])
-      .then(([m, t]) => { setMine(m); setTeam(t); })
+      .then(([m, t]) => { setMine(m); setTeam(t); setError(null); })
       .catch((e) => setError((e as Error).message));
     if (canReview) api<CR[]>('GET', '/api/change-requests').then(setCrs).catch(() => setCrs([]));
     if (canOps) {
       api<Dashboard>('GET', '/api/ops/dashboard').then(setDash).catch(() => setDash(null));
       api<Incident[]>('GET', '/api/ops/incidents').then((l) => setIncidents(l.filter((i) => i.status === 'open'))).catch(() => setIncidents([]));
     }
-  }, [canReview, canOps]);
+  };
+  useEffect(refresh, [canReview, canOps]);
+  useLive(refresh, true, ['work', 'reviews']);
 
   const all = [...(mine ?? []), ...team.filter((t) => !(mine ?? []).some((m) => m.taskId === t.taskId))];
   const breached = all.filter((t) => t.slaState === 'breached');

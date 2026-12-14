@@ -5,6 +5,15 @@ import { createPool, withTransaction, type Db } from './pool.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../../db/migrations/', import.meta.url));
 
+/** Names of the migration files not yet applied (nothing is changed), for a look before a release. */
+export async function pendingMigrations(db: Db, dir = MIGRATIONS_DIR): Promise<string[]> {
+  const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
+  const has = await db.query(`SELECT to_regclass('schema_migrations') AS t`);
+  if (!has.rows[0]?.t) return files;
+  const done = new Set((await db.query('SELECT name FROM schema_migrations')).rows.map((r: { name: string }) => r.name));
+  return files.filter((f) => !done.has(f));
+}
+
 /** Apply every db/migrations/*.sql file not yet recorded in schema_migrations, in name order. */
 export async function migrate(db: Db, dir = MIGRATIONS_DIR): Promise<string[]> {
   await db.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -31,8 +40,8 @@ export async function migrate(db: Db, dir = MIGRATIONS_DIR): Promise<string[]> {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const db = createPool();
-  migrate(db)
-    .then((applied) => console.log(applied.length ? `applied: ${applied.join(', ')}` : 'up to date'))
+  (process.argv.includes('--list') ? pendingMigrations(db) : migrate(db))
+    .then((applied) => console.log(process.argv.includes('--list') ? (applied.length ? `pending: ${applied.join(', ')}` : 'nothing pending') : applied.length ? `applied: ${applied.join(', ')}` : 'up to date'))
     .catch((err) => {
       console.error(err);
       process.exitCode = 1;

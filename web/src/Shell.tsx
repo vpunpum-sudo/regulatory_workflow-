@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLive } from './live';
 import {
   Activity, ArrowRightLeft, LayoutDashboard, LayoutGrid, X, ClipboardCheck, Database, Inbox, LogOut, PanelLeftClose, PanelLeftOpen,
   Plug, ScrollText, ShieldCheck, Workflow, type LucideIcon,
@@ -68,14 +69,15 @@ function initials(name: string): string {
 /** Work waiting for the person, shown as small numbers on the menu. Read-only; a failure just hides the number. */
 export function useNavCounts(page: string, opts: { enabled: boolean; reviews: boolean }) {
   const [counts, setCounts] = useState<{ inbox?: number; reviews?: number }>({});
-  useEffect(() => {
+  const live = useRef(true);
+  const load = () => {
     if (!opts.enabled) return;
-    let live = true;
     const tasks = api<unknown[]>('GET', '/api/tasks?view=team').then((l) => l.length).catch(() => undefined);
     const crs = opts.reviews ? api<unknown[]>('GET', '/api/change-requests').then((l) => l.length).catch(() => undefined) : Promise.resolve(undefined);
-    Promise.all([tasks, crs]).then(([inbox, reviews]) => { if (live) setCounts({ inbox, reviews }); });
-    return () => { live = false; };
-  }, [page, opts.enabled, opts.reviews]);
+    return Promise.all([tasks, crs]).then(([inbox, reviews]) => { if (live.current) setCounts({ inbox, reviews }); });
+  };
+  useEffect(() => { live.current = true; void load(); return () => { live.current = false; }; }, [page, opts.enabled, opts.reviews]);
+  useLive(load, opts.enabled, ['work', 'reviews']);
   return counts;
 }
 

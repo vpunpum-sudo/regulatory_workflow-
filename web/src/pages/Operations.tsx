@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLive } from '../live';
 import { api } from '../api';
 import { FlowProgress, type FlowView, type StepCounts, type StepTimes } from './FlowProgress';
 import { formatDuration } from '../duration';
@@ -194,6 +195,7 @@ export function Operations() {
     } catch (e) { fail(e); }
   };
   useEffect(() => void load(), []);
+  useLive(() => Promise.all([load(), loadList()]), true, ['work']);
   // The item list follows the tab and the search box (after a short pause while typing).
   const loadList = async (t = tab, q = search) => {
     try {

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Db } from '../db/pool.js';
 import type { ApiMetrics } from '../obs/metrics.js';
@@ -24,6 +24,8 @@ import type { ComponentService } from '../design/components.js';
 import type { DataService } from '../data/service.js';
 import type { OpsService } from '../ops/service.js';
 import type { AuditService } from '../audit/service.js';
+import { TOPICS, type RealtimeHub, type Topic } from './realtime.js';
+import { decide } from '../iam/policy.js';
 
 /**
  * HTTP API (Phase 2). Every request carries an OIDC bearer token; the principal is synced from
@@ -62,6 +64,8 @@ export interface ApiDeps {
   ops?: OpsService;
   /** Audit log viewer and hash-chain check (auditor, platform admin). */
   audit?: AuditService;
+  /** Push of "something changed" to open browsers (GET /api/events); without it the route answers 404 and pages poll. */
+  realtime?: RealtimeHub;
   /** Requests per minute (ASVS V11/V13): per signed-in user, failed sign-ins per address, open routes per address. */
   rateLimit?: { perUser?: number; authFailuresPerIp?: number; openPerIp?: number };
   /** How long a verified token's principal is reused before claims are synced again. */
@@ -70,6 +74,13 @@ export interface ApiDeps {
   metrics?: ApiMetrics;
   /** One JSON log line per request on stdout: id, method, route, status, ms, user id. No bodies, tokens or query strings. */
   accessLog?: boolean;
+  /**
+   * Shared secret of the proxy in front of the API (the Worker in src/worker/static.ts sends it as `x-proxy-secret` together
+   * with the visitor's address in `x-client-ip`). Only a request that carries the right secret may name its own client address
+   * for rate limiting; without it every visitor behind the proxy would share the proxy's address and one person's failed
+   * sign-ins could lock everyone out. Without a secret the connection's address is always used.
+   */
+  trustedProxySecret?: string;
 }
 
 type Handler = (ctx: { p: Principal; params: Record<string, string>; body: any; query: URLSearchParams; headers: IncomingMessage["headers"] }) => Promise<unknown>;
@@ -79,8 +90,25 @@ class Binary {
   constructor(readonly bytes: Buffer, readonly contentType: string, readonly filename: string) {}
 }
 
+/** An answer the handler writes itself: an open event stream. */
+class Stream {
+  constructor(readonly start: (res: ServerResponse, headers: Record<string, string>) => boolean) {}
+}
+
 const MAX_BODY = 1_000_000;
 const MAX_HOOK_BYTES = 256_000;
+
+/** The address used for per-address rate limits: the connection's, or the one a trusted proxy reports (see ApiDeps.trustedProxySecret). */
+export function clientIp(req: Pick<IncomingMessage, 'headers' | 'socket'>, secret?: string): string {
+  const direct = req.socket.remoteAddress ?? '?';
+  const given = req.headers['x-proxy-secret'];
+  const reported = req.headers['x-client-ip'];
+  if (secret && typeof given === 'string' && typeof reported === 'string' && given.length === secret.length
+      && timingSafeEqual(Buffer.from(given), Buffer.from(secret)) && /^[0-9a-fA-F:.]{3,45}$/.test(reported.trim())) {
+    return reported.trim();
+  }
+  return direct;
+}
 
 export interface ApiServer extends Server { routeTable: Array<{ method: string; path: string; open: boolean }> }
 
@@ -111,6 +139,20 @@ export function createApi(deps: ApiDeps): ApiServer {
     'SELECT t.key, t.name, o.key AS "orgUnit" FROM iam.teams t JOIN iam.org_units o ON o.id = t.org_unit_id WHERE t.active ORDER BY t.key')).rows);
   // Liveness for the host and the keep-awake ping (no sign-in, says nothing about data).
   route('GET', '/api/health', async () => ({ ok: true }), false, true);
+  // Push channel: one long-lived response that says which topics changed, never what changed. The page
+  // refetches through the normal routes, so team and role rules apply exactly as before.
+  route('GET', '/api/events', async ({ p }) => {
+    const hub = deps.realtime;
+    if (!hub) throw new NotFoundError('realtime is not enabled');
+    const may: Record<Topic, boolean> = {
+      work: true, teams: true,
+      reviews: decide(p, 'workflow.read', { type: 'change_request' }).allow,
+      design: decide(p, 'workflow.read', { type: 'workflow' }).allow,
+      access: decide(p, 'iam.manage', { type: 'access' }).allow,
+    };
+    const topics = new Set(TOPICS.filter((t) => may[t]));
+    return new Stream((res, headers) => hub.attach(res, p.userId, topics, headers));
+  });
   route('GET', '/api/me', async ({ p }) => ({ userId: p.userId, username: p.username, roles: [...p.roles].sort(), teams: [...p.teams].sort(), orgUnits: [...p.orgUnits].sort() }));
   // Org structure is data (AT-31): the platform admin adds an org unit and its teams; people join a
   // team through the IdP group "/org/<team>".
@@ -269,6 +311,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       name: str(body, 'name'), ownerTeam: str(body, 'ownerTeam'), config: body?.config,
       rowVersion: typeof body?.rowVersion === 'number' ? body.rowVersion : undefined,
     }));
+    route('POST', '/api/integration/connectors/import-openapi', async ({ p, body }) => integ.draftFromOpenApi(p, body?.spec));
     route('POST', '/api/integration/connectors/:key/test', async ({ p, params, body }) => {
       const input = body?.input ?? {};
       if (typeof input !== 'object' || Array.isArray(input)) throw new ValidationError('body.input must be an object');
@@ -493,6 +536,7 @@ export function createApi(deps: ApiDeps): ApiServer {
     route('GET', '/api/ai/status', async ({ p }) => ai.status(p));
     route('GET', '/api/versions/:id/ai/proposals', async ({ p, params }) => ai.list(p, params.id!));
     route('POST', '/api/versions/:id/ai/proposals', async ({ p, params, body }) => ai.propose(p, params.id!, str(body, 'request')));
+    route('POST', '/api/versions/:id/ai/test-cases', async ({ p, params, body }) => ai.suggestCases(p, params.id!, (body as { request?: string } | undefined)?.request));
     route('POST', '/api/ai/proposals/:id/apply', async ({ p, params }) => ai.apply(p, params.id!));
     route('POST', '/api/ai/proposals/:id/discard', async ({ p, params }) => (await ai.discard(p, params.id!), { ok: true }));
   }
@@ -554,7 +598,7 @@ export function createApi(deps: ApiDeps): ApiServer {
   }
 
   const server = createServer(async (req, res) => {
-    const ip = req.socket.remoteAddress ?? '?';
+    const ip = clientIp(req, deps.trustedProxySecret);
     // Every answer carries a request id, so a user's report can be matched to the log line.
     const incoming = req.headers['x-request-id'];
     const requestId = typeof incoming === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(incoming) ? incoming : randomUUID();
@@ -597,6 +641,12 @@ export function createApi(deps: ApiDeps): ApiServer {
       if (!open && !limits.perUser.take(p.userId)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
       const body = open && raw ? await readBytes(req, MAX_HOOK_BYTES) : raw ? await readBytes(req, MAX_UPLOAD_BYTES) : req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' ? await readJson(req) : undefined;
       const out = await handler({ p, params, body, query: url.searchParams, headers: req.headers });
+      if (out instanceof Stream) {
+        if (!out.start(res, { ...SECURITY_HEADERS, 'content-security-policy': "default-src 'none'; frame-ancestors 'none'" })) {
+          return send(res, 429, { error: 'rate_limited', message: 'too many open event streams' }, { 'retry-after': '30' });
+        }
+        return;
+      }
       if (out instanceof Binary) return sendBinary(res, out);
       send(res, 200, out);
     } catch (err) {

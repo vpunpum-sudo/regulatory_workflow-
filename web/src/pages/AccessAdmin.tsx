@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLive } from '../live';
 import { api } from '../api';
 import { TeamsAdmin, type AdminTeam } from './TeamsAdmin';
 import { dateLocale, useLocale, useT } from '../locale';
@@ -41,6 +42,7 @@ export function AccessAdmin() {
     } catch (e) { setError((e as Error).message); }
   };
   useEffect(() => void load(), []);
+  useLive(load, true, ['access', 'teams']);
   const run = async (what: string, fn: () => Promise<unknown>) => {
     try { await fn(); setSaved(what); setError(null); await load(); setChanges((n) => n + 1); } catch (e) { setError((e as Error).message); setSaved(null); }
   };

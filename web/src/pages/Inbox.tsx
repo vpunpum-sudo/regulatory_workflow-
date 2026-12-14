@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLive } from '../live';
 import { api, ApiError, download, upload } from '../api';
 import { Annotator } from '../annotate/Annotator';
 import { ScreenRenderer, checkForm, collectForm, screenCss, type FileApi } from '../../../src/ui/renderer';
@@ -29,6 +30,7 @@ export function Inbox() {
     setMe(who.userId ?? who.username);
   };
   useEffect(() => { loadExtensions().then(load).catch((e) => setMsg(e.message)); }, [view]);
+  useLive(load, true, ['work']);
 
   const act = async (fn: () => Promise<unknown>) => {
     try { setMsg(null); await fn(); await load(); } catch (e) { setMsg((e as Error).message); }
