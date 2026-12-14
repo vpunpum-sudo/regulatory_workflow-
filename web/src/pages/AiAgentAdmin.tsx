@@ -58,7 +58,7 @@ export function AiAgentAdmin() {
   ];
 
   return (
-    <section className="ai-admin" aria-labelledby="ai-h">
+    <section className="pad ai-admin" aria-labelledby="ai-h">
       <h2 id="ai-h">{t('ตั้งค่า AI Agent', 'AI agent settings')}</h2>
       <p className="muted small">
         {t('AI ช่วยร่างการเปลี่ยนแปลง Workflow เท่านั้น ไม่เคยบันทึกหรือเผยแพร่เอง คนต้องกดใช้และผ่านการอนุมัติตามปกติ · ค่าที่ตั้งที่นี่ใช้ทันที ไม่ต้องรีสตาร์ท และทุกการเปลี่ยนแปลงถูกบันทึกใน Audit Log',
