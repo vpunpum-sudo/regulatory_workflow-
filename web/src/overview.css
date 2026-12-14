@@ -14,7 +14,7 @@ a.btn.small { min-height: 32px; padding: 4px 14px; font-size: 13px; }
 a.btn .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: inline-grid; place-items: center; font-size: 12px; background: var(--accent); color: #1d2508; }
 
 /* Overview (UX step 3) */
-.overview { max-width: 1400px; }
+.overview { max-width: none; width: 100%; }
 .overview .hero { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 8px 24px; margin: 4px 0 22px; }
 .overview .hello { grid-column: 1 / -1; margin: 0; font-size: 15px; }
 .overview .hero-title { margin: 0; font-size: clamp(24px, 3vw, 38px); font-weight: 500; line-height: 1.25; letter-spacing: -.02em; }
