@@ -258,7 +258,7 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
         {!item.claimedBy && <>{en ? 'Waiting in the team queue. Accept it to start working and let the team know it is taken.' : 'งานรออยู่ในคิวของทีม กด "รับงาน" เพื่อตอบรับว่าได้รับงานแล้วและเริ่มดำเนินการ'}</>}
       </div>
       <div className="row">
-        <button className={item.claimedBy ? '' : 'primary'} disabled={mine} onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/claim`))}>{mine ? (en ? 'Accepted' : 'รับงานแล้ว') : (en ? 'Accept work item' : 'รับงาน')}</button>
+        <button className={item.claimedBy ? '' : 'primary'} onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/claim`))}>{en ? 'Accept work item' : 'รับงาน'}</button>
         <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/release`))}>{en ? 'Return to queue' : 'คืนงานเข้าคิว'}</button>
         <button onClick={() => { const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)'); if (u) act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: u })); }}>{en ? 'Delegate' : 'ส่งต่อ'}</button>
       </div>
