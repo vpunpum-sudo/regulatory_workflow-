@@ -26,6 +26,8 @@ services:
         sync: false
       - key: BOOTSTRAP_ADMINS           # comma-separated e-mail addresses of the first administrators
         sync: false
+      - key: DB_POOL_MAX                # connections this API may hold; Supabase session pooler allows 15 in total
+        value: "8"
       - key: DATABASE_URL               # Supabase → Connect → Session pooler (secret)
         sync: false
       - key: S3_ENDPOINT                # https://<ref>.storage.supabase.co/storage/v1/s3
