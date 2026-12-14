@@ -31,7 +31,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   const [available, setAvailable] = useState<ExternalField[]>([]);
   const [teams, setTeams] = useState<string[]>([]);
   const [dictionary, setDictionary] = useState<DictEntry[]>([]);
-  const [datasets, setDatasets] = useState<{ key: string; name: string }[]>([]);
+  const [datasets, setDatasets] = useState<{ key: string; name: string; archived?: boolean }[]>([]);
   const [screens, setScreens] = useState<Array<{ key: string; name: string; latest: { id: string; version: number } | null }>>([]);
   const [template, setTemplate] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
@@ -71,7 +71,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     api<{ key: string }[]>('GET', '/api/teams').then((t) => setTeams(t.map((x) => x.key))).catch(() => setTeams([]));
     api<ExternalField[]>('GET', '/api/screen-fields').then(setAvailable).catch(() => setAvailable([]));
     api<DictEntry[]>('GET', '/api/data/fields').then(setDictionary).catch(() => setDictionary([]));
-    api<{ key: string; name: string }[]>('GET', '/api/data/datasets').then(setDatasets).catch(() => setDatasets([]));
+    api<{ key: string; name: string; archived?: boolean }[]>('GET', '/api/data/datasets').then(setDatasets).catch(() => setDatasets([]));
     api<Array<{ key: string; name: string; latest: { id: string; version: number } | null }>>('GET', '/api/artifacts?kind=screen').then(setScreens).catch(() => setScreens([]));
     api<ComponentManifest[]>('GET', '/api/components').then((list) => {
       for (const m of list) if (!registry.get(m.key)) registry.register(m);
@@ -249,7 +249,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, onRename, onMove, onDelete, onClose }: {
-  f: FieldDef; body: ScreenBody; roles: string[]; disabled: boolean; dictionary: DictEntry[]; datasets: { key: string; name: string }[];
+  f: FieldDef; body: ScreenBody; roles: string[]; disabled: boolean; dictionary: DictEntry[]; datasets: { key: string; name: string; archived?: boolean }[];
   onPatch: (p: Partial<FieldDef>) => void; onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onDelete: () => void; onClose: () => void;
 }) {
   const tr = useT();
@@ -301,7 +301,7 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, o
               onPatch({ config: next });
             }}>
               <option value="">{tr('— กำหนดเอง —', '— Custom —')}</option>
-              {datasets.map((d) => <option key={d.key} value={d.key}>{d.name} ({d.key})</option>)}
+              {datasets.filter((d) => !d.archived || d.key === config.reference).map((d) => <option key={d.key} value={d.key}>{d.name} ({d.key}){d.archived ? tr(' · เก็บถาวร', ' · archived') : ''}</option>)}
             </select>
           </Field>
         );

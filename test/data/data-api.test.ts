@@ -169,3 +169,47 @@ test('screens: dictionary links must match the data type; dropdowns take current
   await svc.submit(task.id, 'bob', 'team_b', { a_request: { district: 'BKK-01', phone: '021234567' } });
   assert.equal((await backend.getInstance(inst.id)).status, 'completed');
 });
+
+test('Reference Data: delete entries, archive and delete datasets; a dataset a screen uses cannot be deleted', async () => {
+  const schema = { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] };
+  const mk = (key: string) => call('gus', 'POST', '/api/data/datasets', { key, name: key, recordSchema: schema, classification: 'public', ownerTeam: 'team_gis' });
+  assert.equal((await mk('lines')).status, 200);
+  assert.equal((await mk('scratch')).status, 200);
+  const put = (k: string, code: string) => call('gus', 'PUT', `/api/data/datasets/${k}/records/${code}`, { data: { name: code }, validFrom: '2026-01-01' });
+  for (const c of ['A', 'B']) { await put('lines', c); await put('scratch', c); }
+  await call('gus', 'PUT', '/api/data/datasets/lines/records/B', { data: { name: 'B2' }, validFrom: '2027-01-01' });
+
+  // Entries: only the owner team deletes; every version goes; the audit log keeps what was removed.
+  assert.equal((await call('dana', 'DELETE', '/api/data/datasets/lines/records/B')).status, 403);
+  assert.equal((await call('erin', 'DELETE', '/api/data/datasets/lines/records/B')).status, 403);
+  assert.deepEqual((await call('gus', 'DELETE', '/api/data/datasets/lines/records/B')).body, { code: 'B', deletedVersions: 2 });
+  assert.equal((await call('gus', 'DELETE', '/api/data/datasets/lines/records/B')).status, 404);
+  assert.deepEqual((await call('erin', 'GET', '/api/data/datasets/lines/records?all=true')).body.map((r: any) => r.code), ['A']);
+  const del = await db.query(`SELECT data FROM audit.log WHERE action = 'data.record.delete'`);
+  assert.equal(del.rows[0]!.data.versions.length, 2);
+
+  // A screen binds a dropdown to "lines": deleting is refused (archive instead); an unused one is deleted.
+  const body: ScreenBody = { nodeId: 'a_request', dataSchema: {}, fields: [
+    { path: 'a_request.line', component: 'core.select', label: { th: 'สาย' }, config: { reference: 'lines' }, access: { team_b: 'edit' }, layout: { desktop: { span: 6 } } }],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_b'] }] };
+  assert.equal((await call('dana', 'POST', '/api/artifacts', { kind: 'screen', key: 'scr_lines', name: 'scr_lines', ownerTeam: 'platform', body: { ...body, dataSchema: rebuildSchema(body) } })).status, 200);
+  assert.deepEqual((await call('erin', 'GET', '/api/data/datasets/lines/usage')).body.map((u: any) => u.screen), ['scr_lines']);
+  const blocked = await call('gus', 'DELETE', '/api/data/datasets/lines');
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.body.message, /scr_lines.*archive/);
+  assert.equal((await call('dana', 'DELETE', '/api/data/datasets/scratch')).status, 403);
+  assert.deepEqual((await call('gus', 'DELETE', '/api/data/datasets/scratch')).body, { key: 'scratch', deletedEntries: 2 });
+  assert.ok(!(await call('erin', 'GET', '/api/data/datasets')).body.some((d: any) => d.key === 'scratch'));
+
+  // Archive: flagged, read-only, still serves its options to screens; restore reverses it.
+  assert.equal((await call('dana', 'PUT', '/api/data/datasets/lines/archive', { archived: true })).status, 403);
+  assert.equal((await call('gus', 'PUT', '/api/data/datasets/lines/archive', { archived: true })).status, 200);
+  assert.equal((await call('erin', 'GET', '/api/data/datasets')).body.find((d: any) => d.key === 'lines').archived, true);
+  assert.equal((await put('lines', 'C')).status, 409);
+  assert.equal((await call('gus', 'DELETE', '/api/data/datasets/lines/records/A')).status, 409);
+  assert.deepEqual([...(await data.options(['lines'])).get('lines')!], [{ value: 'A', label: 'A' }]);
+  assert.equal((await call('gus', 'PUT', '/api/data/datasets/lines/archive', { archived: false })).status, 200);
+  assert.equal((await put('lines', 'C')).status, 200);
+  const actions = await db.query(`SELECT action FROM audit.log WHERE resource_type = 'reference_dataset' AND action LIKE 'data.dataset.%' ORDER BY id`);
+  assert.deepEqual(actions.rows.map((r) => r.action).slice(-3), ['data.dataset.delete', 'data.dataset.archive', 'data.dataset.restore']);
+});
