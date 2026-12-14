@@ -235,7 +235,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
           </div>
           <div className="frame" style={{ width: DEVICE_WIDTH[device], zoom: Math.min(1, avail / DEVICE_WIDTH[device]) }} data-device={device}>
             {preview && preview.fields.length === 0 && <p className="muted pad">{tr('ยังไม่มีช่องที่บทบาทนี้เห็น — เพิ่ม Component จากด้านซ้าย', 'No field is visible to this role yet. Add a component from the left.')}</p>}
-            {preview && <ScreenRenderer projection={preview} registry={registry} onSelectField={setSelected} selectedPath={selected ?? undefined} />}
+            {preview && <ScreenRenderer projection={preview} registry={registry} teams={teams.map((k) => ({ key: k, name: k }))} onSelectField={setSelected} selectedPath={selected ?? undefined} />}
           </div>
           <details>
             <summary>{tr('ข้อมูลตัวอย่างสำหรับ Preview (JSON)', 'Sample data for the preview (JSON)')}</summary>

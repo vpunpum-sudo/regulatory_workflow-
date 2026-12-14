@@ -223,3 +223,28 @@ test('repeating group: typed columns (date, select, checkbox), required columns,
   const read = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_b', { r: { people: [row] } }), registry }));
   assert.match(read, /ตัวแทน/); assert.match(read, /1 พฤษภาคม 2533/); assert.match(read, /✓/);
 });
+
+test('team picker, signature and image', () => {
+  const acc = { team_a: 'edit' as const, team_b: 'read' as const };
+  const b: ScreenBody = {
+    nodeId: 'z', dataSchema: {},
+    fields: [
+      { path: 'z.team', component: 'core.team_picker', label: { th: 'ทีมรับ' }, access: acc, layout: d },
+      { path: 'z.sig', component: 'core.signature', label: { th: 'ลายเซ็น' }, access: acc, layout: d },
+      { path: 'z.pic', component: 'core.image', label: { th: 'แผนผัง' }, config: { url: 'https://example.go.th/a.png', alt: 'แผนผังสถานที่' }, access: acc, layout: { desktop: { span: 12 } } },
+    ],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }],
+  };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_z', version: 1 };
+  assert.doesNotThrow(() => validateScreen(s, registry));
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.ok(applySubmission(s, 'team_a', {}, { z: { team: 'licensing', sig: png } }).ok);
+  for (const bad of [{ team: 'Bad Team' }, { sig: 'data:text/html;base64,AAAA' }, { sig: 'https://x.test/s.png' }]) assert.ok(!applySubmission(s, 'team_a', {}, { z: bad }).ok, JSON.stringify(bad));
+  const edit = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_a', {}), registry, teams: [{ key: 'licensing', name: 'ทีมใบอนุญาต' }] }));
+  assert.match(edit, /<option value="licensing">ทีมใบอนุญาต/); assert.match(edit, /<canvas/); assert.match(edit, /<img[^>]*src="https:\/\/example.go.th\/a.png"[^>]*alt="แผนผังสถานที่"/);
+  const read = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_b', { z: { team: 'licensing', sig: png } }), registry, teams: [{ key: 'licensing', name: 'ทีมใบอนุญาต' }] }));
+  assert.match(read, /ทีมใบอนุญาต/); assert.match(read, /<img[^>]*src="data:image\/png;base64,iVBORw0KGgo="/); assert.doesNotMatch(read, /<canvas|<select/);
+  // A non-https image address is never rendered.
+  const evil = { ...s, fields: s.fields.map((f) => (f.component === 'core.image' ? { ...f, config: { url: 'javascript:alert(1)' } } : f)) };
+  assert.doesNotMatch(renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(evil, 'team_a', {}), registry })), /javascript:/);
+});

@@ -235,6 +235,17 @@ export const coreComponents: ComponentManifest[] = [
     permissions: { requires: ['field.read'], dataClassMax: 'confidential' },
     events: [],
     examples: { config: { source: 'n.items', category: 'item', value: 'qty', unit: 'ชิ้น' }, valid: [[{ item: 'สายไฟ', qty: 2 }], []], invalid: ['สายไฟ', { item: 'สายไฟ' }] } }),
+  // Team chosen from the teams of the organisation; stores the team key. (A user picker is not offered: there is no user directory API.)
+  core({ key: 'core.team_picker', version: '1.0.0', name: { th: 'เลือกทีม', en: 'Team picker' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', additionalProperties: false },
+    validation: { rules: ['required', 'team.key'] },
+    examples: { config: {}, valid: ['licensing', 'team_a'], invalid: ['Licensing', 'a b', 12, null] } }),
+  // Hand-drawn signature, stored as a small PNG data URL.
+  core({ key: 'core.signature', version: '1.0.0', name: { th: 'ลายเซ็น', en: 'Signature' }, category: 'basic', binds: ['string'], devices: ALL,
+    configSchema: { type: 'object', properties: { height: { type: 'integer', minimum: 80, maximum: 400 } }, additionalProperties: false },
+    validation: { rules: ['required', 'signature.png'] },
+    errors: [{ code: 'SIGNATURE_TOO_LARGE', recoverable: true, userMessage: { th: 'ลายเซ็นใหญ่เกินไป ลองเซ็นใหม่ให้เล็กลง', en: 'The signature is too large; sign again smaller.' } }],
+    examples: { config: { height: 120 }, valid: ['data:image/png;base64,iVBORw0KGgo='], invalid: ['data:text/html;base64,PGI+', 'https://x.test/a.png', 12, null] } }),
   // Layout-only components: they show text or structure, hold no data and are never submitted.
   // Their schema node is `{ type: 'null', 'x-kind': 'static' }`; the label is the text shown.
   core({ key: 'core.heading', version: '1.0.0', name: { th: 'หัวข้อ', en: 'Heading' }, category: 'basic', binds: ['static'],
@@ -250,6 +261,12 @@ export const coreComponents: ComponentManifest[] = [
     permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
     examples: { config: { tone: 'warning' }, valid: [null], invalid: ['x', 1] } }),
   // Groups the fields after it, up to the next section, in a box that can be collapsed.
+  // Picture from a web address (https only), with a text alternative.
+  core({ key: 'core.image', version: '1.0.0', name: { th: 'รูปภาพ', en: 'Image' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', properties: { url: { type: 'string', pattern: '^https://[^\\s]+$' }, alt: { type: 'string' }, maxHeight: { type: 'integer', minimum: 40, maximum: 800 } }, additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    security: { network: ['*'], secrets: [], sandbox: 'first-party' },
+    examples: { config: { url: 'https://example.go.th/a.png', alt: 'แผนผัง' }, valid: [null], invalid: ['x', 1] } }),
   core({ key: 'core.section', version: '1.0.0', name: { th: 'กลุ่มที่ย่อได้', en: 'Collapsible section' }, category: 'basic', binds: ['static'],
     configSchema: { type: 'object', properties: { collapsible: { type: 'boolean' }, collapsed: { type: 'boolean' } }, additionalProperties: false },
     permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],

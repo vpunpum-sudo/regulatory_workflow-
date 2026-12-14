@@ -29,6 +29,7 @@ export function schemaForComponent(component: string, config: Record<string, unk
     case 'core.divider':
     case 'core.help':
     case 'core.section':
+    case 'core.image':
       return { type: 'null', 'x-kind': 'static' };
     case 'core.chart':
       return { type: 'array', items: { type: 'object' } };
@@ -68,6 +69,10 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return pointSchema();
     case 'eng.map_draw':
       return featuresSchema(config.geometryTypes as GeometryType[] | undefined, config.maxFeatures as number | undefined);
+    case 'core.team_picker':
+      return { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' };
+    case 'core.signature':
+      return { type: 'string', pattern: '^data:image/png;base64,[A-Za-z0-9+/=]+$', maxLength: 150000 };
     case 'core.email':
       return { type: 'string', format: 'email', maxLength: 254 };
     case 'core.phone':

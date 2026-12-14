@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactElement, type ReactNode } from 'react';
 import type { ComponentRegistry } from './registry.js';
 import { EMAIL_PATTERN, NATIONAL_ID_PATTERN, PHONE_PATTERN, URL_PATTERN, formatNationalId, isThaiNationalId } from './formats.js';
 import { computedValue, getPath, shownOn } from './screen.js';
@@ -67,6 +67,9 @@ export const screenCss = `
 .wf-table th, .wf-table td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; }
 .wf-table td input { width: 100%; box-sizing: border-box; }
 .wf-computed { font-weight: 600; }
+.wf-signature canvas { width: 100%; max-width: 600px; border: 1px dashed #999; border-radius: 4px; background: #fff; touch-action: none; display: block; }
+.wf-signature-img { max-width: 300px; background: #fff; border: 1px solid #ccc; border-radius: 4px; }
+.wf-image { max-width: 100%; object-fit: contain; align-self: flex-start; }
 .wf-table td select { width: 100%; box-sizing: border-box; }
 @container (max-width: 767px) { .wf-cards table, .wf-cards tbody, .wf-cards tr, .wf-cards td { display: block; } .wf-cards thead { display: none; } .wf-cards tr { border: 1px solid #ccc; border-radius: 6px; margin-bottom: 8px; padding: 4px; } .wf-cards td { border: 0; } .wf-cards td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: #666; } }
 .wf-section { grid-column: 1 / -1; border: 1px solid var(--wf-line, #ccc); border-radius: 6px; padding: 8px 12px; }
@@ -206,7 +209,7 @@ const show = (v: unknown) =>
   v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
 
 export type Locale = 'th' | 'en';
-const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null }>({ locale: 'th', live: null });
+const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null; teams?: Array<{ key: string; name: string }> }>({ locale: 'th', live: null });
 export const labelOf = (l: { th: string; en?: string }, locale: Locale) => (locale === 'en' && l.en ? l.en : l.th);
 
 const TEXT = {
@@ -395,6 +398,10 @@ function BoqControl({ f }: { f: Field }) {
 /** Heading, divider and help text: shown from the field's label, hold no value. */
 function StaticControl({ f, locale }: { f: Field; locale: Locale }) {
   const text = labelOf(f.label, locale);
+  if (f.component === 'core.image') {
+    const url = typeof f.config.url === 'string' && /^https:\/\//.test(f.config.url) ? f.config.url : '';
+    return url ? <><img className="wf-image" id={`f-${f.path}`} src={url} alt={(f.config.alt as string | undefined) ?? text} style={{ maxHeight: (f.config.maxHeight as number | undefined) ?? 320 }} referrerPolicy="no-referrer" loading="lazy" /><span className="wf-sr">{text}</span></> : <div className="na" id={`f-${f.path}`}>{text}</div>;
+  }
   if (f.component === 'core.divider') return <><hr className="wf-divider" id={`f-${f.path}`} /><span className="wf-sr">{text}</span></>;
   if (f.component === 'core.help') return <p className={`wf-help wf-help-${f.config.tone === 'warning' ? 'warning' : 'info'}`} id={`f-${f.path}`} role={f.config.tone === 'warning' ? 'note' : undefined}>{text}</p>;
   return <h3 className={`wf-heading wf-heading-${(f.config.size as string | undefined) ?? 'medium'}`} id={`f-${f.path}`}>{text}</h3>;
@@ -415,7 +422,7 @@ function Section({ f, locale, shown, selected, onSelect, children }: { f: Field;
 }
 
 function Control({ f }: { f: Field }): ReactElement {
-  const { locale } = useContext(Ctx);
+  const { locale, teams } = useContext(Ctx);
   const id = `f-${f.path}`;
   if (f.component === 'doc.file') return <FileControl f={f} />;
   if (f.component === 'eng.map_point') return <MapPointControl f={f} />;
@@ -423,10 +430,13 @@ function Control({ f }: { f: Field }): ReactElement {
   if (f.component === 'core.table') return <TableControl f={f} />;
   if (f.component === 'core.computed') return <ComputedControl f={f} />;
   if (f.component === 'core.chart') return <ChartControl f={f} />;
+  if (f.component === 'core.signature') return <SignatureControl f={f} />;
   if (f.component === 'ext.boq_calculator') return <BoqControl f={f} />;
   const options = (f.config.options as Option[] | undefined) ?? [];
   if (f.mode === 'read') {
-    const text = f.component === 'core.date' ? formatDate(f.value, f.config.calendar, locale)
+    const teamName = f.component === 'core.team_picker' ? teams?.find((x) => x.key === f.value)?.name : undefined;
+    const text = f.component === 'core.team_picker' ? (teamName || show(f.value))
+      : f.component === 'core.date' ? formatDate(f.value, f.config.calendar, locale)
       : f.component === 'core.datetime' ? formatDateTime(f.value, f.config.calendar, locale)
       : f.component === 'core.select' || f.component === 'core.radio' ? (options.find((o) => o.value === f.value)?.label ?? show(f.value))
         : f.component === 'core.multiselect' ? (Array.isArray(f.value) && f.value.length ? f.value.map((v) => options.find((o) => o.value === v)?.label ?? String(v)).join(', ') : '—')
@@ -437,6 +447,16 @@ function Control({ f }: { f: Field }): ReactElement {
     return f.component === 'core.textarea' ? <div className="ro wf-pre" id={id} data-path={f.path}>{text}</div> : <div className="ro" id={id} data-path={f.path}>{text}</div>;
   }
   switch (f.component) {
+    case 'core.team_picker': {
+      return teams
+        ? (
+          <select id={id} name={f.path} defaultValue={(f.value as string | undefined) ?? ''} required={f.required}>
+            <option value="">—</option>
+            {teams.map((x) => <option key={x.key} value={x.key}>{x.name || x.key}</option>)}
+          </select>
+        )
+        : <input id={id} name={f.path} type="text" defaultValue={f.value as string | undefined} required={f.required} maxLength={63} placeholder="team_key" />;
+    }
     case 'core.number':
       return <input id={id} name={f.path} type="number" defaultValue={f.value as number | undefined} required={f.required}
         min={f.config.min as number | undefined} max={f.config.max as number | undefined} step={(f.config.step as number | undefined) ?? 'any'} />;
@@ -488,6 +508,28 @@ function Control({ f }: { f: Field }): ReactElement {
         ? <textarea id={id} name={f.path} defaultValue={f.value as string | undefined} required={f.required} maxLength={f.config.maxLength as number | undefined} />
         : <input id={id} name={f.path} type="text" defaultValue={f.value as string | undefined} required={f.required} minLength={f.config.minLength as number | undefined} maxLength={f.config.maxLength as number | undefined} placeholder={f.config.placeholder as string | undefined} />;
   }
+}
+
+/** Signature pad: drawn with the pointer or a finger, stored as a PNG data URL in a hidden input. */
+function SignatureControl({ f }: { f: Field }) {
+  const { locale } = useContext(Ctx);
+  const [value, setValue] = useState(typeof f.value === 'string' && /^data:image\/png;base64,/.test(f.value) ? f.value : '');
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef(false);
+  const height = (f.config.height as number | undefined) ?? 120;
+  if (f.mode === 'read') return value ? <img className="ro wf-signature-img" id={`f-${f.path}`} data-path={f.path} src={value} alt={labelOf(f.label, locale)} /> : <div className="ro" id={`f-${f.path}`} data-path={f.path}>—</div>;
+  const pos = (e: PointerEvent<HTMLCanvasElement>) => { const r = e.currentTarget.getBoundingClientRect(); return [(e.clientX - r.left) * (e.currentTarget.width / r.width), (e.clientY - r.top) * (e.currentTarget.height / r.height)] as const; };
+  const down = (e: PointerEvent<HTMLCanvasElement>) => { drawing.current = true; e.currentTarget.setPointerCapture?.(e.pointerId); const c = e.currentTarget.getContext('2d')!; const [x, y] = pos(e); c.lineWidth = 2; c.lineCap = 'round'; c.strokeStyle = '#111'; c.beginPath(); c.moveTo(x, y); };
+  const move = (e: PointerEvent<HTMLCanvasElement>) => { if (!drawing.current) return; const c = e.currentTarget.getContext('2d')!; const [x, y] = pos(e); c.lineTo(x, y); c.stroke(); };
+  const up = (e: PointerEvent<HTMLCanvasElement>) => { if (!drawing.current) return; drawing.current = false; setValue(e.currentTarget.toDataURL('image/png')); };
+  const clear = () => { const c = canvas.current; c?.getContext('2d')?.clearRect(0, 0, c.width, c.height); setValue(''); };
+  return (
+    <div className="wf-signature" id={`f-${f.path}`} data-path={f.path}>
+      <canvas ref={canvas} width={600} height={height * 2} style={{ height }} aria-label={labelOf(f.label, locale)} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} />
+      <input type="hidden" name={f.path} value={value} />
+      <button type="button" className="wf-link" onClick={clear}>{locale === 'en' ? 'Clear' : 'ล้าง'}</button>
+    </div>
+  );
 }
 
 function DateInput({ f }: { f: Field }) {
@@ -616,7 +658,7 @@ function setPath(data: Record<string, unknown>, path: string, value: unknown) {
   cur[parts.at(-1)!] = value;
 }
 
-export function ScreenRenderer({ projection, registry, onSelectField, selectedPath, files, errors, locale = 'th' }: {
+export function ScreenRenderer({ projection, registry, onSelectField, selectedPath, files, errors, locale = 'th', teams }: {
   projection: ScreenProjection;
   registry: ComponentRegistry;
   /** Attachments of the task on screen; without it doc.file fields show a placeholder. */
@@ -627,6 +669,8 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
   /** Field errors to show under each field (from the client check or the server). */
   errors?: Array<{ path: string; message: string }>;
   locale?: Locale;
+  /** Teams a core.team_picker offers; without them the picker is a text box. */
+  teams?: Array<{ key: string; name: string }>;
 }) {
   const t = TEXT[locale];
   // Values on screen, kept current while the user types, so computed fields update live.
@@ -683,7 +727,7 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
     else groups.push({ fields: [f] });
   }
   return (
-    <Ctx.Provider value={{ locale, live }}>
+    <Ctx.Provider value={{ locale, live, teams }}>
     <Files.Provider value={files ?? null}>
     <div className="wf-host">
     <form className="wf-screen" data-screen={projection.key} data-version={projection.version} noValidate

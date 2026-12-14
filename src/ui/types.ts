@@ -5,7 +5,7 @@ import type { Condition } from '../runtime/types.js';
 export const ALL_TEAMS = '*';
 
 /** Components that only show text or structure: no data, never submitted. */
-export const STATIC_COMPONENTS: ReadonlySet<string> = new Set(['core.heading', 'core.divider', 'core.help', 'core.section']);
+export const STATIC_COMPONENTS: ReadonlySet<string> = new Set(['core.heading', 'core.divider', 'core.help', 'core.image', 'core.section']);
 
 export type FieldAccess = 'edit' | 'read' | 'hidden';
 
