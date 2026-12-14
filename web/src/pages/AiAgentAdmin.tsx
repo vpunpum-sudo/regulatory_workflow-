@@ -5,8 +5,9 @@ import '../aiadmin.css';
 
 /**
  * AI agent (platform admin only): provider, model, monthly and per-person token budgets, this
- * month's usage and a connection test. The API key is not entered here: it lives in the API's
- * environment (ANTHROPIC_API_KEY) and this page only shows whether it is set. Switching to the real
+ * month's usage and a connection test. The API key can be entered here: it is sealed with the
+ * connector-secret keyring, write-only (never shown again, only its source and last 4 characters),
+ * and wins over ANTHROPIC_API_KEY, which stays as the fallback. Switching to the real
  * model asks for an explicit confirmation (ADR-006: the owner approves real-model use, synthetic
  * data only). Every change and test is written to the audit log.
  */
@@ -15,6 +16,7 @@ type Provider = 'off' | 'recorded' | 'anthropic';
 interface Config { provider: Provider; model: string | null; monthlyTokenBudget: number; userMonthlyTokenBudget: number | null }
 interface View {
   config: Config; defaultModel: string; source: 'saved' | 'environment'; defaults: Config; updatedAt: string | null; updatedBy: string | null; apiKeyConfigured: boolean;
+  apiKey: { source: 'saved' | 'environment' | 'none'; last4: string | null; canStore: boolean; environmentSet: boolean };
   usage: { used: number; limit: number; calls: number; byUser: Array<{ user: string; tokens: number; calls: number }>; byOutcome: Array<{ outcome: string; calls: number }>; byDay: Array<{ day: string; tokens: number }> };
 }
 interface Test { ok: boolean; provider: Provider; model: string | null; message: string; latencyMs: number; inputTokens: number; outputTokens: number }
@@ -30,6 +32,7 @@ export function AiAgentAdmin() {
   const [saved, setSaved] = useState<string | null>(null);
   const [test, setTest] = useState<Test | null>(null);
   const [busy, setBusy] = useState(false);
+  const [newKey, setNewKey] = useState('');
 
   const fill = (v: View) => setForm({ provider: v.config.provider, model: v.config.model ?? '', monthly: String(v.config.monthlyTokenBudget), perUser: v.config.userMonthlyTokenBudget === null ? '' : String(v.config.userMonthlyTokenBudget) });
   const load = async () => {
@@ -78,7 +81,11 @@ export function AiAgentAdmin() {
           <p className="small">
             {t('API key', 'API key')}: <span className={`badge ${view.apiKeyConfigured ? 'published' : 'warn'}`}>{view.apiKeyConfigured ? t('ตั้งค่าแล้ว', 'configured') : t('ยังไม่ได้ตั้งค่า', 'not configured')}</span>
           </p>
-          <p className="muted small">{t('คีย์เก็บใน Environment ของ API (ANTHROPIC_API_KEY) ไม่เก็บในฐานข้อมูล ไม่แสดงกลับ และไม่ลง Log', 'The key stays in the API environment (ANTHROPIC_API_KEY): never stored in the database, shown again or logged.')}</p>
+          <p className="muted small">
+            {view.apiKey.source === 'saved' && t(`ใช้คีย์ที่บันทึกในหน้านี้ (ลงท้าย …${view.apiKey.last4})`, `Using the key saved on this page (ending …${view.apiKey.last4})`)}
+            {view.apiKey.source === 'environment' && t('ใช้คีย์จาก Environment ของ API (ANTHROPIC_API_KEY)', 'Using the key from the API environment (ANTHROPIC_API_KEY)')}
+            {view.apiKey.source === 'none' && t('ยังไม่มีคีย์ ใส่คีย์ด้านล่างได้เลย', 'No key yet; enter one below.')}
+          </p>
         </div>
         <div className="card">
           <h3>{t('การใช้งานเดือนนี้', 'Usage this month')}</h3>
@@ -92,6 +99,22 @@ export function AiAgentAdmin() {
         </div>
       </div>
 
+      <form className="card" aria-label={t('API key', 'API key')} onSubmit={(e) => { e.preventDefault(); const k = newKey.trim(); setNewKey(''); void run(t('บันทึกคีย์แล้ว (เข้ารหัสในฐานข้อมูล)', 'Key saved (encrypted in the database)'), () => api('PUT', '/api/admin/ai/key', { apiKey: k })); }}>
+        <h3>{t('API key (Anthropic)', 'API key (Anthropic)')}</h3>
+        <p className="muted small">
+          {t('วางคีย์ที่นี่เท่านั้น ไม่ต้องส่งในแชตหรือที่อื่น คีย์จะถูกเข้ารหัสก่อนเก็บ และไม่แสดงกลับอีก (เห็นเพียงที่มาและ 4 ตัวท้าย) · คีย์ที่บันทึกที่นี่ใช้แทนคีย์ใน Environment · ใช้โมเดลจริงต้องได้รับอนุมัติจากเจ้าของระบบ และใช้กับข้อมูลทดสอบเท่านั้น (ADR-006)',
+            'Paste the key here only, never in chat or elsewhere. It is encrypted before it is stored and never shown again (only its source and last 4 characters). A key saved here is used instead of the one in the environment. Real-model use needs the owner\'s approval and synthetic test data only (ADR-006).')}
+        </p>
+        {!view.apiKey.canStore && <p className="error" role="alert">{t('เก็บคีย์ในหน้านี้ไม่ได้เพราะยังไม่ได้ตั้ง INTEGRATION_KEK บน API ให้ตั้ง ANTHROPIC_API_KEY ใน Environment แทน', 'A key cannot be stored here because INTEGRATION_KEK is not set on the API. Set ANTHROPIC_API_KEY in the environment instead.')}</p>}
+        <label className="field">{view.apiKey.source === 'saved' ? t('เปลี่ยนคีย์', 'Replace the key') : t('ใส่คีย์', 'Enter the key')}
+          <input type="password" autoComplete="new-password" spellCheck={false} autoCapitalize="off" name="anthropic-api-key" placeholder="sk-ant-…" disabled={!view.apiKey.canStore} value={newKey} onChange={(e) => setNewKey(e.target.value)} />
+        </label>
+        <div className="actions">
+          <button className="primary" type="submit" disabled={busy || !view.apiKey.canStore || newKey.trim().length < 20}>{t('บันทึกคีย์', 'Save key')}</button>
+          {view.apiKey.source === 'saved' && <button type="button" disabled={busy} onClick={() => { if (window.confirm(view.apiKey.environmentSet ? t('ลบคีย์ที่บันทึกไว้ และกลับไปใช้คีย์จาก Environment?', 'Remove the saved key and go back to the environment key?') : t('ลบคีย์ที่บันทึกไว้? จะไม่มีคีย์เหลือ และโมเดลจริงใช้ไม่ได้', 'Remove the saved key? No key will be left and the real model stops working.'))) void run(t('ลบคีย์แล้ว', 'Key removed'), () => api('DELETE', '/api/admin/ai/key')); }}>{t('ลบคีย์ที่บันทึก', 'Remove saved key')}</button>}
+        </div>
+      </form>
+
       <form className="card" aria-label={t('ตั้งค่า AI Agent', 'AI agent settings')} onSubmit={(e) => { e.preventDefault(); void run(t('บันทึกการตั้งค่า AI แล้ว', 'AI settings saved'), () => api('PUT', '/api/admin/ai', body())); }}>
         <fieldset>
           <legend>{t('ผู้ให้บริการ (Provider)', 'Provider')}</legend>
@@ -102,7 +125,7 @@ export function AiAgentAdmin() {
             </label>
           ))}
         </fieldset>
-        {noKey && <p className="error" role="alert">{t('ยังไม่ได้ตั้ง ANTHROPIC_API_KEY ใน Environment ของ API จึงเปลี่ยนเป็นโมเดลจริงไม่ได้', 'ANTHROPIC_API_KEY is not set in the API environment, so the real model cannot be selected yet.')}</p>}
+        {noKey && <p className="error" role="alert">{t('ยังไม่มี API key จึงเปลี่ยนเป็นโมเดลจริงไม่ได้ ใส่คีย์ด้านบนก่อน', 'There is no API key yet, so the real model cannot be selected. Enter the key above first.')}</p>}
         <label className="field">{t('โมเดล (เว้นว่าง = ค่าเริ่มต้น)', 'Model (empty = default)')}
           <input value={form.model} maxLength={100} placeholder={view.defaultModel} disabled={form.provider !== 'anthropic'} onChange={(e) => setForm({ ...form, model: e.target.value })} />
         </label>

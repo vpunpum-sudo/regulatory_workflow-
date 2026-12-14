@@ -59,8 +59,9 @@
 ## หน้าตั้งค่า AI Agent (เมนู "AI Agent", เฉพาะ platform_admin)
 ตั้ง Provider, โมเดล, โควตา token ต่อเดือน (ทั้งระบบ / ต่อคน) ดูการใช้งานเดือนนี้ และกดทดสอบการเชื่อมต่อได้จากเว็บ (`GET/PUT/DELETE /api/admin/ai`, `POST /api/admin/ai/test`)
 - ค่า `AI_PROVIDER`, `AI_MODEL`, `AI_MONTHLY_TOKEN_BUDGET`, `AI_USER_MONTHLY_TOKEN_BUDGET` ยังเป็น **ค่าเริ่มต้น**; ค่าที่บันทึกในหน้านี้ (เก็บใน `iam.platform_settings` คีย์ `ai_config`) ใช้ทับทันทีโดยไม่ต้องรีสตาร์ท และ "กลับไปใช้ค่าจาก Environment" จะลบค่าที่บันทึกไว้
-- **API key ไม่เก็บ ไม่แสดงกลับ ไม่ลง Log**: คงอยู่ใน Environment (`ANTHROPIC_API_KEY`) หน้านี้บอกเพียง "ตั้งค่าแล้ว / ยังไม่ได้ตั้งค่า" (ถ้าจะเก็บคีย์ในฐานข้อมูลต้องเข้ารหัสด้วย KEK ของ `Keyring` และมีขั้นตอนหมุนคีย์ จึงยังไม่ทำ)
-- เปลี่ยนเป็น `anthropic` ต้องมีคีย์ใน Environment และต้องติ๊กยืนยันว่าเจ้าของอนุมัติแล้ว (ADR-006); ค่าเริ่มต้นยังเป็น `off`
+- **API key ใส่ได้จากหน้านี้** (`PUT/DELETE /api/admin/ai/key`): เก็บเข้ารหัส AES-256-GCM แบบ envelope ด้วย `Keyring` เดียวกับ Secret ของ Connector (ต้องตั้ง `INTEGRATION_KEK`) ใน `iam.platform_settings` คีย์ `ai_api_key`; เป็น write-only: ไม่ส่งกลับเบราว์เซอร์ ไม่อยู่ใน Audit Log หรือข้อความ error (เห็นเพียงที่มา `saved|environment|none` และ 4 ตัวท้ายของคีย์ที่บันทึก); ลำดับความสำคัญ: คีย์ที่บันทึกในหน้านี้ > `ANTHROPIC_API_KEY` ใน Environment (เป็น fallback เมื่อลบคีย์ที่บันทึก); ถ้าไม่มี `INTEGRATION_KEK` จะเก็บคีย์ในหน้านี้ไม่ได้และใช้ Environment แทน; ถ้า KEK เปลี่ยนจนถอดรหัสไม่ได้ จะแจ้งให้ใส่คีย์ใหม่
+- Audit: `ai.key.set` / `ai.key.remove` (บอกเพียงว่าแทนที่หรือไม่ ไม่มีค่าคีย์)
+- เปลี่ยนเป็น `anthropic` ต้องมีคีย์ (บันทึกในหน้านี้หรือใน Environment) และต้องติ๊กยืนยันว่าเจ้าของอนุมัติแล้ว (ADR-006); ค่าเริ่มต้นยังเป็น `off`
 - ทุกการแก้ไข/รีเซ็ต/ทดสอบ บันทึกใน Audit Log (`ai.settings.update|reset|test`) พร้อมค่าก่อน-หลัง; การทดสอบกับโมเดลจริงนับ token ใน `ai_usage`
 
 ## Golden Set (`src/ai/golden/`)

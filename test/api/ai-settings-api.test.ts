@@ -12,6 +12,8 @@ import { createApi, type ApiServer } from '../../src/api/server.js';
 import { AiConfigService, parseConfig, scrubSecrets, type AiConfig } from '../../src/ai/config.js';
 import { AiUnavailableError, type AiProvider } from '../../src/ai/provider.js';
 import type { Db } from '../../src/db/pool.js';
+import { randomBytes } from 'node:crypto';
+import { Keyring } from '../../src/integration/secrets.js';
 import { MemoryStore } from '../../src/files/s3.js';
 import { OidcVerifier } from '../../src/iam/oidc.js';
 import { freshDb } from '../helpers.js';
@@ -23,6 +25,7 @@ let server: ApiServer;
 let base: string;
 let key: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 let built: AiConfig[] = [];
+const builtKeys: Array<string | null> = [];
 let realFails = false;
 
 const sign = (email: string) =>
@@ -55,7 +58,7 @@ before(async () => {
       return { output: { ok: true }, model: 'claude-test', usage: { inputTokens: 12, outputTokens: 3 } };
     },
   };
-  const svc = new AiConfigService(db, defaults, { ANTHROPIC_API_KEY: SECRET_KEY }, async (c) => { built.push(c); return c.provider === 'anthropic' ? fake : (await import('../../src/ai/providers.js')).providerFromEnv(c.provider); });
+  const svc = new AiConfigService(db, defaults, { ANTHROPIC_API_KEY: SECRET_KEY }, async (c, k) => { built.push(c); builtKeys.push(k); return c.provider === 'anthropic' ? fake : (await import('../../src/ai/providers.js')).providerFromEnv(c.provider); }, Keyring.fromBase64(randomBytes(32).toString('base64')));
   const { deps } = composeApi(db, { store: new MemoryStore(), keyring: null, aiDefaults: defaults, aiConfigService: svc, verifier });
   server = createApi({ ...deps, requireAllowlist: true, bootstrapAdmins: [BOSS], principalTtlMs: 0 });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -145,9 +148,44 @@ test('reset returns to the environment defaults and is audited', async () => {
   assert.equal((await db.query(`SELECT 1 FROM audit.log WHERE action = 'ai.settings.reset'`)).rowCount, 1);
 });
 
+test('the key can be entered on the page: sealed, write-only, wins over the environment, removable', async () => {
+  const SAVED = ['sk', 'ant', 'api03', 'SAVEDKEYSAVEDKEY1234'].join('-');
+  assert.equal((await call(DESIGNER, 'PUT', '/api/admin/ai/key', { apiKey: SAVED })).status, 403);
+  assert.equal((await call(DESIGNER, 'DELETE', '/api/admin/ai/key')).status, 403);
+  for (const bad of [{}, { apiKey: 'short' }, { apiKey: 'sk-has space in it xxxxxxxxxx' }, { apiKey: 42 }]) {
+    assert.equal((await call(BOSS, 'PUT', '/api/admin/ai/key', bad)).status, 422, JSON.stringify(bad));
+  }
+  const before = (await call(BOSS, 'GET', '/api/admin/ai')).body.apiKey;
+  assert.deepEqual(before, { source: 'environment', last4: null, canStore: true, environmentSet: true });
+
+  const put = await call(BOSS, 'PUT', '/api/admin/ai/key', { apiKey: `  ${SAVED}  ` });
+  assert.equal(put.status, 200);
+  assert.deepEqual(put.body.apiKey, { source: 'saved', last4: '1234', canStore: true, environmentSet: true });
+  assert.ok(!put.text.includes('SAVEDKEY'), 'the key is not in the answer');
+  assert.ok(!(await call(BOSS, 'GET', '/api/admin/ai')).text.includes('SAVEDKEY'));
+  const stored = await db.query(`SELECT value::text AS v FROM iam.platform_settings WHERE key = 'ai_api_key'`);
+  assert.ok(!stored.rows[0].v.includes('SAVEDKEY'), 'only sealed text is stored');
+
+  // The saved key is the one used (it wins over ANTHROPIC_API_KEY); the real model is on so the test calls it.
+  await call(BOSS, 'PUT', '/api/admin/ai', { ...OK, provider: 'anthropic', confirmRealModel: true });
+  assert.equal((await call(BOSS, 'POST', '/api/admin/ai/test')).body.ok, true);
+  assert.equal(builtKeys.at(-1), SAVED);
+
+  const del = await call(BOSS, 'DELETE', '/api/admin/ai/key');
+  assert.deepEqual(del.body.apiKey, { source: 'environment', last4: null, canStore: true, environmentSet: true });
+  assert.equal((await call(BOSS, 'POST', '/api/admin/ai/test')).body.ok, true);
+  assert.equal(builtKeys.at(-1), SECRET_KEY, 'back to the environment key');
+
+  const audit = await db.query(`SELECT action, data::text AS d FROM audit.log WHERE action IN ('ai.key.set', 'ai.key.remove') ORDER BY id`);
+  assert.deepEqual(audit.rows.map((r) => r.action), ['ai.key.set', 'ai.key.remove']);
+  assert.ok(audit.rows.every((r) => !r.d.includes('SAVEDKEY') && !r.d.includes('1234')), 'the audit log never holds the key');
+  await call(BOSS, 'DELETE', '/api/admin/ai');
+});
+
 test('scrubSecrets hides key-shaped text; the real model is refused without a key', async () => {
   assert.equal(scrubSecrets(`bad key ${['sk', 'ant', 'api03', 'abcdefgh12345'].join('-')} here`), 'bad key [KEY] here');
   const svc = new AiConfigService(db, { provider: 'anthropic', model: null, monthlyTokenBudget: 1, userMonthlyTokenBudget: null }, {});
   const t = await svc.testConnection();
-  assert.deepEqual([t.ok, t.message], [false, 'ANTHROPIC_API_KEY is not set on the API']);
+  assert.deepEqual([t.ok, t.message], [false, 'no API key: enter one on this page or set ANTHROPIC_API_KEY on the API']);
+  await assert.rejects(svc.saveKey('x', ['sk', 'ant', 'api03', 'abcdefghijklmnop1234'].join('-')), /INTEGRATION_KEK is not set/);
 });
