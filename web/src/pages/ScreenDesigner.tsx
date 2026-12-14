@@ -6,7 +6,7 @@ import { ScreenRenderer, screenCss } from '../../../src/ui/renderer';
 import { ComponentRegistry, type ComponentManifest } from '../../../src/ui/registry';
 import { project } from '../../../src/ui/screen';
 import { fromTemplate, moveField, newField, rebuildSchema, renameField, type ScreenBody } from '../../../src/ui/designer';
-import type { Device, FieldAccess, FieldDef } from '../../../src/ui/types';
+import { STATIC_COMPONENTS, type Device, type FieldAccess, type FieldDef } from '../../../src/ui/types';
 
 /**
  * Screen Designer (UI_UX_SPEC S4): palette on the left, live preview in the middle (the real
@@ -357,7 +357,7 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
         return <Field key={k} label={k}><input disabled={disabled} value={(config[k] as string) ?? ''} onChange={(e) => setConfig(k, e.target.value || undefined)} /></Field>;
       })}
 
-      {own && <Field label={tr('ต้องกรอก', 'Required')}><input type="checkbox" disabled={disabled} checked={f.required === true} onChange={(e) => onPatch({ required: e.target.checked || undefined })} /></Field>}
+      {own && !STATIC_COMPONENTS.has(f.component) && f.component !== 'core.computed' && f.component !== 'core.chart' && <Field label={tr('ต้องกรอก', 'Required')}><input type="checkbox" disabled={disabled} checked={f.required === true} onChange={(e) => onPatch({ required: e.target.checked || undefined })} /></Field>}
       <Field label={tr('แสดงเมื่อ (JSON Logic) เช่น {"==":[{"var":"x.y"},true]}', 'Show when (JSON Logic), e.g. {"==":[{"var":"x.y"},true]}')}>
         <textarea rows={2} disabled={disabled} value={cond} onChange={(e) => setCond(e.target.value)}
           onBlur={() => { if (!cond.trim()) { setCondErr(null); onPatch({ visibleWhen: undefined }); return; } try { onPatch({ visibleWhen: JSON.parse(cond) }); setCondErr(null); } catch { setCondErr(tr('JSON ไม่ถูกต้อง', 'Invalid JSON')); } }} />

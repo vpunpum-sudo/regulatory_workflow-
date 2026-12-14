@@ -4,6 +4,9 @@ import type { Condition } from '../runtime/types.js';
 /** Role key meaning every team: whoever opens the step. The step's own team is what limits who gets to the screen. */
 export const ALL_TEAMS = '*';
 
+/** Components that only show text or structure: no data, never submitted. */
+export const STATIC_COMPONENTS: ReadonlySet<string> = new Set(['core.heading', 'core.divider', 'core.help', 'core.section']);
+
 export type FieldAccess = 'edit' | 'read' | 'hidden';
 
 export type Device = 'desktop' | 'tablet' | 'mobile';

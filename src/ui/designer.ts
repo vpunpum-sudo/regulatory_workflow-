@@ -7,7 +7,7 @@ import { schemaAt } from './screen.js';
 import { EMAIL_PATTERN, NATIONAL_ID_PATTERN, PHONE_PATTERN, URL_PATTERN } from './formats.js';
 import { featuresSchema, pointSchema, type GeometryType } from './geo.js';
 import type { ComponentManifest } from './registry.js';
-import type { FieldDef, ScreenDefinition } from './types.js';
+import { STATIC_COMPONENTS, type FieldDef, type ScreenDefinition } from './types.js';
 
 export type ScreenBody = Omit<ScreenDefinition, 'key' | 'version'>;
 
@@ -25,6 +25,11 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return { type: 'string', format: 'date-time' };
     case 'core.checkbox':
       return { type: 'boolean' };
+    case 'core.heading':
+    case 'core.divider':
+    case 'core.help':
+    case 'core.section':
+      return { type: 'null', 'x-kind': 'static' };
     case 'core.chart':
       return { type: 'array', items: { type: 'object' } };
     case 'core.select':
@@ -134,13 +139,14 @@ export function newField(body: ScreenBody, component: string, label: string, rol
       : component === 'core.computed' ? { expression: { '+': [0, 0] } }
         : component === 'core.chart' ? chartDefaults(body)
           : undefined;
+  const staticSpan = STATIC_COMPONENTS.has(component);
   return {
-    path: freePath(body),
+    path: freePath(body, staticSpan ? component.replace('core.', '') : 'field'),
     component,
     label: { th: label },
     ...(config ? { config } : {}),
     access: Object.fromEntries(roles.map((r) => [r, 'edit' as const])),
-    layout: { desktop: { span: 6 }, tablet: { span: 12 } },
+    layout: staticSpan ? { desktop: { span: 12 } } : { desktop: { span: 6 }, tablet: { span: 12 } },
   };
 }
 

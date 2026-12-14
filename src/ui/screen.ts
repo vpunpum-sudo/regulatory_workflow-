@@ -5,7 +5,7 @@ import { sourcesOf } from '../data/expression.js';
 import { ValidationError } from '../engine/errors.js';
 import { compute, evaluate } from '../runtime/definition.js';
 import type { ComponentRegistry } from './registry.js';
-import { ALL_TEAMS, type Cell, type Device, type FieldDef, type FieldError, type ScreenDefinition, type ScreenProjection } from './types.js';
+import { ALL_TEAMS, STATIC_COMPONENTS, type Cell, type Device, type FieldDef, type FieldError, type ScreenDefinition, type ScreenProjection } from './types.js';
 
 const DEVICES: Device[] = ['desktop', 'tablet', 'mobile'];
 
@@ -152,7 +152,7 @@ export function computedValue(f: Pick<FieldDef, 'config'>, data: Record<string, 
 }
 const isComputed = (f: FieldDef) => f.component === 'core.computed';
 /** Display-only components: shown from other data, never written by a user. */
-const isDisplay = (f: FieldDef) => isComputed(f) || f.component === 'core.chart';
+const isDisplay = (f: FieldDef) => isComputed(f) || f.component === 'core.chart' || STATIC_COMPONENTS.has(f.component);
 
 function isRequired(f: FieldDef, data: Record<string, unknown>) {
   return f.required === true || (typeof f.required === 'object' && evaluate(f.required, data));

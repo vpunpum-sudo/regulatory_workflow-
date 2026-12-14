@@ -170,3 +170,32 @@ test('multi-select: schema, limits, reference options and rendering', () => {
   assert.ok(applySubmission(rs, 'team_a', {}, { m: { tags: ['x'] } }).ok);
   assert.ok(!applySubmission(rs, 'team_a', {}, { m: { tags: ['y'] } }).ok);
 });
+
+test('layout components: heading, divider, help and a collapsible section hold no data and group the fields after them', () => {
+  const acc = { team_a: 'edit' as const, team_b: 'read' as const };
+  const b: ScreenBody = {
+    nodeId: 'l', dataSchema: {},
+    fields: [
+      { path: 'l.h', component: 'core.heading', label: { th: 'ข้อมูลทั่วไป', en: 'General' }, access: acc, layout: { desktop: { span: 12 } } },
+      { path: 'l.name', component: 'core.text', label: { th: 'ชื่อ' }, access: acc, layout: d },
+      { path: 'l.sec', component: 'core.section', label: { th: 'รายละเอียดเพิ่มเติม', en: 'More details' }, config: { collapsible: true, collapsed: true }, access: acc, layout: { desktop: { span: 12 } } },
+      { path: 'l.hint', component: 'core.help', label: { th: 'กรอกเฉพาะถ้ามี' }, config: { tone: 'warning' }, access: acc, layout: { desktop: { span: 12 } } },
+      { path: 'l.note', component: 'core.text', label: { th: 'หมายเหตุ' }, access: acc, layout: d },
+      { path: 'l.hr', component: 'core.divider', label: { th: 'เส้น' }, access: acc, layout: { desktop: { span: 12 } } },
+    ],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }],
+  };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_l', version: 1 };
+  assert.doesNotThrow(() => validateScreen(s, registry));
+  // Only the real inputs are editable and stored; a submitted value for a layout field is refused.
+  const proj = project(s, 'team_a', {});
+  assert.deepEqual(proj.fields.filter((f) => f.mode === 'edit').map((f) => f.path), ['l.name', 'l.note']);
+  assert.ok(applySubmission(s, 'team_a', {}, { l: { name: 'x', note: 'y' } }).ok);
+  assert.ok(!applySubmission(s, 'team_a', {}, { l: { name: 'x', h: 'hack' } }).ok);
+  const html = renderToStaticMarkup(createElement(ScreenRenderer, { projection: proj, registry, locale: 'en' }));
+  assert.match(html, /<h3[^>]*>General<\/h3>/);
+  assert.match(html, /<details><summary>.*More details.*<\/summary><div class="wf-screen wf-nested">.*name="l.note"/s);
+  assert.doesNotMatch(html, /<details open/);
+  assert.match(html, /wf-help-warning/);
+  assert.match(html, /<hr class="wf-divider"/);
+});

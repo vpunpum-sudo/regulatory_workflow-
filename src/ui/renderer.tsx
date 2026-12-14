@@ -3,7 +3,7 @@ import type { ComponentRegistry } from './registry.js';
 import { EMAIL_PATTERN, NATIONAL_ID_PATTERN, PHONE_PATTERN, URL_PATTERN, formatNationalId, isThaiNationalId } from './formats.js';
 import { computedValue, getPath, shownOn } from './screen.js';
 import { MapDrawControl, MapPointControl } from './map.js';
-import type { Device, ScreenProjection } from './types.js';
+import { STATIC_COMPONENTS, type Device, type ScreenProjection } from './types.js';
 
 /**
  * Renderer: draws a server projection on a 12-column CSS grid. One markup serves all three
@@ -67,6 +67,17 @@ export const screenCss = `
 .wf-table th, .wf-table td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; }
 .wf-table td input { width: 100%; box-sizing: border-box; }
 .wf-computed { font-weight: 600; }
+.wf-section { grid-column: 1 / -1; border: 1px solid var(--wf-line, #ccc); border-radius: 6px; padding: 8px 12px; }
+.wf-section[hidden] { display: none; }
+.wf-section summary, .wf-section-head { cursor: pointer; font-weight: 600; font-size: 16px; margin-bottom: 8px; }
+.wf-section-head { cursor: default; }
+.wf-nested { margin-top: 4px; }
+.wf-cell.wf-static { grid-column: var(--m-col) / span var(--m-span); }
+.wf-heading { margin: 8px 0 0; } .wf-heading-large { font-size: 22px; } .wf-heading-medium { font-size: 18px; } .wf-heading-small { font-size: 15px; }
+.wf-divider { width: 100%; border: 0; border-top: 1px solid var(--wf-line, #bbb); margin: 8px 0; }
+.wf-help { margin: 0; padding: 6px 10px; border-left: 3px solid #2f6fde; background: rgba(47,111,222,.08); font-size: 14px; }
+.wf-help-warning { border-left-color: #b26a00; background: rgba(178,106,0,.1); }
+.wf-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .wf-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wf-cell textarea { resize: vertical; min-height: 4em; }
 .wf-cell.wf-selected { outline: 2px solid #1f5fbf; outline-offset: 4px; border-radius: 4px; }
@@ -362,6 +373,29 @@ function BoqControl({ f }: { f: Field }) {
   );
 }
 
+
+/** Heading, divider and help text: shown from the field's label, hold no value. */
+function StaticControl({ f, locale }: { f: Field; locale: Locale }) {
+  const text = labelOf(f.label, locale);
+  if (f.component === 'core.divider') return <><hr className="wf-divider" id={`f-${f.path}`} /><span className="wf-sr">{text}</span></>;
+  if (f.component === 'core.help') return <p className={`wf-help wf-help-${f.config.tone === 'warning' ? 'warning' : 'info'}`} id={`f-${f.path}`} role={f.config.tone === 'warning' ? 'note' : undefined}>{text}</p>;
+  return <h3 className={`wf-heading wf-heading-${(f.config.size as string | undefined) ?? 'medium'}`} id={`f-${f.path}`}>{text}</h3>;
+}
+
+/** Collapsible group of the fields that follow a core.section field. */
+function Section({ f, locale, shown, selected, onSelect, children }: { f: Field; locale: Locale; shown: boolean; selected: boolean; onSelect?: (p: string) => void; children: ReactNode }) {
+  const collapsible = f.config.collapsible === true;
+  const title = <span id={`f-${f.path}`} className="wf-section-title">{labelOf(f.label, locale)}</span>;
+  return (
+    <div className={`wf-section${selected ? ' wf-selected' : ''}`} data-path={f.path} hidden={!shown}
+      onClickCapture={onSelect ? (e) => { e.preventDefault(); onSelect(f.path); } : undefined}>
+      {collapsible
+        ? <details open={f.config.collapsed !== true}><summary>{title}</summary><div className="wf-screen wf-nested">{children}</div></details>
+        : <><div className="wf-section-head">{title}</div><div className="wf-screen wf-nested">{children}</div></>}
+    </div>
+  );
+}
+
 function Control({ f }: { f: Field }): ReactElement {
   const { locale } = useContext(Ctx);
   const id = `f-${f.path}`;
@@ -587,14 +621,7 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
     setLive(onScreen(projection, readForm(form, projection)));
   };
   const errorFor = (path: string) => errors?.filter((e) => e.path === path || e.path.startsWith(`${path}.`)).map((e) => e.message).join(' · ');
-  return (
-    <Ctx.Provider value={{ locale, live }}>
-    <Files.Provider value={files ?? null}>
-    <div className="wf-host">
-    <form className="wf-screen" data-screen={projection.key} data-version={projection.version} noValidate
-      onInput={(e) => update(e.currentTarget)} onChange={(e) => update(e.currentTarget)}
-      ref={(el) => { if (el && hasComputed && live === null) queueMicrotask(() => update(el)); }}>
-      {projection.fields.map((f) => {
+  const cell = (f: Field) => {
         const devices: Device[] = registry.get(f.component)?.compatibility.devices ?? ['desktop', 'tablet', 'mobile'];
         const style = {
           '--d-col': f.layout.desktop.col, '--d-span': f.layout.desktop.span,
@@ -604,9 +631,11 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
         const shown = f.visibleWhen === undefined ? true : shownOn(f, live ?? base());
         const mobileUnsupported = !devices.includes('mobile') && f.mode === 'edit';
         const err = errorFor(f.path);
+        const isStatic = STATIC_COMPONENTS.has(f.component);
         return (
-          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}${err ? ' wf-invalid' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode} hidden={!shown}
+          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}${err ? ' wf-invalid' : ''}${isStatic ? ' wf-static' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode} hidden={!shown}
             onClickCapture={onSelectField ? (e) => { e.preventDefault(); onSelectField(f.path); } : undefined}>
+            {isStatic ? <StaticControl f={f} locale={locale} /> : <>
             <label htmlFor={`f-${f.path}`}>
               {labelOf(f.label, locale)}
               {f.required && <span className="req"> *</span>}
@@ -620,9 +649,28 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
               <Control f={f} />
             )}
             {err && <div className="wf-error" role="alert">{err}</div>}
+            </>}
           </div>
         );
-      })}
+  };
+  // A collapsible section groups the fields after it, up to the next section.
+  const groups: Array<{ section?: Field; fields: Field[] }> = [];
+  for (const f of projection.fields) {
+    if (f.component === 'core.section') groups.push({ section: f, fields: [] });
+    else if (groups.length) groups[groups.length - 1]!.fields.push(f);
+    else groups.push({ fields: [f] });
+  }
+  return (
+    <Ctx.Provider value={{ locale, live }}>
+    <Files.Provider value={files ?? null}>
+    <div className="wf-host">
+    <form className="wf-screen" data-screen={projection.key} data-version={projection.version} noValidate
+      onInput={(e) => update(e.currentTarget)} onChange={(e) => update(e.currentTarget)}
+      ref={(el) => { if (el && hasComputed && live === null) queueMicrotask(() => update(el)); }}>
+      {groups.map((g) => g.section ? (
+        <Section key={g.section.path} f={g.section} locale={locale} shown={g.section.visibleWhen === undefined ? true : shownOn(g.section, live ?? base())}
+          selected={selectedPath === g.section.path} onSelect={onSelectField}>{g.fields.map(cell)}</Section>
+      ) : g.fields.map(cell))}
       <div className="wf-actions">
         {projection.actions.map((a) => <button key={a.id} type="submit" name="action" value={a.id}>{labelOf(a.label, locale)}</button>)}
       </div>

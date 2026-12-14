@@ -15,7 +15,7 @@ export interface ComponentManifest {
   name: { th: string; en: string };
   kind: 'ui';
   category: 'basic' | 'document' | 'engineering' | 'extension';
-  /** JSON Schema `type` values (or the `x-kind` "geojson-point" / "geojson-features") the bound field may have. */
+  /** JSON Schema `type` values (or the `x-kind` "geojson-point" / "geojson-features" / "static") the bound field may have. */
   binds: string[];
   configSchema: Record<string, unknown>;
   /**
@@ -46,7 +46,7 @@ export const manifestSchema = {
     name: { type: 'object', required: ['th', 'en'], additionalProperties: false, properties: { th: { type: 'string', minLength: 1 }, en: { type: 'string', minLength: 1 } } },
     kind: { const: 'ui' },
     category: { enum: ['basic', 'document', 'engineering', 'extension'] },
-    binds: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: ['string', 'number', 'integer', 'boolean', 'array', 'object', 'geojson-point', 'geojson-features'] } },
+    binds: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: ['string', 'number', 'integer', 'boolean', 'array', 'object', 'geojson-point', 'geojson-features', 'static'] } },
     configSchema: { type: 'object', required: ['type'], properties: { type: { const: 'object' } } },
     outputSchema: { type: 'object' },
     validation: { type: 'object', required: ['rules'], additionalProperties: false, properties: { rules: { type: 'array', items: { type: 'string', pattern: '^[a-z][a-zA-Z0-9_.]*$' } } } },
@@ -234,6 +234,25 @@ export const coreComponents: ComponentManifest[] = [
     permissions: { requires: ['field.read'], dataClassMax: 'confidential' },
     events: [],
     examples: { config: { source: 'n.items', category: 'item', value: 'qty', unit: 'ชิ้น' }, valid: [[{ item: 'สายไฟ', qty: 2 }], []], invalid: ['สายไฟ', { item: 'สายไฟ' }] } }),
+  // Layout-only components: they show text or structure, hold no data and are never submitted.
+  // Their schema node is `{ type: 'null', 'x-kind': 'static' }`; the label is the text shown.
+  core({ key: 'core.heading', version: '1.0.0', name: { th: 'หัวข้อ', en: 'Heading' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', properties: { size: { enum: ['small', 'medium', 'large'] } }, additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    examples: { config: { size: 'large' }, valid: [null], invalid: ['x', 1] } }),
+  core({ key: 'core.divider', version: '1.0.0', name: { th: 'เส้นคั่น', en: 'Divider' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    examples: { config: {}, valid: [null], invalid: ['x', 1] } }),
+  core({ key: 'core.help', version: '1.0.0', name: { th: 'ข้อความอธิบาย', en: 'Help text' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', properties: { tone: { enum: ['info', 'warning'] } }, additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    examples: { config: { tone: 'warning' }, valid: [null], invalid: ['x', 1] } }),
+  // Groups the fields after it, up to the next section, in a box that can be collapsed.
+  core({ key: 'core.section', version: '1.0.0', name: { th: 'กลุ่มที่ย่อได้', en: 'Collapsible section' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', properties: { collapsible: { type: 'boolean' }, collapsed: { type: 'boolean' } }, additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    examples: { config: { collapsible: true, collapsed: true }, valid: [null], invalid: ['x', 1] } }),
   core({ key: 'core.checkbox', version: '1.0.0', name: { th: 'ช่องทำเครื่องหมาย', en: 'Checkbox' }, category: 'basic', binds: ['boolean'],
     configSchema: { type: 'object', additionalProperties: false },
     examples: { config: {}, valid: [true, false], invalid: ['true', 1] } }),
