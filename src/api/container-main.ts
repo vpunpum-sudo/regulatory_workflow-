@@ -25,7 +25,7 @@ import { S3Store } from '../files/s3.js';
 import { Keyring } from '../integration/secrets.js';
 import { Scheduler } from '../integration/scheduler.js';
 import { IntegrationGateway } from '../integration/gateway.js';
-import { providerFromEnv } from '../ai/providers.js';
+import { configFromEnv } from '../ai/config.js';
 import { AuditSealer } from '../audit/service.js';
 import { Escalator } from '../work/escalation.js';
 import { PgExecutionBackend, PgExecutionWorker } from '../runtime/pg-backend.js';
@@ -66,7 +66,8 @@ const keyring = Keyring.fromEnv();
 const { deps, components } = composeApi(db, {
   keyring,
   store,
-  provider: await providerFromEnv(process.env.AI_PROVIDER ?? 'off'),
+  // AI_* variables are the defaults; the admin's AI agent settings page overrides them at run time.
+  aiDefaults: configFromEnv(),
   verifier,
   // Counters are per process; with several API instances (RATE_LIMIT_INSTANCES) each gets its share of the limit.
   rateLimit: perInstanceLimits({ perUser: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 600), authFailuresPerIp: 30, openPerIp: 300 }, Number(process.env.RATE_LIMIT_INSTANCES ?? 1)),

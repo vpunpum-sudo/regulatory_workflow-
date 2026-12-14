@@ -20,6 +20,7 @@ import { SignatureError, type InboundWebhooks } from '../integration/inbound.js'
 import type { MigrationService } from '../design/migration.js';
 import type { SimulationService } from '../sim/service.js';
 import type { AiAssistant } from '../ai/assistant.js';
+import type { AiAdmin } from '../ai/admin.js';
 import type { ComponentService } from '../design/components.js';
 import type { DataService } from '../data/service.js';
 import type { OpsService } from '../ops/service.js';
@@ -60,6 +61,8 @@ export interface ApiDeps {
   components?: ComponentService;
   /** AI Assistant; without it the /api/ai routes answer 404 and manual editing is unaffected. */
   assistant?: AiAssistant;
+  /** AI agent settings page (platform admin): /api/admin/ai. */
+  aiAdmin?: AiAdmin;
   /** Operations: dashboard, instances, exception queue (Process Owner, platform admin). */
   ops?: OpsService;
   /** Audit log viewer and hash-chain check (auditor, platform admin). */
@@ -534,6 +537,15 @@ export function createApi(deps: ApiDeps): ApiServer {
       if (d !== 'approve' && d !== 'reject') throw new ValidationError('decision must be approve or reject');
       return comps.review(p, params.id!, d, typeof body?.note === 'string' ? body.note : undefined);
     });
+  }
+
+  const aiAdmin = deps.aiAdmin;
+  if (aiAdmin) {
+    // Settings of the AI agent (platform admin): provider, model, budgets, usage, connection test. The API key is never part of any answer.
+    route('GET', '/api/admin/ai', async ({ p }) => aiAdmin.view(p));
+    route('PUT', '/api/admin/ai', async ({ p, body }) => aiAdmin.update(p, body));
+    route('DELETE', '/api/admin/ai', async ({ p }) => aiAdmin.reset(p));
+    route('POST', '/api/admin/ai/test', async ({ p }) => aiAdmin.test(p));
   }
 
   const ai = deps.assistant;

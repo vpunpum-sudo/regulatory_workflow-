@@ -92,6 +92,8 @@ export interface AssistantOptions {
   /** Provider calls per proposal, the first answer included (default 3). */
   maxAttempts?: number;
   maxTokensPerCall?: number;
+  /** Called before each budget check so settings changed on the AI settings page apply without a restart. */
+  refresh?: () => Promise<unknown>;
 }
 
 interface Candidate {
@@ -410,6 +412,7 @@ export class AiAssistant {
 
   /** True (and says why) when the shared or the personal monthly budget is used up. */
   private async overBudget(p: Principal, problems: string[]): Promise<boolean> {
+    await this.opts.refresh?.();
     const limit = this.opts.monthlyTokenBudget;
     const used = await this.usedThisMonth();
     if (used >= limit) {
@@ -438,6 +441,7 @@ export class AiAssistant {
 
   async status(p: Principal) {
     await this.policy.enforce(p, 'workflow.read', { type: 'ai', id: 'assistant' });
+    await this.opts.refresh?.();
     return {
       provider: this.opts.provider.name,
       enabled: this.opts.provider.name !== 'off',
@@ -465,6 +469,7 @@ export class AiAssistant {
     let changeSet: ChangeSet | ScreenChangeSet | null = null;
     let attempts = 0;
 
+    await this.opts.refresh?.();
     const limit = this.opts.monthlyTokenBudget;
     const used = await this.usedThisMonth();
     const userLimit = this.opts.userMonthlyTokenBudget;

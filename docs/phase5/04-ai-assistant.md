@@ -56,6 +56,13 @@
 - `recorded`: ใช้คำตอบที่บันทึกไว้ใน Golden Set ใช้ใน CI และ E2E
 - `anthropic`: โมเดลจริง ต้องมี Credential และต้องได้รับอนุมัติจากเจ้าของโครงการก่อน
 
+## หน้าตั้งค่า AI Agent (เมนู "AI Agent", เฉพาะ platform_admin)
+ตั้ง Provider, โมเดล, โควตา token ต่อเดือน (ทั้งระบบ / ต่อคน) ดูการใช้งานเดือนนี้ และกดทดสอบการเชื่อมต่อได้จากเว็บ (`GET/PUT/DELETE /api/admin/ai`, `POST /api/admin/ai/test`)
+- ค่า `AI_PROVIDER`, `AI_MODEL`, `AI_MONTHLY_TOKEN_BUDGET`, `AI_USER_MONTHLY_TOKEN_BUDGET` ยังเป็น **ค่าเริ่มต้น**; ค่าที่บันทึกในหน้านี้ (เก็บใน `iam.platform_settings` คีย์ `ai_config`) ใช้ทับทันทีโดยไม่ต้องรีสตาร์ท และ "กลับไปใช้ค่าจาก Environment" จะลบค่าที่บันทึกไว้
+- **API key ไม่เก็บ ไม่แสดงกลับ ไม่ลง Log**: คงอยู่ใน Environment (`ANTHROPIC_API_KEY`) หน้านี้บอกเพียง "ตั้งค่าแล้ว / ยังไม่ได้ตั้งค่า" (ถ้าจะเก็บคีย์ในฐานข้อมูลต้องเข้ารหัสด้วย KEK ของ `Keyring` และมีขั้นตอนหมุนคีย์ จึงยังไม่ทำ)
+- เปลี่ยนเป็น `anthropic` ต้องมีคีย์ใน Environment และต้องติ๊กยืนยันว่าเจ้าของอนุมัติแล้ว (ADR-006); ค่าเริ่มต้นยังเป็น `off`
+- ทุกการแก้ไข/รีเซ็ต/ทดสอบ บันทึกใน Audit Log (`ai.settings.update|reset|test`) พร้อมค่าก่อน-หลัง; การทดสอบกับโมเดลจริงนับ token ใน `ai_usage`
+
 ## Golden Set (`src/ai/golden/`)
 - มี 33 ข้อ ทั้งภาษาไทยและอังกฤษ:
   - โครงสร้าง Workflow 20 ข้อ (ชุดเดิมของ POC-3) และ Scenario D 1 ข้อ

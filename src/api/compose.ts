@@ -5,6 +5,8 @@
 import type { Db } from '../db/pool.js';
 import type { AiProvider } from '../ai/provider.js';
 import { AiAssistant } from '../ai/assistant.js';
+import { AiAdmin } from '../ai/admin.js';
+import { AiConfigService, configFromEnv, type AiConfig } from '../ai/config.js';
 import { AuditService } from '../audit/service.js';
 import { ArtifactService } from '../design/artifacts.js';
 import { ComponentService } from '../design/components.js';
@@ -33,7 +35,9 @@ export interface Composition {
 }
 
 export function composeApi(db: Db, o: {
-  verifier: TokenVerifier; store: ObjectStore; keyring: Keyring | null; provider: AiProvider; monthlyTokenBudget?: number; userMonthlyTokenBudget?: number;
+  verifier: TokenVerifier; store: ObjectStore; keyring: Keyring | null; provider?: AiProvider; monthlyTokenBudget?: number; userMonthlyTokenBudget?: number;
+  /** Settings page defaults (the AI_* variables). With it the admin can change provider, model and budgets at run time; `provider` is then ignored. */
+  aiDefaults?: AiConfig; aiConfigService?: AiConfigService;
   rateLimit?: ApiDeps['rateLimit'];
 }): Composition {
   const backend = new PgExecutionBackend(db);
@@ -45,14 +49,25 @@ export function composeApi(db: Db, o: {
   const screens = new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id), (ds) => data.options(ds));
   const inbox = new TaskInbox(db, backend, screens);
   const simulation = new SimulationService(db, artifacts, new Simulator(db, registry));
-  const assistant = new AiAssistant(db, artifacts, simulation, { provider: o.provider, monthlyTokenBudget: o.monthlyTokenBudget ?? 2_000_000, userMonthlyTokenBudget: o.userMonthlyTokenBudget });
+  // Settings come from the AI settings page (saved) over the environment's defaults. Callers that pass a
+  // fixed `provider` (tests) keep exactly that provider and those budgets.
+  const aiCfg = o.provider ? null : (o.aiConfigService ?? new AiConfigService(db, o.aiDefaults ?? configFromEnv()));
+  const assistantOpts = aiCfg
+    ? {
+      provider: aiCfg.provider,
+      get monthlyTokenBudget() { return aiCfg.config.monthlyTokenBudget; },
+      get userMonthlyTokenBudget() { return aiCfg.config.userMonthlyTokenBudget ?? undefined; },
+      refresh: () => aiCfg.refresh(),
+    }
+    : { provider: o.provider!, monthlyTokenBudget: o.monthlyTokenBudget ?? 2_000_000, userMonthlyTokenBudget: o.userMonthlyTokenBudget };
+  const assistant = new AiAssistant(db, artifacts, simulation, assistantOpts);
   const components = new ComponentService(db, registry, artifacts, simulation);
   return {
     components,
     deps: {
       db, backend, inbox, files: new FileService(db, o.store, inbox), artifacts, data, integration,
       webhooks: new InboundWebhooks(db, backend, gateway), migrations: new MigrationService(db, backend),
-      simulation, assistant, components, ops: new OpsService(db, backend, data), audit: new AuditService(db), realtime: new RealtimeHub(db, (e) => console.error(JSON.stringify({ level: 'warn', msg: `realtime: ${(e as Error).message}` }))),
+      simulation, assistant, aiAdmin: aiCfg ? new AiAdmin(db, aiCfg, o.aiDefaults ?? configFromEnv()) : undefined, components, ops: new OpsService(db, backend, data), audit: new AuditService(db), realtime: new RealtimeHub(db, (e) => console.error(JSON.stringify({ level: 'warn', msg: `realtime: ${(e as Error).message}` }))),
       verifier: o.verifier, rateLimit: o.rateLimit,
     },
   };

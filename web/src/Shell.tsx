@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLive } from './live';
 import {
-  Activity, ArrowRightLeft, LayoutDashboard, LayoutGrid, X, ClipboardCheck, Database, Inbox, LogOut, PanelLeftClose, PanelLeftOpen,
+  Activity, ArrowRightLeft, Bot, LayoutDashboard, LayoutGrid, X, ClipboardCheck, Database, Inbox, LogOut, PanelLeftClose, PanelLeftOpen,
   Plug, ScrollText, ShieldCheck, Workflow, type LucideIcon,
 } from 'lucide-react';
 import { api } from './api';
@@ -16,7 +16,7 @@ export interface NavItem { page: string; label: string; icon: LucideIcon; count?
 
 export const NAV_ICONS = {
   overview: LayoutDashboard, inbox: Inbox, builder: Workflow, data: Database, integrations: Plug, reviews: ClipboardCheck,
-  access: ShieldCheck, audit: ScrollText, ops: Activity, migrations: ArrowRightLeft,
+  access: ShieldCheck, ai: Bot, audit: ScrollText, ops: Activity, migrations: ArrowRightLeft,
 } satisfies Record<string, LucideIcon>;
 
 const COLLAPSE_KEY = 'wf-sidebar-collapsed';
@@ -24,11 +24,11 @@ const COLLAPSE_KEY = 'wf-sidebar-collapsed';
 const BAR_ORDER = ['overview', 'inbox', 'reviews', 'ops', 'builder', 'data'];
 const SHORT_EN: Record<string, string> = {
   overview: 'Home', inbox: 'Tasks', builder: 'Design', data: 'Data', integrations: 'Connect',
-  reviews: 'Approve', access: 'Access', audit: 'Audit', ops: 'Monitor', migrations: 'Migrate',
+  reviews: 'Approve', access: 'Access', ai: 'AI', audit: 'Audit', ops: 'Monitor', migrations: 'Migrate',
 };
 const SHORT: Record<string, string> = {
   overview: 'ภาพรวม', inbox: 'งาน', builder: 'ออกแบบ', data: 'ข้อมูล', integrations: 'เชื่อมต่อ',
-  reviews: 'อนุมัติ', access: 'สิทธิ์', audit: 'Audit', ops: 'ติดตาม', migrations: 'ย้ายงาน',
+  reviews: 'อนุมัติ', access: 'สิทธิ์', ai: 'AI', audit: 'Audit', ops: 'ติดตาม', migrations: 'ย้ายงาน',
 };
 
 /**

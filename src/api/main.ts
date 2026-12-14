@@ -4,6 +4,7 @@
  *   PORT          default 3001 (listens on 127.0.0.1 only)
  *   INTEGRATION_KEK   key-encryption key for connector secrets (Dev/Test only, base64 32 bytes)
  *   S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY   object storage (defaults: Dev/Test SeaweedFS)
+ *   (the AI_* variables below are defaults; the admin's "AI agent" page overrides them. ANTHROPIC_API_KEY is only ever read from the environment)
  *   AI_PROVIDER   off (default) | recorded (Golden Set recordings, nothing leaves the machine)
  *                 | anthropic (real model: needs credentials and the owner's approval)
  *   AI_MONTHLY_TOKEN_BUDGET   default 2000000
@@ -16,7 +17,7 @@ import { createPool } from '../db/pool.js';
 import { OidcVerifier } from '../iam/oidc.js';
 import { S3Store } from '../files/s3.js';
 import { Keyring } from '../integration/secrets.js';
-import { providerFromEnv } from '../ai/providers.js';
+import { configFromEnv } from '../ai/config.js';
 import { composeApi } from './compose.js';
 import { createApi } from './server.js';
 import { ApiMetrics, startObservability } from '../obs/metrics.js';
@@ -29,9 +30,8 @@ const { deps, components } = composeApi(db, {
   // Secrets: INTEGRATION_KEK (Dev/Test key, base64 32 bytes). Without it, secrets cannot be set or used.
   keyring: Keyring.fromEnv(),
   store,
-  provider: await providerFromEnv(process.env.AI_PROVIDER),
-  monthlyTokenBudget: Number(process.env.AI_MONTHLY_TOKEN_BUDGET ?? 2_000_000),
-  userMonthlyTokenBudget: process.env.AI_USER_MONTHLY_TOKEN_BUDGET ? Number(process.env.AI_USER_MONTHLY_TOKEN_BUDGET) : undefined,
+  // AI: AI_* variables are the defaults; the admin's AI agent settings page overrides them at run time.
+  aiDefaults: configFromEnv(),
   verifier: new OidcVerifier({ issuer: process.env.OIDC_ISSUER ?? 'http://localhost:8080/realms/workflow-dev', audience: 'workflow-api' }),
   rateLimit: process.env.RATE_LIMIT_PER_MINUTE ? { perUser: Number(process.env.RATE_LIMIT_PER_MINUTE) } : undefined,
 });

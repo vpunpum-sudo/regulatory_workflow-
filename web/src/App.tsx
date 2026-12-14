@@ -4,6 +4,7 @@ import { api, ApiError } from './api';
 import { currentUser, LANDING, supabaseMode, userManager } from './auth';
 import { Login } from './pages/Login';
 import { AccessAdmin } from './pages/AccessAdmin';
+import { AiAgentAdmin } from './pages/AiAgentAdmin';
 import { Builder } from './pages/Builder';
 import { Integrations } from './pages/Integrations';
 import { Inbox } from './pages/Inbox';
@@ -18,11 +19,11 @@ import { NAV_ICONS, Shell, useNavCounts, type NavItem } from './Shell';
 
 const LABELS = {
   overview: 'ภาพรวม', inbox: 'งานของฉัน', builder: 'ออกแบบ Workflow', data: 'ข้อมูลกลาง', integrations: 'การเชื่อมต่อ', reviews: 'รออนุมัติ',
-  access: 'สิทธิ์ผู้ใช้', audit: 'Audit Log', ops: 'ติดตามงาน', migrations: 'ย้ายงาน',
+  access: 'สิทธิ์ผู้ใช้', ai: 'AI Agent', audit: 'Audit Log', ops: 'ติดตามงาน', migrations: 'ย้ายงาน',
 } as const;
 const LABELS_EN: Record<keyof typeof LABELS, string> = {
   overview: 'Overview', inbox: 'My tasks', builder: 'Workflow designer', data: 'Shared data', integrations: 'Integrations', reviews: 'Approvals',
-  access: 'User access', audit: 'Audit log', ops: 'Monitoring', migrations: 'Migrations',
+  access: 'User access', ai: 'AI agent', audit: 'Audit log', ops: 'Monitoring', migrations: 'Migrations',
 };
 
 interface Me { username: string; roles: string[]; teams: string[] }
@@ -81,6 +82,7 @@ export function App() {
     integrations: !!(can('workflow_designer') || can('change_approver')),
     reviews: !!can('change_approver'),
     access: !!me?.roles.includes('platform_admin'),
+    ai: !!me?.roles.includes('platform_admin'),
     audit: !!can('auditor'),
     ops: !!can('process_owner'),
     migrations: !!(can('workflow_designer') || can('change_approver')),
@@ -119,6 +121,7 @@ export function App() {
         {page === 'data' && <SharedData />}
         {page === 'integrations' && <Integrations />}
         {page === 'ops' && <Operations />}
+        {page === 'ai' && me?.roles.includes('platform_admin') && <AiAgentAdmin />}
         {page === 'audit' && <AuditLog />}
         {page === 'access' && me?.roles.includes('platform_admin') && <AccessAdmin />}
         {page === 'migrations' && <Migrations me={me?.username ?? ''} canApprove={!!can('change_approver')} canEdit={!!can('workflow_designer')} />}

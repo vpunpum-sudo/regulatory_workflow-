@@ -1,0 +1,18 @@
+/* AI agent settings page: colours come from theme.css variables, so dark mode follows the theme. */
+.ai-admin .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 12px 0; }
+.ai-admin .grid .card { margin: 0; }
+.ai-admin fieldset { border: 0; padding: 0; margin: 0 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.ai-admin legend { font-weight: 600; margin-bottom: 4px; padding: 0; }
+.ai-admin .opt { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line, #d5dde0); border-radius: 8px; background: var(--surface, transparent); }
+.ai-admin .opt:has(input:checked) { border-color: var(--accent, var(--info)); background: var(--info-soft); }
+.ai-admin .field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.ai-admin .field input { max-width: 320px; }
+.ai-admin .meter { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin: 6px 0; }
+.ai-admin .meter > span { display: block; height: 100%; background: var(--ok); }
+.ai-admin .meter.warn > span { background: var(--warn); }
+.ai-admin .meter.full > span { background: var(--bad); }
+.ai-admin .confirm { border: 1px solid var(--warn); background: var(--warn-soft); color: var(--ink); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+.ai-admin .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ai-admin .result { margin-top: 8px; }
+.ai-admin .bars { display: flex; align-items: flex-end; gap: 2px; height: 56px; margin: 8px 0; }
+.ai-admin .bars span { flex: 1; min-width: 3px; background: var(--info); border-radius: 2px 2px 0 0; }
