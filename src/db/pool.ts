@@ -5,8 +5,19 @@ export type Tx = pg.PoolClient;
 
 export const DEFAULT_DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/workflow_test';
 
+/**
+ * Connections one process may hold. Supabase's session pooler allows only 15 clients per project in total
+ * (API, worker, the realtime LISTEN connection and the previous instance during a deploy all count), and
+ * past that every query fails with EMAXCONNSESSION (HTTP 500). The default stays well under that; set
+ * DB_POOL_MAX for a database with more room. Requests beyond the limit wait in line instead of failing.
+ */
+export function poolMax(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.DB_POOL_MAX);
+  return Number.isInteger(n) && n >= 2 && n <= 100 ? n : 8;
+}
+
 export function createPool(connectionString = process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL): Db {
-  return new pg.Pool({ connectionString, max: 20 });
+  return new pg.Pool({ connectionString, max: poolMax(), idleTimeoutMillis: 20_000 });
 }
 
 /** Run `fn` in a READ COMMITTED transaction; commit on success, roll back on any error. */
