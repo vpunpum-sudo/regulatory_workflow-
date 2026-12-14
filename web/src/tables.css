@@ -64,3 +64,24 @@ details > summary { cursor: pointer; font-weight: 500; padding: 6px 0; }
   .pad > table td .chips { white-space: normal; min-width: 260px; }
 }
 td button, .row button { white-space: nowrap; }
+
+/* My tasks: acknowledgement, sent/accepted times, flow thumbnail, and pop-ups. */
+.task-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.task-head-main { min-width: 0; flex: 1; }
+.task-head-main h3 { margin: 0 0 4px; }
+.task-times { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0 0; font-size: 13px; }
+.task-times dt { color: var(--ink-3); } .task-times dd { margin: 0; color: var(--ink); }
+.ack { margin: 10px 0; padding: 9px 12px; border-radius: var(--r-sm); font-size: 13.5px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); }
+.ack-ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; font-weight: 600; }
+.ack-wait { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.flow-thumb { flex: none; width: 220px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); cursor: zoom-in; position: relative; }
+.flow-thumb .flow-progress { margin: 0; border: 0; border-radius: 0; pointer-events: none; }
+.flow-thumb .react-flow__controls, .flow-thumb .react-flow__background { display: none; }
+@media (max-width: 720px) { .task-head { flex-direction: column-reverse; } .flow-thumb { width: 100%; } }
+.modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(10, 12, 10, .5); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.modal { width: min(520px, 100%); max-height: min(80vh, 100%); display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 12px 40px rgba(0, 0, 0, .3); }
+.modal.wide { width: min(1100px, 100%); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.modal-x { border: 0; background: transparent; font-size: 22px; line-height: 1; cursor: pointer; color: var(--ink-2); padding: 0 4px; }
+.modal-body { padding: 12px 16px 16px; overflow: auto; }
+.modal .start-list li { padding: 8px 0; }
