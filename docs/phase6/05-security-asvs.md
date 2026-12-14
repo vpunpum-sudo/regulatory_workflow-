@@ -61,7 +61,7 @@
 6. อายุ Session และ Idle Timeout ที่ IdP จริง
 7. ถ้ามี Reverse Proxy ต้องตั้งให้ API เชื่อ `X-Forwarded-For` เฉพาะจาก Proxy นั้น ไม่เช่นนั้น Rate limit ต่อ IP จะถูกหลบได้
 8. เก็บ Head Hash ของ Audit ไว้นอกฐานข้อมูล (WORM Storage) ตามงาน 1c
-9. Rate limit ตอนนี้อยู่ในหน่วยความจำของ API แต่ละตัว ถ้ามีหลาย Instance ควรย้ายไปที่ Gateway หรือ Redis
+9. Rate limit อยู่ในหน่วยความจำของ API แต่ละตัว: ถ้ารันหลาย Instance ให้ตั้ง `RATE_LIMIT_INSTANCES=N` เพื่อให้แต่ละตัวได้ 1/N ของโควตา (ประมาณการ ไม่ใช่ตัวนับกลาง) ตัวนับกลางจริงควรเป็น Rate Limiting Rule ที่ Cloudflare ซึ่งอยู่หน้า Worker (ต้องตั้งในบัญชี Cloudflare ดู runbook) ไม่ใช้ฐานข้อมูลเป็นตัวนับ เพราะ Supabase pooler มีที่ให้แค่ 15 การเชื่อมต่อ
 
 ## วิธีรัน
 ```

@@ -34,6 +34,9 @@ Designer ส่งคำขอเปลี่ยนแปลง ผู้อน�
 ### ตั้ง PROXY_SECRET (Rate limit ต่อ IP หลัง Cloudflare Worker)
 ตั้งค่าเดียวกันสองที่: Cloudflare Worker → Settings → Variables and Secrets → Secret `PROXY_SECRET` และ Render → Environment → `PROXY_SECRET` (สร้างด้วย `openssl rand -base64 32`) Worker จะส่ง IP ผู้เข้าชมให้ API พร้อม Secret นี้ ถ้าไม่ตั้ง ระบบใช้ IP ของ Worker ทำให้ทุกคนใช้โควตา "Token ผิด 30 ครั้ง/นาที" ร่วมกัน
 
+### Rate limit เมื่อมีหลาย Instance
+ตัวนับอยู่ในหน่วยความจำของแต่ละ API ตั้ง `RATE_LIMIT_INSTANCES` เป็นจำนวน Instance (Render: ตัวแปร Environment) แล้วแต่ละตัวจะใช้ 1/N ของโควตา (ค่าเริ่มต้น 1) เป็นค่าประมาณ ถ้าต้องการเพดานรวมจริง ให้เพิ่ม Rate Limiting Rule สำหรับ `/api/*` ที่ Cloudflare Dashboard → Security → WAF → Rate limiting rules (ต้องใช้บัญชี Cloudflare ของคุณ)
+
 ### หมุน Secret
 เปลี่ยน Secret ของ Connector ที่หน้า "การเชื่อมต่อ" (ค่าเดิมไม่แสดงกลับ) การเปลี่ยน KEK ต้องวางแผนกับ KMS ที่เลือก (ยังไม่ได้ตัดสินใจ) ไม่ทำใน Dev
 
