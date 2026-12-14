@@ -227,7 +227,7 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
         <p className="error">{locale === 'en' ? 'This screen gives your team no fields or actions. Ask the designer to give your team access.' : 'หน้าจอนี้ไม่ได้ให้สิทธิ์ทีมของคุณ (ไม่มีช่องหรือปุ่มให้ใช้) แจ้งผู้ออกแบบให้เพิ่มสิทธิ์ของทีม'}</p>
       )}
       {screen && (
-        <div ref={formBox} onSubmit={(e) => { e.preventDefault(); submit(e.target as HTMLFormElement); }} onInput={() => { if (errors.length) setErrors([]); }}>
+        <div key={`${item.taskId}:${screen.key}:${screen.version}`} ref={formBox} onSubmit={(e) => { e.preventDefault(); submit(e.target as HTMLFormElement); }} onInput={() => { if (errors.length) setErrors([]); }}>
           <ScreenRenderer projection={screen} registry={registry} files={files} errors={errors} locale={locale} />
         </div>
       )}

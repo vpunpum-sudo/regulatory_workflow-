@@ -194,3 +194,23 @@ describe('POC-2 responsive layout and renderer', () => {
     assert.match(html, /ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น/);
   });
 });
+
+describe('a map drawn at one step is shown read-only at the next', () => {
+  const fc = { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [[[100.5, 13.7], [100.51, 13.7], [100.51, 13.71], [100.5, 13.7]]] }, properties: null }] };
+  const next: ScreenDefinition = {
+    key: 'scr_a', version: 1, nodeId: 'task_2',
+    dataSchema: { type: 'object', properties: { task_1: { type: 'object', properties: { field_11: { type: 'object' } } } } },
+    fields: [{ path: 'task_1.field_11', component: 'eng.map_draw', label: { th: 'แผนที่' }, access: { team_a: 'read' }, layout: { desktop: { span: 12 } } }],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }],
+  };
+  test('the value of the earlier step reaches the projection and the page', () => {
+    const p = project(next, 'team_a', { task_1: { field_11: fc } });
+    assert.equal(p.fields[0]!.mode, 'read');
+    assert.deepEqual(p.fields[0]!.value, fc);
+    assert.match(renderToStaticMarkup(createElement(ScreenRenderer, { projection: p, registry })), /รูปปิด 1|พื้นที่/);
+  });
+  test('a path without the step name finds nothing (the bug this guards against)', () => {
+    const wrong = { ...next, fields: [{ ...next.fields[0]!, path: '.field_11' }] };
+    assert.equal(project(wrong, 'team_a', { task_1: { field_11: fc } }).fields[0]!.value, undefined);
+  });
+});
