@@ -23,6 +23,8 @@ import { applyScreenChangeSet, checkScreenChangeSet, describeScreenDiff, type Sc
 import { CURRENT_TEMPLATE, TEMPLATES, type PromptTemplate } from './prompts.js';
 import { AiUnavailableError, type AiProvider } from './provider.js';
 import { redact, redactJson } from './redact.js';
+import { CONNECTOR_SYSTEM, CONNECTOR_TEMPLATE, applyConnectorNames, connectorNamesSchema, connectorPrompt, connectorRepair, draftFromOpenApi } from './connector-names.js';
+import type { OpenApiDraft } from '../integration/openapi.js';
 import { CASES_SYSTEM, CASES_TEMPLATE, casesPrompt, casesRepair, caseSetSchema, checkCaseSet, type CaseSet } from './testcases.js';
 import type { SimCase, SimReport } from '../sim/simulator.js';
 
@@ -65,6 +67,19 @@ export interface CaseSuggestions {
   problems: string[];
   /** Drafts only: nothing is saved until a person saves a case. `passed` is the run on this version. */
   cases: Array<{ name: string; body: SimCase; passed: boolean; failed: string[] }>;
+}
+
+export interface ConnectorSuggestion {
+  status: 'suggested' | 'needs_clarification' | 'invalid' | 'unavailable' | 'budget_exceeded';
+  provider: string;
+  template: string;
+  attempts: number;
+  summary: string;
+  assumptions: string[];
+  questions: string[];
+  problems: string[];
+  /** The draft after the AI's choices (null when there is none). Never saved by the platform. */
+  draft: OpenApiDraft | null;
 }
 
 export interface AssistantOptions {
@@ -242,6 +257,74 @@ export class AiAssistant {
       await tx.query(
         `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, 'ai.suggest_cases', 'workflow_version', $3, 'info', $4)`,
         [p.userId, p.subject, v.id, { status: out.status, attempts: out.attempts, template: CASES_TEMPLATE, provider: this.opts.provider.name, cases: out.cases.length }]);
+    });
+    return out;
+  }
+
+  /**
+   * FR-AI-04: the AI picks and names the operations of a connector drafted from an OpenAPI document.
+   * The draft is built by the platform; the answer is validated and applied by code, and nothing is
+   * saved or called. Same gateway, redaction, budgets, usage log and audit as the other AI calls.
+   */
+  async suggestConnector(p: Principal, spec: unknown, request: string): Promise<ConnectorSuggestion> {
+    await this.policy.enforce(p, 'integration.read', { type: 'connector' });
+    const text = request.trim();
+    if (!text || text.length > 4000) throw new ValidationError('describe what the connector is for in 1 to 4000 characters');
+    let base: OpenApiDraft;
+    try { base = draftFromOpenApi(spec); } catch (err) { throw new ValidationError((err as Error).message); }
+    const red = redact(text);
+    const shown = connectorPrompt(base, red.text);
+    for (const [k, n] of Object.entries(shown.counts)) red.counts[k as keyof typeof red.counts] = (red.counts[k as keyof typeof red.counts] ?? 0) + (n ?? 0);
+    const out: ConnectorSuggestion = { status: 'suggested', provider: this.opts.provider.name, template: CONNECTOR_TEMPLATE, attempts: 0, summary: '', assumptions: [], questions: [], problems: [], draft: null };
+    const usage: Array<{ attempt: number; model: string | null; input: number; output: number; outcome: string }> = [];
+
+    if (await this.overBudget(p, out.problems)) {
+      out.status = 'budget_exceeded';
+    } else {
+      const max = this.opts.maxAttempts ?? 3;
+      const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+      let prompt = shown.prompt;
+      for (let attempt = 1; attempt <= max; attempt++) {
+        out.attempts = attempt;
+        let response;
+        try {
+          response = await this.opts.provider.complete({ system: CONNECTOR_SYSTEM, prompt, history: [...history], schema: connectorNamesSchema, maxTokens: this.opts.maxTokensPerCall ?? 16000 });
+        } catch (err) {
+          const reason = err instanceof AiUnavailableError ? err.message : `provider error: ${(err as Error).message}`;
+          usage.push({ attempt, model: null, input: 0, output: 0, outcome: 'unavailable' });
+          out.status = 'unavailable';
+          out.problems = [`AI ใช้งานไม่ได้ขณะนี้ แก้ไขด้วยตนเองได้ตามปกติ (${reason})`];
+          break;
+        }
+        const answer = response.output as { summary?: string; assumptions?: string[]; questions?: string[] };
+        const applied = applyConnectorNames(base, response.output);
+        usage.push({ attempt, model: response.model, input: response.usage.inputTokens, output: response.usage.outputTokens, outcome: applied.draft ? 'suggested' : 'invalid' });
+        out.summary = answer?.summary ?? '';
+        out.assumptions = answer?.assumptions ?? [];
+        out.questions = answer?.questions ?? [];
+        if (applied.draft) {
+          out.status = 'suggested';
+          out.problems = [];
+          out.draft = applied.draft;
+          break;
+        }
+        out.status = 'invalid';
+        out.problems = applied.problems;
+        history.push({ role: 'user', content: prompt }, { role: 'assistant', content: JSON.stringify(response.output) });
+        prompt = connectorRepair(response.output, applied.problems);
+      }
+    }
+
+    await withTransaction(this.db, async (tx) => {
+      for (const u of usage) {
+        await tx.query(
+          `INSERT INTO design.ai_usage (proposal_id, actor, provider, model, template, attempt, input_tokens, output_tokens, outcome, redactions)
+           VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [p.userId, this.opts.provider.name, u.model, CONNECTOR_TEMPLATE, u.attempt, u.input, u.output, u.outcome, JSON.stringify(red.counts)]);
+      }
+      await tx.query(
+        `INSERT INTO audit.log (actor_id, actor_subject, action, resource_type, resource_id, decision, data) VALUES ($1, $2, 'ai.suggest_connector', 'connector_draft', $3, 'info', $4)`,
+        [p.userId, p.subject, 'openapi', { status: out.status, attempts: out.attempts, template: CONNECTOR_TEMPLATE, provider: this.opts.provider.name, operations: out.draft ? Object.keys(out.draft.config.operations).length : 0 }]);
     });
     return out;
   }

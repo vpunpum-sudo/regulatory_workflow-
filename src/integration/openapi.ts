@@ -10,6 +10,8 @@ import { connectorProblems, type ConnectorConfig, type Fixture, type Operation }
 export interface OpenApiDraft {
   title: string;
   config: ConnectorConfig;
+  /** The document's one-line description of each operation (by operation key), for readers and for the AI naming step. */
+  summaries: Record<string, string>;
   /** Things a person must decide or check before the connector is useful. */
   warnings: string[];
   /** Problems found by the normal connector validation (empty when the draft can be saved). */
@@ -105,6 +107,7 @@ export function draftFromOpenApi(spec: unknown): OpenApiDraft {
   }
 
   const operations: Record<string, Operation> = {};
+  const summaries: Record<string, string> = {};
   const fixtures: Fixture[] = [];
   let seen = 0;
   for (const [path, item] of Object.entries(paths)) {
@@ -133,6 +136,8 @@ export function draftFromOpenApi(spec: unknown): OpenApiDraft {
       const operation: Operation = { method: method.toUpperCase() as Operation['method'], path: newPath };
       if (query.length) operation.query = query;
       operations[key] = operation;
+      const text = typeof op.summary === 'string' ? op.summary : typeof op.description === 'string' ? op.description : '';
+      if (text) summaries[key] = text.replace(/\s+/g, ' ').trim().slice(0, 200);
 
       const responses = obj(op.responses) ?? {};
       const ok = Object.keys(responses).filter((c) => /^2\d\d$/.test(c)).sort()[0];
@@ -150,5 +155,5 @@ export function draftFromOpenApi(spec: unknown): OpenApiDraft {
   if (!Object.keys(operations).length) throw new Error('no usable operations were found');
 
   const config: ConnectorConfig = { baseUrl, mode: 'mock', auth: { type: 'none' }, operations, fixtures };
-  return { title, config, warnings, problems: connectorProblems(config) };
+  return { title, config, summaries, warnings, problems: connectorProblems(config) };
 }
