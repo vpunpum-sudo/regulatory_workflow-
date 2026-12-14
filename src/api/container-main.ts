@@ -17,7 +17,7 @@
  * It refuses to start without the settings of its sign-in mode, so it can never serve unauthenticated.
  */
 import type { IncomingHttpHeaders } from 'node:http';
-import { createPool } from '../db/pool.js';
+import { createPool, waitForConnection } from '../db/pool.js';
 import { migrate } from '../db/migrate.js';
 import { OidcVerifier } from '../iam/oidc.js';
 import { AccessVerifier, accessToken } from '../iam/access.js';
@@ -54,6 +54,8 @@ const verifier = authMode === 'oidc'
 
 if (authMode === 'oidc') need('BOOTSTRAP_ADMINS'); // otherwise nobody could ever be let in
 const db = createPool(need('DATABASE_URL'));
+// A deploy starts the new instance while the old one still holds connections; wait for a free slot instead of crashing.
+await waitForConnection(db, { onWait: () => log({ msg: 'database connection limit reached, waiting for a free slot' }) });
 if (process.env.MIGRATE_ON_START !== '0') {
   // Forward-only and idempotent; an advisory lock serializes two instances starting together.
   const applied = await migrate(db);
