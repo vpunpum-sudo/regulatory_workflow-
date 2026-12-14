@@ -9,7 +9,7 @@ import { FieldHistory } from './FieldHistory';
  */
 
 interface DictField { key: string; labelTh: string; labelEn: string | null; dataType: string; format: string | null; classification: string; ownerTeam: string; description: string | null }
-interface Dataset { key: string; name: string; recordSchema: { properties?: Record<string, unknown>; required?: string[] }; labelField: string; classification: string; ownerTeam: string }
+interface Dataset { key: string; name: string; recordSchema: { properties?: Record<string, unknown>; required?: string[] }; labelField: string; classification: string; ownerTeam: string; archived?: boolean }
 interface Rec { code: string; data: Record<string, unknown>; validFrom: string; validTo: string | null }
 
 const TYPES = ['string', 'number', 'integer', 'boolean', 'date', 'geojson-point', 'geojson-features', 'array', 'object'];
@@ -58,6 +58,23 @@ export function SharedData() {
     setOpen(dsForm.key);
   });
 
+  const archiveDataset = (d: Dataset) => {
+    const msg = d.archived
+      ? tr(`กู้คืนชุดข้อมูล “${d.name}” (${d.key})?`, `Restore dataset “${d.name}” (${d.key})?`)
+      : tr(`เก็บถาวรชุดข้อมูล “${d.name}” (${d.key})? หน้าจอที่ใช้อยู่ยังแสดงรายการได้ แต่เลือกชุดนี้ใน Designer และเพิ่มรายการใหม่ไม่ได้ กู้คืนได้ภายหลัง`,
+          `Archive dataset “${d.name}” (${d.key})? Screens that already use it keep working, but it can no longer be picked in the Designer or get new entries. You can restore it later.`);
+    if (!window.confirm(msg)) return;
+    void run(d.archived ? tr(`กู้คืน ${d.key} แล้ว`, `Restored ${d.key}`) : tr(`เก็บถาวร ${d.key} แล้ว`, `Archived ${d.key}`), () => api('PUT', `/api/data/datasets/${d.key}/archive`, { archived: !d.archived }));
+  };
+  const deleteDataset = (d: Dataset) => {
+    if (!window.confirm(tr(`ลบชุดข้อมูล “${d.name}” (${d.key}) พร้อมรายการทั้งหมดและประวัติ? ลบแล้วกู้คืนไม่ได้ (ถ้ามีหน้าจอใช้อยู่ ระบบจะไม่ให้ลบ ให้เก็บถาวรแทน)`,
+      `Delete dataset “${d.name}” (${d.key}) with all its entries and history? This cannot be undone. If a screen uses it, deleting is refused: archive it instead.`))) return;
+    void run(tr(`ลบชุดข้อมูล ${d.key} แล้ว`, `Deleted dataset ${d.key}`), async () => {
+      await api('DELETE', `/api/data/datasets/${d.key}`);
+      if (open === d.key) setOpen(null);
+    });
+  };
+
   return (
     <section className="pad shared-data">
       <h2>{tr('ข้อมูลกลาง', 'Shared data')}</h2>
@@ -99,9 +116,13 @@ export function SharedData() {
         <tbody>
           {datasets.map((d) => (
             <tr key={d.key}>
-              <td><code>{d.key}</code></td><td>{d.name}</td><td>{Object.keys(d.recordSchema.properties ?? {}).join(', ')}</td>
+              <td><code>{d.key}</code></td><td>{d.name}{d.archived && <> <span className="muted">({tr('เก็บถาวร', 'archived')})</span></>}</td><td>{Object.keys(d.recordSchema.properties ?? {}).join(', ')}</td>
               <td>{cls(d.classification)}</td><td>{d.ownerTeam}</td>
-              <td><button className="small" onClick={() => setOpen(open === d.key ? null : d.key)}>{open === d.key ? tr('ซ่อนรายการ', 'Hide entries') : tr('ดูรายการ', 'View entries')}</button></td>
+              <td><div className="row wrap">
+                <button className="small" onClick={() => setOpen(open === d.key ? null : d.key)}>{open === d.key ? tr('ซ่อนรายการ', 'Hide entries') : tr('ดูรายการ', 'View entries')}</button>
+                <button className="small" onClick={() => archiveDataset(d)}>{d.archived ? tr('กู้คืน', 'Restore') : tr('เก็บถาวร', 'Archive')}</button>
+                <button className="small" onClick={() => deleteDataset(d)}>{tr('ลบชุดข้อมูล', 'Delete dataset')}</button>
+              </div></td>
             </tr>
           ))}
           {!datasets.length && <tr><td colSpan={6} className="muted">{tr('ยังไม่มีชุดข้อมูล', 'No datasets yet')}</td></tr>}
@@ -142,6 +163,15 @@ function Records({ ds, onMsg }: { ds: Dataset; onMsg: (m: { text: string; error?
       await load();
     } catch (e) { onMsg({ text: (e as Error).message, error: true }); }
   };
+  const remove = async (code: string) => {
+    if (!window.confirm(tr(`ลบรายการ ${code} ออกจากชุด “${ds.name}” ทุกฉบับรวมประวัติ? ลบแล้วกู้คืนไม่ได้ (ถ้าแค่ไม่ต้องการให้เลือกอีก ให้ใช้ “เลิกใช้ตั้งแต่” แทน เพื่อเก็บประวัติ)`,
+      `Delete entry ${code} from “${ds.name}”, including all its versions? This cannot be undone. To only stop offering it, use “Retire from” instead and keep the history.`))) return;
+    try {
+      await api('DELETE', `/api/data/datasets/${ds.key}/records/${encodeURIComponent(code)}`);
+      onMsg({ text: tr(`ลบรายการ ${code} แล้ว`, `Deleted entry ${code}`) });
+      await load();
+    } catch (e) { onMsg({ text: (e as Error).message, error: true }); }
+  };
   return (
     <div className="card" data-dataset={ds.key}>
       <h4>{tr('รายการของ', 'Entries of')} {ds.name} (<code>{ds.key}</code>)</h4>
@@ -155,18 +185,22 @@ function Records({ ds, onMsg }: { ds: Dataset; onMsg: (m: { text: string; error?
           {rows.map((r) => (
             <tr key={`${r.code}@${r.validFrom}`}>
               <td><code>{r.code}</code></td>{cols.map((c) => <td key={c}>{String(r.data[c] ?? '')}</td>)}<td>{r.validFrom}</td><td>{r.validTo ?? '—'}</td>
-              <td>{!r.validTo && <button className="small" onClick={() => put(r.code, null, rec.validFrom)}>{tr('เลิกใช้ตั้งแต่', 'Retire from')} {rec.validFrom}</button>}</td>
+              <td><div className="row wrap">
+                {!r.validTo && !ds.archived && <button className="small" onClick={() => put(r.code, null, rec.validFrom)}>{tr('เลิกใช้ตั้งแต่', 'Retire from')} {rec.validFrom}</button>}
+                {!ds.archived && <button className="small" aria-label={tr(`ลบรายการ ${r.code}`, `Delete entry ${r.code}`)} onClick={() => remove(r.code)}>{tr('ลบ', 'Delete')}</button>}
+              </div></td>
             </tr>
           ))}
           {!rows.length && <tr><td colSpan={cols.length + 4} className="muted">{tr('ไม่มีรายการ', 'No entries')}</td></tr>}
         </tbody>
       </table>
-      <div className="row wrap" aria-label={tr('เพิ่มหรือเปลี่ยนรายการ', 'Add or change an entry')}>
+      {ds.archived && <p className="muted">{tr('ชุดข้อมูลนี้เก็บถาวรอยู่ กู้คืนก่อนจึงจะเพิ่มหรือแก้รายการได้', 'This dataset is archived. Restore it to add or change entries.')}</p>}
+      {!ds.archived && <div className="row wrap" aria-label={tr('เพิ่มหรือเปลี่ยนรายการ', 'Add or change an entry')}>
         <input aria-label={tr('รหัสรายการ', 'Entry code')} placeholder={tr('รหัส', 'Code')} value={rec.code} onChange={(e) => setRec({ ...rec, code: e.target.value })} />
         {cols.map((c) => <input key={c} aria-label={tr(`ค่า ${c}`, `Value ${c}`)} placeholder={c} value={rec.data[c] ?? ''} onChange={(e) => setRec({ ...rec, data: { ...rec.data, [c]: e.target.value } })} />)}
         <label>{tr('มีผลตั้งแต่', 'Effective from')} <input type="date" aria-label={tr('มีผลตั้งแต่', 'Effective from')} value={rec.validFrom} onChange={(e) => setRec({ ...rec, validFrom: e.target.value })} /></label>
         <button className="primary" onClick={() => put(rec.code, Object.fromEntries(Object.entries(rec.data).filter(([, v]) => v !== '')), rec.validFrom)}>{tr('บันทึกรายการ', 'Save entry')}</button>
-      </div>
+      </div>}
     </div>
   );
 }

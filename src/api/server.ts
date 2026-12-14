@@ -300,6 +300,10 @@ export function createApi(deps: ApiDeps): ApiServer {
       workflow: query.get('workflow') ?? '', path: query.get('path') ?? '',
       eq: query.get('eq') ?? undefined, from: query.get('from') ?? undefined, to: query.get('to') ?? undefined,
     }));
+    route('GET', '/api/data/datasets/:key/usage', async ({ p, params }) => data.datasetUsage(p, params.key!));
+    route('PUT', '/api/data/datasets/:key/archive', async ({ p, params, body }) => data.setDatasetArchived(p, params.key!, body?.archived !== false));
+    route('DELETE', '/api/data/datasets/:key', async ({ p, params }) => data.deleteDataset(p, params.key!));
+    route('DELETE', '/api/data/datasets/:key/records/:code', async ({ p, params }) => data.deleteRecord(p, params.key!, decodeURIComponent(params.code!)));
     route('PUT', '/api/data/datasets/:key/records/:code', async ({ p, params, body }) =>
       data.putRecord(p, params.key!, decodeURIComponent(params.code!), body?.data === null ? null : obj(body, 'data'), opt(body, 'validFrom') ?? undefined));
   }

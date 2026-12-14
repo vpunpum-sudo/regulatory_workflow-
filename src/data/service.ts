@@ -29,7 +29,7 @@ export interface FieldUsage {
   screens: Array<{ screen: string; version: number; status: string; path: string; holds: DataType | null; ok: boolean }>;
   mappings: Array<{ workflow: string; version: number; status: string; nodeId: string; target: string; type: DataType | null }>;
 }
-export interface Dataset { key: string; name: string; recordSchema: Record<string, unknown>; labelField: string; classification: Classification; ownerTeam: string }
+export interface Dataset { key: string; name: string; recordSchema: Record<string, unknown>; labelField: string; classification: Classification; ownerTeam: string; archived?: boolean }
 export interface ReferenceRecord { code: string; data: Record<string, unknown>; validFrom: string; validTo: string | null }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -156,9 +156,9 @@ export class DataService {
   async datasets(p: Principal): Promise<Dataset[]> {
     await this.policy.enforce(p, 'data.read', { type: 'reference_dataset' });
     const { rows } = await this.db.query(
-      `SELECT d.key, d.name, d.record_schema, d.label_field, d.classification, t.key AS owner_team
+      `SELECT d.key, d.name, d.record_schema, d.label_field, d.classification, t.key AS owner_team, d.archived_at IS NOT NULL AS archived
          FROM design.reference_datasets d JOIN iam.teams t ON t.id = d.owner_team_id ORDER BY d.key`);
-    return rows.map((r) => ({ key: r.key, name: r.name, recordSchema: r.record_schema, labelField: r.label_field, classification: r.classification, ownerTeam: r.owner_team }));
+    return rows.map((r) => ({ key: r.key, name: r.name, recordSchema: r.record_schema, labelField: r.label_field, classification: r.classification, ownerTeam: r.owner_team, archived: r.archived }));
   }
 
   async datasetKeys(): Promise<Set<string>> {
@@ -205,6 +205,7 @@ export class DataService {
     return withTransaction(this.db, async (tx) => {
       const ds = await this.dataset(tx, datasetKey, true);
       await this.policy.enforce(p, 'data.manage', { type: 'reference_dataset', id: datasetKey, team: ds.ownerTeam });
+      if (ds.archived) throw new ConflictError(`dataset ${datasetKey} is archived: restore it before changing its entries`);
       if (data !== null) {
         const check = ajv.compile(ds.recordSchema);
         if (!check(data)) throw new ValidationError(`record does not match the dataset schema: ${ajv.errorsText(check.errors)}`);
@@ -223,6 +224,67 @@ export class DataService {
       }
       await audit(tx, p, data === null ? 'data.record.retire' : 'data.record.put', 'reference_dataset', datasetKey, { code, validFrom, data });
       return data === null ? null : { code, data, validFrom, validTo: null };
+    });
+  }
+
+
+  /** Screens (any version still in the design store) that bind a dropdown to this dataset. */
+  async datasetUsage(p: Principal, datasetKey: string): Promise<Array<{ screen: string; version: number; status: string }>> {
+    await this.policy.enforce(p, 'data.read', { type: 'reference_dataset', id: datasetKey });
+    await this.dataset(this.db, datasetKey);
+    return this.usageOf(this.db, datasetKey);
+  }
+
+  private async usageOf(q: Db | Tx, datasetKey: string) {
+    const { rows } = await q.query<{ key: string; version: number; status: string }>(
+      `SELECT a.key, v.version, v.status
+         FROM design.artifacts a JOIN design.artifact_versions v ON v.artifact_id = a.id
+        WHERE a.kind = 'screen' AND jsonb_path_exists(v.body, '$.fields[*].config.reference ? (@ == $k)', jsonb_build_object('k', $1::text))
+        ORDER BY a.key, v.version`, [datasetKey]);
+    return rows.map((r) => ({ screen: r.key, version: r.version, status: r.status }));
+  }
+
+  /** Archive (reversible) or restore a dataset: new bindings and new entries stop, existing screens keep working. */
+  async setDatasetArchived(p: Principal, datasetKey: string, archived: boolean): Promise<{ key: string; archived: boolean }> {
+    return withTransaction(this.db, async (tx) => {
+      const ds = await this.dataset(tx, datasetKey, true);
+      await this.policy.enforce(p, 'data.manage', { type: 'reference_dataset', id: datasetKey, team: ds.ownerTeam });
+      await tx.query(`UPDATE design.reference_datasets SET archived_at = CASE WHEN $2::boolean THEN now() END, archived_by = CASE WHEN $2::boolean THEN $3::uuid END WHERE id = $1`, [ds.id, archived, p.userId]);
+      await audit(tx, p, archived ? 'data.dataset.archive' : 'data.dataset.restore', 'reference_dataset', datasetKey, {});
+      return { key: datasetKey, archived };
+    });
+  }
+
+  /**
+   * Deletes a dataset and all its entries for good. Refused while any screen version binds a dropdown
+   * to it (the published screens would lose their options): archive it instead.
+   */
+  async deleteDataset(p: Principal, datasetKey: string): Promise<{ key: string; deletedEntries: number }> {
+    return withTransaction(this.db, async (tx) => {
+      const ds = await this.dataset(tx, datasetKey, true);
+      await this.policy.enforce(p, 'data.manage', { type: 'reference_dataset', id: datasetKey, team: ds.ownerTeam });
+      const used = await this.usageOf(tx, datasetKey);
+      if (used.length) {
+        const names = [...new Set(used.map((u) => u.screen))];
+        throw new ConflictError(`dataset ${datasetKey} is used by screen ${names.join(', ')}: remove it from the screen, or archive the dataset instead`);
+      }
+      const gone = await tx.query(`DELETE FROM design.reference_records WHERE dataset_id = $1`, [ds.id]);
+      await tx.query(`DELETE FROM design.reference_datasets WHERE id = $1`, [ds.id]);
+      await audit(tx, p, 'data.dataset.delete', 'reference_dataset', datasetKey, { deletedEntries: gone.rowCount ?? 0 });
+      return { key: datasetKey, deletedEntries: gone.rowCount ?? 0 };
+    });
+  }
+
+  /** Removes an entry with all its versions (history included). To stop using a code but keep history, retire it instead. */
+  async deleteRecord(p: Principal, datasetKey: string, code: string): Promise<{ code: string; deletedVersions: number }> {
+    return withTransaction(this.db, async (tx) => {
+      const ds = await this.dataset(tx, datasetKey, true);
+      await this.policy.enforce(p, 'data.manage', { type: 'reference_dataset', id: datasetKey, team: ds.ownerTeam });
+      if (ds.archived) throw new ConflictError(`dataset ${datasetKey} is archived: restore it before changing its entries`);
+      const gone = await tx.query(`DELETE FROM design.reference_records WHERE dataset_id = $1 AND code = $2 RETURNING data, valid_from, valid_to`, [ds.id, code]);
+      if (!gone.rowCount) throw new NotFoundError(`entry ${code} not found in ${datasetKey}`);
+      await audit(tx, p, 'data.record.delete', 'reference_dataset', datasetKey, { code, versions: gone.rows.map((r) => ({ data: r.data, validFrom: r.valid_from, validTo: r.valid_to })) });
+      return { code, deletedVersions: gone.rowCount ?? 0 };
     });
   }
 
@@ -329,10 +391,10 @@ export class DataService {
 
   private async dataset(q: Db | Tx, key: string, lock = false) {
     const { rows } = await q.query(
-      `SELECT d.id, d.record_schema, t.key AS owner_team FROM design.reference_datasets d JOIN iam.teams t ON t.id = d.owner_team_id
+      `SELECT d.id, d.record_schema, d.archived_at IS NOT NULL AS archived, t.key AS owner_team FROM design.reference_datasets d JOIN iam.teams t ON t.id = d.owner_team_id
         WHERE d.key = $1 ${lock ? 'FOR UPDATE OF d' : ''}`, [key]);
     if (!rows[0]) throw new NotFoundError(`reference dataset ${key} not found`);
-    return { id: rows[0].id as string, recordSchema: rows[0].record_schema as Record<string, unknown>, ownerTeam: rows[0].owner_team as string };
+    return { id: rows[0].id as string, recordSchema: rows[0].record_schema as Record<string, unknown>, ownerTeam: rows[0].owner_team as string, archived: rows[0].archived as boolean };
   }
 }
 
