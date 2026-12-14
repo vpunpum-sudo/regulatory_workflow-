@@ -199,3 +199,27 @@ test('layout components: heading, divider, help and a collapsible section hold n
   assert.match(html, /wf-help-warning/);
   assert.match(html, /<hr class="wf-divider"/);
 });
+
+test('repeating group: typed columns (date, select, checkbox), required columns, cards display', () => {
+  const b: ScreenBody = {
+    nodeId: 'r', dataSchema: {},
+    fields: [{ path: 'r.people', component: 'core.table', label: { th: 'ผู้เกี่ยวข้อง', en: 'People' }, access: { team_a: 'edit', team_b: 'read' }, layout: d,
+      config: { display: 'cards', columns: [
+        { key: 'name', label: 'ชื่อ', required: true },
+        { key: 'role', label: 'บทบาท', type: 'select', options: [{ value: 'owner', label: 'เจ้าของ' }, { value: 'agent', label: 'ตัวแทน' }] },
+        { key: 'born', label: 'วันเกิด', type: 'date' },
+        { key: 'ok', label: 'ยืนยัน', type: 'checkbox' },
+      ] } }],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }],
+  };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_r2', version: 1 };
+  assert.doesNotThrow(() => validateScreen(s, registry));
+  const row = { name: 'สมชาย', role: 'agent', born: '1990-05-01', ok: true };
+  assert.ok(applySubmission(s, 'team_a', {}, { r: { people: [row] } }).ok);
+  for (const bad of [{ ...row, role: 'x' }, { ...row, born: '01/05/1990' }, { ...row, ok: 'yes' }, { role: 'owner' }]) assert.ok(!applySubmission(s, 'team_a', {}, { r: { people: [bad] } }).ok, JSON.stringify(bad));
+  assert.deepEqual(checkForm(project(s, 'team_a', {}), { r: { people: [{ role: 'owner' }] } }, 'en').map((e) => e.message), ['Fill in the required columns in every row']);
+  const edit = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_a', { r: { people: [row] } }), registry }));
+  assert.match(edit, /wf-cards/); assert.match(edit, /type="date"/); assert.match(edit, /<option value="agent" selected/);
+  const read = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_b', { r: { people: [row] } }), registry }));
+  assert.match(read, /ตัวแทน/); assert.match(read, /1 พฤษภาคม 2533/); assert.match(read, /✓/);
+});

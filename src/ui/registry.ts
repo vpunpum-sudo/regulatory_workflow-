@@ -205,11 +205,12 @@ export const coreComponents: ComponentManifest[] = [
     validation: { rules: ['required', 'enum'] },
     examples: { config: { ...yesNo, inline: true }, valid: ['yes', 'no'], invalid: ['maybe', false] } }),
   // 1.1.0: number columns take min / max. 1.2.0: searchable (a search box that filters the rows on screen).
-  core({ key: 'core.table', version: '1.2.0', name: { th: 'ตาราง', en: 'Table' }, category: 'basic', binds: ['array'],
+  // 1.3.0: repeating group: column types date / select / checkbox, required columns, display as cards.
+  core({ key: 'core.table', version: '1.3.0', name: { th: 'ตาราง', en: 'Table' }, category: 'basic', binds: ['array'],
     configSchema: { type: 'object', properties: {
-      columns: { type: 'array', minItems: 1, items: { type: 'object', properties: { key: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' }, label: { type: 'string' }, type: { enum: ['text', 'number'] }, min: { type: 'number' }, max: { type: 'number' } }, required: ['key', 'label'], additionalProperties: false } },
+      columns: { type: 'array', minItems: 1, items: { type: 'object', properties: { key: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' }, label: { type: 'string' }, type: { enum: ['text', 'number', 'date', 'select', 'checkbox'] }, min: { type: 'number' }, max: { type: 'number' }, required: { type: 'boolean' }, options: optionsSchema }, required: ['key', 'label'], additionalProperties: false } },
       minRows: { type: 'integer', minimum: 0 }, maxRows: { type: 'integer', minimum: 1, maximum: 500 },
-      searchable: { type: 'boolean' },
+      searchable: { type: 'boolean' }, display: { enum: ['table', 'cards'] },
     }, required: ['columns'], additionalProperties: false },
     validation: { rules: ['minRows', 'maxRows', 'number'] },
     examples: {

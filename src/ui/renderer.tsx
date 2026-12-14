@@ -67,6 +67,8 @@ export const screenCss = `
 .wf-table th, .wf-table td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; }
 .wf-table td input { width: 100%; box-sizing: border-box; }
 .wf-computed { font-weight: 600; }
+.wf-table td select { width: 100%; box-sizing: border-box; }
+@container (max-width: 767px) { .wf-cards table, .wf-cards tbody, .wf-cards tr, .wf-cards td { display: block; } .wf-cards thead { display: none; } .wf-cards tr { border: 1px solid #ccc; border-radius: 6px; margin-bottom: 8px; padding: 4px; } .wf-cards td { border: 0; } .wf-cards td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: #666; } }
 .wf-section { grid-column: 1 / -1; border: 1px solid var(--wf-line, #ccc); border-radius: 6px; padding: 8px 12px; }
 .wf-section[hidden] { display: none; }
 .wf-section summary, .wf-section-head { cursor: pointer; font-weight: 600; font-size: 16px; margin-bottom: 8px; }
@@ -208,8 +210,8 @@ const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null
 export const labelOf = (l: { th: string; en?: string }, locale: Locale) => (locale === 'en' && l.en ? l.en : l.th);
 
 const TEXT = {
-  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', minSelected: (n: number) => `เลือกอย่างน้อย ${n} ข้อ`, maxSelected: (n: number) => `เลือกได้ไม่เกิน ${n} ข้อ`, email: 'อีเมลไม่ถูกต้อง เช่น name@example.com', phone: 'เบอร์โทรไม่ถูกต้อง ใส่ตัวเลข 9-10 หลักขึ้นต้นด้วย 0 หรือ +66', url: 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://', nationalId: 'เลขบัตรประชาชนไม่ถูกต้อง (13 หลัก)', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
-  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', minSelected: (n: number) => `Select at least ${n}`, maxSelected: (n: number) => `Select at most ${n}`, email: 'Invalid email, e.g. name@example.com', phone: 'Invalid phone number: 9-10 digits starting with 0, or +66', url: 'The link must start with http:// or https://', nationalId: 'Invalid national ID (13 digits)', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
+  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', rowRequired: 'กรอกช่องที่จำเป็นในทุกแถว', minSelected: (n: number) => `เลือกอย่างน้อย ${n} ข้อ`, maxSelected: (n: number) => `เลือกได้ไม่เกิน ${n} ข้อ`, email: 'อีเมลไม่ถูกต้อง เช่น name@example.com', phone: 'เบอร์โทรไม่ถูกต้อง ใส่ตัวเลข 9-10 หลักขึ้นต้นด้วย 0 หรือ +66', url: 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://', nationalId: 'เลขบัตรประชาชนไม่ถูกต้อง (13 หลัก)', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
+  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', rowRequired: 'Fill in the required columns in every row', minSelected: (n: number) => `Select at least ${n}`, maxSelected: (n: number) => `Select at most ${n}`, email: 'Invalid email, e.g. name@example.com', phone: 'Invalid phone number: 9-10 digits starting with 0, or +66', url: 'The link must start with http:// or https://', nationalId: 'Invalid national ID (13 digits)', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
 };
 
 /** Thailand has one offset all year (no daylight saving), so local Thai time is UTC+7. */
@@ -245,7 +247,7 @@ export function formatDate(iso: unknown, calendar: unknown = 'buddhist', locale:
 }
 
 type Option = { value: string; label: string };
-type Column = { key: string; label: string; type?: 'text' | 'number'; min?: number; max?: number };
+type Column = { key: string; label: string; type?: 'text' | 'number' | 'date' | 'select' | 'checkbox'; min?: number; max?: number; required?: boolean; options?: Option[] };
 
 /** Table search: every word must appear in some column of the row (case and spacing ignored). */
 export function rowMatches(row: Record<string, unknown>, columns: Array<{ key: string }>, query: string): boolean {
@@ -253,6 +255,19 @@ export function rowMatches(row: Record<string, unknown>, columns: Array<{ key: s
   if (!words.length) return true;
   const text = columns.map((c) => (row[c.key] === undefined || row[c.key] === null ? '' : String(row[c.key]))).join(' ').toLocaleLowerCase('th');
   return words.every((w) => text.includes(w));
+}
+
+/** One cell of an editable table / repeating group, by column type. */
+function CellInput({ c, row, value, onChange, locale }: { c: Column; row: number; value: unknown; onChange: (v: string | boolean) => void; locale: Locale }) {
+  const aria = `${c.label} ${locale === 'en' ? 'row' : 'แถว'} ${row + 1}`;
+  if (c.type === 'checkbox') return <input aria-label={aria} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />;
+  if (c.type === 'select') return (
+    <select aria-label={aria} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)}>
+      <option value="">—</option>
+      {(c.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  );
+  return <input aria-label={aria} type={c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text'} min={c.min} max={c.max} value={value === undefined ? '' : String(value)} onChange={(e) => onChange(e.target.value)} />;
 }
 
 function TableControl({ f }: { f: Field }) {
@@ -265,7 +280,7 @@ function TableControl({ f }: { f: Field }) {
   const [query, setQuery] = useState('');
   // Search only narrows what is on screen; the field's value is always every row.
   const visible = rows.map((r, i) => [r, i] as const).filter(([r]) => !f.config.searchable || rowMatches(r, cols, query));
-  const set = (i: number, c: Column, raw: string) => setRows((r) => r.map((row, j) => {
+  const set = (i: number, c: Column, raw: string | boolean) => setRows((r) => r.map((row, j) => {
     if (j !== i) return row;
     const next = { ...row };
     if (raw === '') delete next[c.key];
@@ -273,7 +288,7 @@ function TableControl({ f }: { f: Field }) {
     return next;
   }));
   return (
-    <div className="wf-table" id={`f-${f.path}`} data-path={f.path}>
+    <div className={`wf-table${f.config.display === 'cards' ? ' wf-cards' : ''}`} id={`f-${f.path}`} data-path={f.path}>
       {edit && <input type="hidden" name={f.path} data-kind="json" value={JSON.stringify(rows)} />}
       {f.config.searchable === true && (
         <div className="wf-table-search">
@@ -289,10 +304,13 @@ function TableControl({ f }: { f: Field }) {
             <tr key={i}>
               <td>{i + 1}</td>
               {cols.map((c) => (
-                <td key={c.key}>
+                <td key={c.key} data-label={f.config.display === 'cards' ? c.label : undefined}>
                   {edit
-                    ? <input aria-label={`${c.label} แถว ${i + 1}`} type={c.type === 'number' ? 'number' : 'text'} min={c.min} max={c.max} value={r[c.key] === undefined ? '' : String(r[c.key])} onChange={(e) => set(i, c, e.target.value)} />
-                    : show(r[c.key])}
+                    ? <CellInput c={c} row={i} value={r[c.key]} onChange={(v) => set(i, c, v)} locale={locale} />
+                    : c.type === 'select' ? (c.options?.find((o) => o.value === r[c.key])?.label ?? show(r[c.key]))
+                      : c.type === 'checkbox' ? (r[c.key] === true ? '✓' : r[c.key] === false ? '✗' : '—')
+                        : c.type === 'date' ? formatDate(r[c.key], 'buddhist', locale)
+                          : show(r[c.key])}
                 </td>
               ))}
               {edit && <td><button type="button" className="wf-link" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>{t.remove}</button></td>}
@@ -556,6 +574,10 @@ export function checkForm(projection: ScreenProjection, data: Record<string, unk
     if (f.required && (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))) errors.push({ path: f.path, message: t.required });
     if (f.component === 'core.table' && typeof f.config.minRows === 'number' && (Array.isArray(v) ? v.length : 0) < f.config.minRows) errors.push({ path: f.path, message: t.minRows(f.config.minRows) });
     const c = f.config;
+    if (f.component === 'core.table' && Array.isArray(v)) {
+      const need = ((c.columns as Column[] | undefined) ?? []).filter((x) => x.required);
+      if (need.some((col) => (v as Array<Record<string, unknown>>).some((r) => r[col.key] === undefined || r[col.key] === ''))) errors.push({ path: f.path, message: t.rowRequired });
+    }
     if (f.component === 'core.text' && typeof v === 'string' && v !== '') {
       if (typeof c.minLength === 'number' && [...v].length < c.minLength) errors.push({ path: f.path, message: t.minLength(c.minLength) });
       else if (typeof c.maxLength === 'number' && [...v].length > c.maxLength) errors.push({ path: f.path, message: t.maxLength(c.maxLength) });

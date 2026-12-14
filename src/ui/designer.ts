@@ -44,12 +44,20 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return { type: 'array', uniqueItems: true, ...num('minItems', config.minSelected), ...num('maxItems', config.maxSelected), items: values.length ? { type: 'string', enum: values } : { type: 'string' } };
     }
     case 'core.table': {
-      const cols = (config.columns as Array<{ key: string; type?: string; min?: number; max?: number }> | undefined) ?? [];
+      type Col = { key: string; type?: string; min?: number; max?: number; options?: Array<{ value: string }>; required?: boolean };
+      const cols = (config.columns as Col[] | undefined) ?? [];
+      const colSchema = (c: Col): Record<string, unknown> =>
+        c.type === 'number' ? { type: 'number', ...num('minimum', c.min), ...num('maximum', c.max) }
+          : c.type === 'date' ? { type: 'string', format: 'date' }
+            : c.type === 'checkbox' ? { type: 'boolean' }
+              : c.type === 'select' && c.options?.length ? { type: 'string', enum: c.options.map((o) => o.value) }
+                : { type: 'string' };
+      const required = cols.filter((c) => c.required).map((c) => c.key);
       return {
         type: 'array',
         ...(typeof config.minRows === 'number' ? { minItems: config.minRows } : {}),
         ...(typeof config.maxRows === 'number' ? { maxItems: config.maxRows } : {}),
-        items: { type: 'object', properties: Object.fromEntries(cols.map((c) => [c.key, c.type === 'number' ? { type: 'number', ...num('minimum', c.min), ...num('maximum', c.max) } : { type: 'string' }])), additionalProperties: false },
+        items: { type: 'object', properties: Object.fromEntries(cols.map((c) => [c.key, colSchema(c)])), ...(required.length ? { required } : {}), additionalProperties: false },
       };
     }
     case 'core.computed':
