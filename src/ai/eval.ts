@@ -10,6 +10,7 @@ import { CURRENT_TEMPLATE, TEMPLATES } from './prompts.js';
 import { AiUnavailableError, type AiProvider } from './provider.js';
 import { redact } from './redact.js';
 import { CASES_SYSTEM, CASES_TEMPLATE } from './testcases.js';
+import { CONNECTOR_SYSTEM, CONNECTOR_TEMPLATE } from './connector-names.js';
 import type { Recording } from './recorded-provider.js';
 
 /**
@@ -110,4 +111,4 @@ export function goldenRecordings(): Recording[] {
   return GOLDEN_SET.map((c) => ({ template: CURRENT_TEMPLATE[c.kind], request: redact(c.request).text, outputs: c.recorded }));
 }
 
-export const templateOfSystem = (system: string) => (system === CASES_SYSTEM ? CASES_TEMPLATE : Object.values(TEMPLATES).find((t) => t.system === system)?.id);
+export const templateOfSystem = (system: string) => (system === CASES_SYSTEM ? CASES_TEMPLATE : system === CONNECTOR_SYSTEM ? CONNECTOR_TEMPLATE : Object.values(TEMPLATES).find((t) => t.system === system)?.id);
