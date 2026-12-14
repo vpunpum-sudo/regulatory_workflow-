@@ -31,12 +31,12 @@ export const screenCss = `
 .wf-versions { margin: 2px 0 4px; font-size: 14px; }
 .wf-table-search { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
 .wf-table-search input { flex: 1; max-width: 320px; }
-.wf-cell label { font-size: 14px; color: #333; }
+.wf-cell label { font-size: 14px; color: var(--ink-2, #333); }
 .wf-cell .req { color: #b00020; }
 .wf-cell input, .wf-cell select, .wf-cell textarea { font: inherit; padding: 6px 8px; border: 1px solid #999; border-radius: 4px; }
 .wf-cell input[type=checkbox] { align-self: flex-start; }
-.wf-cell .ro { padding: 6px 0; color: #111; }
-.wf-cell .na { font-size: 13px; color: #666; }
+.wf-cell .ro { padding: 6px 0; color: var(--ink, #111); }
+.wf-cell .na { font-size: 13px; color: var(--ink-2, #666); }
 .wf-cell .only-t { display: none; }
 @container (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell .not-m { display: none; } .wf-cell .only-t { display: block; } }
 .wf-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
@@ -61,25 +61,25 @@ export const screenCss = `
 .wf-total { font-weight: 600; font-size: 14px; margin-top: 4px; }
 .wf-cell.wf-invalid input, .wf-cell.wf-invalid select, .wf-cell.wf-invalid textarea { border-color: #b00020; }
 .wf-radio { display: flex; flex-direction: column; gap: 4px; } .wf-radio.wf-inline { flex-direction: row; flex-wrap: wrap; gap: 16px; }
-.wf-radio label { font-size: 15px; color: #111; }
+.wf-radio label { font-size: 15px; color: var(--ink, #111); }
 .wf-date { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .wf-table table { border-collapse: collapse; width: 100%; font-size: 14px; }
-.wf-table th, .wf-table td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; }
+.wf-table th, .wf-table td { border: 1px solid var(--line-strong, #ccc); padding: 4px 6px; text-align: left; }
 .wf-table td input { width: 100%; box-sizing: border-box; }
 .wf-computed { font-weight: 600; }
 .wf-signature canvas { width: 100%; max-width: 600px; border: 1px dashed #999; border-radius: 4px; background: #fff; touch-action: none; display: block; }
 .wf-signature-img { max-width: 300px; background: #fff; border: 1px solid #ccc; border-radius: 4px; }
 .wf-image { max-width: 100%; object-fit: contain; align-self: flex-start; }
 .wf-table td select{ width: 100%; box-sizing: border-box; }
-@container (max-width: 767px) { .wf-cards table, .wf-cards tbody, .wf-cards tr, .wf-cards td { display: block; } .wf-cards thead { display: none; } .wf-cards tr { border: 1px solid #ccc; border-radius: 6px; margin-bottom: 8px; padding: 4px; } .wf-cards td { border: 0; } .wf-cards td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: #666; } }
-.wf-section { grid-column: 1 / -1; border: 1px solid var(--wf-line, #ccc); border-radius: 6px; padding: 8px 12px; }
+@container (max-width: 767px) { .wf-cards table, .wf-cards tbody, .wf-cards tr, .wf-cards td { display: block; } .wf-cards thead { display: none; } .wf-cards tr { border: 1px solid var(--line-strong, #ccc); border-radius: 6px; margin-bottom: 8px; padding: 4px; } .wf-cards td { border: 0; } .wf-cards td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: var(--ink-2, #666); } }
+.wf-section { grid-column: 1 / -1; border: 1px solid var(--line-strong, #ccc); border-radius: 6px; padding: 8px 12px; }
 .wf-section[hidden] { display: none; }
 .wf-section summary, .wf-section-head { cursor: pointer; font-weight: 600; font-size: 16px; margin-bottom: 8px; }
 .wf-section-head { cursor: default; }
 .wf-nested { margin-top: 4px; }
 .wf-cell.wf-static { grid-column: var(--m-col) / span var(--m-span); }
 .wf-heading { margin: 8px 0 0; } .wf-heading-large { font-size: 22px; } .wf-heading-medium { font-size: 18px; } .wf-heading-small { font-size: 15px; }
-.wf-divider { width: 100%; border: 0; border-top: 1px solid var(--wf-line, #bbb); margin: 8px 0; }
+.wf-divider { width: 100%; border: 0; border-top: 1px solid var(--line-strong, #bbb); margin: 8px 0; }
 .wf-help { margin: 0; padding: 6px 10px; border-left: 3px solid #2f6fde; background: rgba(47,111,222,.08); font-size: 14px; }
 .wf-help-warning { border-left-color: #b26a00; background: rgba(178,106,0,.1); }
 .wf-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

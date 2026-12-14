@@ -360,7 +360,7 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
       {own && !STATIC_COMPONENTS.has(f.component) && f.component !== 'core.computed' && f.component !== 'core.chart' && <Field label={tr('ต้องกรอก', 'Required')}><input type="checkbox" disabled={disabled} checked={f.required === true} onChange={(e) => onPatch({ required: e.target.checked || undefined })} /></Field>}
       <h4>{tr('แสดงช่องนี้เมื่อ', 'Show this field when')}</h4>
       <p className="muted small">{tr('เลือกช่อง เงื่อนไข และค่า หรือแก้เป็น JSON Logic ในกล่องขั้นสูง (ไม่ตั้ง = แสดงเสมอ)', 'Pick a field, a comparison and a value, or edit the JSON Logic in the advanced box (empty = always shown).')}</p>
-      <ConditionEditor key={f.path} value={f.visibleWhen} fields={condFields(body, f.path)} disabled={disabled} onChange={(c) => onPatch({ visibleWhen: c as FieldDef['visibleWhen'] })} />
+      <ConditionEditor key={f.path} showTitle={false} value={f.visibleWhen} fields={condFields(body, f.path)} disabled={disabled} onChange={(c) => onPatch({ visibleWhen: c as FieldDef['visibleWhen'] })} />
 
       <h4>{tr('สิทธิ์ต่อทีม', 'Permissions per team')}</h4>
       <table className="access">
