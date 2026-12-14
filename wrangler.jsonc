@@ -15,5 +15,8 @@
   "keep_vars": true,
   // Every 10 minutes: ping API_ORIGIN so a free host that sleeps after 15 idle minutes stays awake (src/worker/static.ts).
   "triggers": { "crons": ["*/10 * * * *"] },
+  // Workers Builds runs `wrangler preview` (not `deploy`) for a build it treats as non-production, and that command fails
+  // with "needs a previews block" without this. Keeping it makes such a build pass instead of turning main red.
+  "previews": {},
   "observability": { "enabled": true }
 }
