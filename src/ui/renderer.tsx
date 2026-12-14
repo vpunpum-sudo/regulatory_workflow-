@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { Fragment, createContext, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactElement, type ReactNode } from 'react';
 import type { ComponentRegistry } from './registry.js';
+import { EMAIL_PATTERN, NATIONAL_ID_PATTERN, PHONE_PATTERN, URL_PATTERN, formatNationalId, isThaiNationalId } from './formats.js';
 import { computedValue, getPath, shownOn } from './screen.js';
 import { MapDrawControl, MapPointControl } from './map.js';
-import type { Device, ScreenProjection } from './types.js';
+import { STATIC_COMPONENTS, type Device, type ScreenProjection } from './types.js';
 
 /**
  * Renderer: draws a server projection on a 12-column CSS grid. One markup serves all three
@@ -30,12 +31,12 @@ export const screenCss = `
 .wf-versions { margin: 2px 0 4px; font-size: 14px; }
 .wf-table-search { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
 .wf-table-search input { flex: 1; max-width: 320px; }
-.wf-cell label { font-size: 14px; color: #333; }
+.wf-cell label { font-size: 14px; color: var(--ink-2, #333); }
 .wf-cell .req { color: #b00020; }
 .wf-cell input, .wf-cell select, .wf-cell textarea { font: inherit; padding: 6px 8px; border: 1px solid #999; border-radius: 4px; }
 .wf-cell input[type=checkbox] { align-self: flex-start; }
-.wf-cell .ro { padding: 6px 0; color: #111; }
-.wf-cell .na { font-size: 13px; color: #666; }
+.wf-cell .ro { padding: 6px 0; color: var(--ink, #111); }
+.wf-cell .na { font-size: 13px; color: var(--ink-2, #666); }
 .wf-cell .only-t { display: none; }
 @container (min-width: ${BREAKPOINTS.tablet}px) { .wf-cell .not-m { display: none; } .wf-cell .only-t { display: block; } }
 .wf-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
@@ -60,12 +61,30 @@ export const screenCss = `
 .wf-total { font-weight: 600; font-size: 14px; margin-top: 4px; }
 .wf-cell.wf-invalid input, .wf-cell.wf-invalid select, .wf-cell.wf-invalid textarea { border-color: #b00020; }
 .wf-radio { display: flex; flex-direction: column; gap: 4px; } .wf-radio.wf-inline { flex-direction: row; flex-wrap: wrap; gap: 16px; }
-.wf-radio label { font-size: 15px; color: #111; }
+.wf-radio label { font-size: 15px; color: var(--ink, #111); }
 .wf-date { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .wf-table table { border-collapse: collapse; width: 100%; font-size: 14px; }
-.wf-table th, .wf-table td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; }
+.wf-table th, .wf-table td { border: 1px solid var(--line-strong, #ccc); padding: 4px 6px; text-align: left; }
 .wf-table td input { width: 100%; box-sizing: border-box; }
 .wf-computed { font-weight: 600; }
+.wf-signature canvas { width: 100%; max-width: 600px; border: 1px dashed #999; border-radius: 4px; background: #fff; touch-action: none; display: block; }
+.wf-signature-img { max-width: 300px; background: #fff; border: 1px solid #ccc; border-radius: 4px; }
+.wf-image { max-width: 100%; object-fit: contain; align-self: flex-start; }
+.wf-table td select{ width: 100%; box-sizing: border-box; }
+@container (max-width: 767px) { .wf-cards table, .wf-cards tbody, .wf-cards tr, .wf-cards td { display: block; } .wf-cards thead { display: none; } .wf-cards tr { border: 1px solid var(--line-strong, #ccc); border-radius: 6px; margin-bottom: 8px; padding: 4px; } .wf-cards td { border: 0; } .wf-cards td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: var(--ink-2, #666); } }
+.wf-section { grid-column: 1 / -1; border: 1px solid var(--line-strong, #ccc); border-radius: 6px; padding: 8px 12px; }
+.wf-section[hidden] { display: none; }
+.wf-section summary, .wf-section-head { cursor: pointer; font-weight: 600; font-size: 16px; margin-bottom: 8px; }
+.wf-section-head { cursor: default; }
+.wf-nested { margin-top: 4px; }
+.wf-cell.wf-static { grid-column: var(--m-col) / span var(--m-span); }
+.wf-heading { margin: 8px 0 0; } .wf-heading-large { font-size: 22px; } .wf-heading-medium { font-size: 18px; } .wf-heading-small { font-size: 15px; }
+.wf-divider { width: 100%; border: 0; border-top: 1px solid var(--line-strong, #bbb); margin: 8px 0; }
+.wf-help { margin: 0; padding: 6px 10px; border-left: 3px solid #2f6fde; background: rgba(47,111,222,.08); font-size: 14px; }
+.wf-help-warning { border-left-color: #b26a00; background: rgba(178,106,0,.1); }
+.wf-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wf-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wf-cell textarea { resize: vertical; min-height: 4em; }
 .wf-cell.wf-selected { outline: 2px solid #1f5fbf; outline-offset: 4px; border-radius: 4px; }
 `;
 
@@ -190,12 +209,12 @@ const show = (v: unknown) =>
   v === undefined || v === null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
 
 export type Locale = 'th' | 'en';
-const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null }>({ locale: 'th', live: null });
+const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null; teams?: Array<{ key: string; name: string }> }>({ locale: 'th', live: null });
 export const labelOf = (l: { th: string; en?: string }, locale: Locale) => (locale === 'en' && l.en ? l.en : l.th);
 
 const TEXT = {
-  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
-  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
+  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', rowRequired: 'กรอกช่องที่จำเป็นในทุกแถว', minSelected: (n: number) => `เลือกอย่างน้อย ${n} ข้อ`, maxSelected: (n: number) => `เลือกได้ไม่เกิน ${n} ข้อ`, email: 'อีเมลไม่ถูกต้อง เช่น name@example.com', phone: 'เบอร์โทรไม่ถูกต้อง ใส่ตัวเลข 9-10 หลักขึ้นต้นด้วย 0 หรือ +66', url: 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://', nationalId: 'เลขบัตรประชาชนไม่ถูกต้อง (13 หลัก)', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
+  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', rowRequired: 'Fill in the required columns in every row', minSelected: (n: number) => `Choose at least ${n}`, maxSelected: (n: number) => `Choose at most ${n}`, email: 'Invalid email, e.g. name@example.com', phone: 'Invalid phone number: 9-10 digits starting with 0, or +66', url: 'The link must start with http:// or https://', nationalId: 'Invalid national ID (13 digits)', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
 };
 
 /** Thailand has one offset all year (no daylight saving), so local Thai time is UTC+7. */
@@ -231,7 +250,7 @@ export function formatDate(iso: unknown, calendar: unknown = 'buddhist', locale:
 }
 
 type Option = { value: string; label: string };
-type Column = { key: string; label: string; type?: 'text' | 'number'; min?: number; max?: number };
+type Column = { key: string; label: string; type?: 'text' | 'number' | 'date' | 'select' | 'checkbox'; min?: number; max?: number; required?: boolean; options?: Option[] };
 
 /** Table search: every word must appear in some column of the row (case and spacing ignored). */
 export function rowMatches(row: Record<string, unknown>, columns: Array<{ key: string }>, query: string): boolean {
@@ -239,6 +258,19 @@ export function rowMatches(row: Record<string, unknown>, columns: Array<{ key: s
   if (!words.length) return true;
   const text = columns.map((c) => (row[c.key] === undefined || row[c.key] === null ? '' : String(row[c.key]))).join(' ').toLocaleLowerCase('th');
   return words.every((w) => text.includes(w));
+}
+
+/** One cell of an editable table / repeating group, by column type. */
+function CellInput({ c, row, value, onChange, locale }: { c: Column; row: number; value: unknown; onChange: (v: string | boolean) => void; locale: Locale }) {
+  const aria = `${c.label} ${locale === 'en' ? 'row' : 'แถว'} ${row + 1}`;
+  if (c.type === 'checkbox') return <input aria-label={aria} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />;
+  if (c.type === 'select') return (
+    <select aria-label={aria} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)}>
+      <option value="">—</option>
+      {(c.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  );
+  return <input aria-label={aria} type={c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text'} min={c.min} max={c.max} value={value === undefined ? '' : String(value)} onChange={(e) => onChange(e.target.value)} />;
 }
 
 function TableControl({ f }: { f: Field }) {
@@ -251,7 +283,7 @@ function TableControl({ f }: { f: Field }) {
   const [query, setQuery] = useState('');
   // Search only narrows what is on screen; the field's value is always every row.
   const visible = rows.map((r, i) => [r, i] as const).filter(([r]) => !f.config.searchable || rowMatches(r, cols, query));
-  const set = (i: number, c: Column, raw: string) => setRows((r) => r.map((row, j) => {
+  const set = (i: number, c: Column, raw: string | boolean) => setRows((r) => r.map((row, j) => {
     if (j !== i) return row;
     const next = { ...row };
     if (raw === '') delete next[c.key];
@@ -259,7 +291,7 @@ function TableControl({ f }: { f: Field }) {
     return next;
   }));
   return (
-    <div className="wf-table" id={`f-${f.path}`} data-path={f.path}>
+    <div className={`wf-table${f.config.display === 'cards' ? ' wf-cards' : ''}`} id={`f-${f.path}`} data-path={f.path}>
       {edit && <input type="hidden" name={f.path} data-kind="json" value={JSON.stringify(rows)} />}
       {f.config.searchable === true && (
         <div className="wf-table-search">
@@ -275,10 +307,13 @@ function TableControl({ f }: { f: Field }) {
             <tr key={i}>
               <td>{i + 1}</td>
               {cols.map((c) => (
-                <td key={c.key}>
+                <td key={c.key} data-label={f.config.display === 'cards' ? c.label : undefined}>
                   {edit
-                    ? <input aria-label={`${c.label} แถว ${i + 1}`} type={c.type === 'number' ? 'number' : 'text'} min={c.min} max={c.max} value={r[c.key] === undefined ? '' : String(r[c.key])} onChange={(e) => set(i, c, e.target.value)} />
-                    : show(r[c.key])}
+                    ? <CellInput c={c} row={i} value={r[c.key]} onChange={(v) => set(i, c, v)} locale={locale} />
+                    : c.type === 'select' ? (c.options?.find((o) => o.value === r[c.key])?.label ?? show(r[c.key]))
+                      : c.type === 'checkbox' ? (r[c.key] === true ? '✓' : r[c.key] === false ? '✗' : '—')
+                        : c.type === 'date' ? formatDate(r[c.key], 'buddhist', locale)
+                          : show(r[c.key])}
                 </td>
               ))}
               {edit && <td><button type="button" className="wf-link" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>{t.remove}</button></td>}
@@ -359,8 +394,35 @@ function BoqControl({ f }: { f: Field }) {
   );
 }
 
+
+/** Heading, divider and help text: shown from the field's label, hold no value. */
+function StaticControl({ f, locale }: { f: Field; locale: Locale }) {
+  const text = labelOf(f.label, locale);
+  if (f.component === 'core.image') {
+    const url = typeof f.config.url === 'string' && /^https:\/\//.test(f.config.url) ? f.config.url : '';
+    return url ? <><img className="wf-image" id={`f-${f.path}`} src={url} alt={(f.config.alt as string | undefined) ?? text} style={{ maxHeight: (f.config.maxHeight as number | undefined) ?? 320 }} referrerPolicy="no-referrer" loading="lazy" /><span className="wf-sr">{text}</span></> : <div className="na" id={`f-${f.path}`}>{text}</div>;
+  }
+  if (f.component === 'core.divider') return <><hr className="wf-divider" id={`f-${f.path}`} /><span className="wf-sr">{text}</span></>;
+  if (f.component === 'core.help') return <p className={`wf-help wf-help-${f.config.tone === 'warning' ? 'warning' : 'info'}`} id={`f-${f.path}`} role={f.config.tone === 'warning' ? 'note' : undefined}>{text}</p>;
+  return <h3 className={`wf-heading wf-heading-${(f.config.size as string | undefined) ?? 'medium'}`} id={`f-${f.path}`}>{text}</h3>;
+}
+
+/** Collapsible group of the fields that follow a core.section field. */
+function Section({ f, locale, shown, selected, onSelect, children }: { f: Field; locale: Locale; shown: boolean; selected: boolean; onSelect?: (p: string) => void; children: ReactNode }) {
+  const collapsible = f.config.collapsible === true;
+  const title = <span id={`f-${f.path}`} className="wf-section-title">{labelOf(f.label, locale)}</span>;
+  return (
+    <div className={`wf-section${selected ? ' wf-selected' : ''}`} data-path={f.path} hidden={!shown}
+      onClickCapture={onSelect ? (e) => { e.preventDefault(); onSelect(f.path); } : undefined}>
+      {collapsible
+        ? <details open={f.config.collapsed !== true}><summary>{title}</summary><div className="wf-screen wf-nested">{children}</div></details>
+        : <><div className="wf-section-head">{title}</div><div className="wf-screen wf-nested">{children}</div></>}
+    </div>
+  );
+}
+
 function Control({ f }: { f: Field }): ReactElement {
-  const { locale } = useContext(Ctx);
+  const { locale, teams } = useContext(Ctx);
   const id = `f-${f.path}`;
   if (f.component === 'doc.file') return <FileControl f={f} />;
   if (f.component === 'eng.map_point') return <MapPointControl f={f} />;
@@ -368,18 +430,33 @@ function Control({ f }: { f: Field }): ReactElement {
   if (f.component === 'core.table') return <TableControl f={f} />;
   if (f.component === 'core.computed') return <ComputedControl f={f} />;
   if (f.component === 'core.chart') return <ChartControl f={f} />;
+  if (f.component === 'core.signature') return <SignatureControl f={f} />;
   if (f.component === 'ext.boq_calculator') return <BoqControl f={f} />;
   const options = (f.config.options as Option[] | undefined) ?? [];
   if (f.mode === 'read') {
-    const text = f.component === 'core.date' ? formatDate(f.value, f.config.calendar, locale)
+    const teamName = f.component === 'core.team_picker' ? teams?.find((x) => x.key === f.value)?.name : undefined;
+    const text = f.component === 'core.team_picker' ? (teamName || show(f.value))
+      : f.component === 'core.date' ? formatDate(f.value, f.config.calendar, locale)
       : f.component === 'core.datetime' ? formatDateTime(f.value, f.config.calendar, locale)
       : f.component === 'core.select' || f.component === 'core.radio' ? (options.find((o) => o.value === f.value)?.label ?? show(f.value))
+        : f.component === 'core.multiselect' ? (Array.isArray(f.value) && f.value.length ? f.value.map((v) => options.find((o) => o.value === v)?.label ?? String(v)).join(', ') : '—')
         : f.component === 'core.checkbox' ? (f.value === true ? '✓' : f.value === false ? '✗' : '—')
           : f.component === 'core.number' && typeof f.value === 'number' ? `${f.value.toLocaleString('th-TH')}${f.config.unit ? ` ${f.config.unit}` : ''}`
-            : show(f.value);
-    return <div className="ro" id={id} data-path={f.path}>{text}</div>;
+            : f.component === 'core.national_id' ? formatNationalId(f.value)
+              : show(f.value);
+    return f.component === 'core.textarea' ? <div className="ro wf-pre" id={id} data-path={f.path}>{text}</div> : <div className="ro" id={id} data-path={f.path}>{text}</div>;
   }
   switch (f.component) {
+    case 'core.team_picker': {
+      return teams
+        ? (
+          <select id={id} name={f.path} defaultValue={(f.value as string | undefined) ?? ''} required={f.required}>
+            <option value="">—</option>
+            {teams.map((x) => <option key={x.key} value={x.key}>{x.name || x.key}</option>)}
+          </select>
+        )
+        : <input id={id} name={f.path} type="text" defaultValue={f.value as string | undefined} required={f.required} maxLength={63} placeholder="team_key" />;
+    }
     case 'core.number':
       return <input id={id} name={f.path} type="number" defaultValue={f.value as number | undefined} required={f.required}
         min={f.config.min as number | undefined} max={f.config.max as number | undefined} step={(f.config.step as number | undefined) ?? 'any'} />;
@@ -396,6 +473,17 @@ function Control({ f }: { f: Field }): ReactElement {
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
+    case 'core.multiselect': {
+      const chosen = Array.isArray(f.value) ? (f.value as string[]) : [];
+      return (
+        <div id={id} role="group" aria-label={labelOf(f.label, locale)} className={`wf-radio${f.config.inline ? ' wf-inline' : ''}`}>
+          {options.length === 0 && typeof f.config.reference === 'string' && <span className="na">{locale === 'en' ? 'No options in Shared data' : 'ไม่มีตัวเลือกในข้อมูลกลาง'}</span>}
+          {options.map((o) => (
+            <label key={o.value}><input type="checkbox" name={f.path} value={o.value} data-kind="multi" defaultChecked={chosen.includes(o.value)} /> {o.label}</label>
+          ))}
+        </div>
+      );
+    }
     case 'core.radio':
       return (
         <div id={id} role="radiogroup" aria-label={labelOf(f.label, locale)} className={`wf-radio${f.config.inline ? ' wf-inline' : ''}`}>
@@ -404,11 +492,44 @@ function Control({ f }: { f: Field }): ReactElement {
           ))}
         </div>
       );
+    case 'core.textarea':
+      return <textarea id={id} name={f.path} rows={(f.config.rows as number | undefined) ?? 4} defaultValue={f.value as string | undefined} required={f.required}
+        minLength={f.config.minLength as number | undefined} maxLength={f.config.maxLength as number | undefined} placeholder={f.config.placeholder as string | undefined} />;
+    case 'core.email':
+      return <input id={id} name={f.path} type="email" inputMode="email" autoComplete="email" defaultValue={f.value as string | undefined} required={f.required} maxLength={254} placeholder={(f.config.placeholder as string | undefined) ?? 'name@example.com'} />;
+    case 'core.phone':
+      return <input id={id} name={f.path} type="tel" inputMode="tel" autoComplete="tel" defaultValue={f.value as string | undefined} required={f.required} maxLength={13} placeholder={(f.config.placeholder as string | undefined) ?? '0812345678'} />;
+    case 'core.url':
+      return <input id={id} name={f.path} type="url" inputMode="url" defaultValue={f.value as string | undefined} required={f.required} maxLength={2048} placeholder={(f.config.placeholder as string | undefined) ?? 'https://'} />;
+    case 'core.national_id':
+      return <input id={id} name={f.path} type="text" inputMode="numeric" autoComplete="off" defaultValue={f.value as string | undefined} required={f.required} maxLength={13} placeholder="1234567890123" />;
     default:
       return f.config.multiline
         ? <textarea id={id} name={f.path} defaultValue={f.value as string | undefined} required={f.required} maxLength={f.config.maxLength as number | undefined} />
         : <input id={id} name={f.path} type="text" defaultValue={f.value as string | undefined} required={f.required} minLength={f.config.minLength as number | undefined} maxLength={f.config.maxLength as number | undefined} placeholder={f.config.placeholder as string | undefined} />;
   }
+}
+
+/** Signature pad: drawn with the pointer or a finger, stored as a PNG data URL in a hidden input. */
+function SignatureControl({ f }: { f: Field }) {
+  const { locale } = useContext(Ctx);
+  const [value, setValue] = useState(typeof f.value === 'string' && /^data:image\/png;base64,/.test(f.value) ? f.value : '');
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef(false);
+  const height = (f.config.height as number | undefined) ?? 120;
+  if (f.mode === 'read') return value ? <img className="ro wf-signature-img" id={`f-${f.path}`} data-path={f.path} src={value} alt={labelOf(f.label, locale)} /> : <div className="ro" id={`f-${f.path}`} data-path={f.path}>—</div>;
+  const pos = (e: PointerEvent<HTMLCanvasElement>) => { const r = e.currentTarget.getBoundingClientRect(); return [(e.clientX - r.left) * (e.currentTarget.width / r.width), (e.clientY - r.top) * (e.currentTarget.height / r.height)] as const; };
+  const down = (e: PointerEvent<HTMLCanvasElement>) => { drawing.current = true; e.currentTarget.setPointerCapture?.(e.pointerId); const c = e.currentTarget.getContext('2d')!; const [x, y] = pos(e); c.lineWidth = 2; c.lineCap = 'round'; c.strokeStyle = '#111'; c.beginPath(); c.moveTo(x, y); };
+  const move = (e: PointerEvent<HTMLCanvasElement>) => { if (!drawing.current) return; const c = e.currentTarget.getContext('2d')!; const [x, y] = pos(e); c.lineTo(x, y); c.stroke(); };
+  const up = (e: PointerEvent<HTMLCanvasElement>) => { if (!drawing.current) return; drawing.current = false; setValue(e.currentTarget.toDataURL('image/png')); };
+  const clear = () => { const c = canvas.current; c?.getContext('2d')?.clearRect(0, 0, c.width, c.height); setValue(''); };
+  return (
+    <div className="wf-signature" id={`f-${f.path}`} data-path={f.path}>
+      <canvas ref={canvas} width={600} height={height * 2} style={{ height }} aria-label={labelOf(f.label, locale)} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} />
+      <input type="hidden" name={f.path} value={value} />
+      <button type="button" className="wf-link" onClick={clear}>{locale === 'en' ? 'Clear' : 'ล้าง'}</button>
+    </div>
+  );
 }
 
 function DateInput({ f }: { f: Field }) {
@@ -467,6 +588,11 @@ export function collectForm(form: HTMLFormElement, projection: ScreenProjection)
 function readForm(form: HTMLFormElement, projection: ScreenProjection): Record<string, unknown> {
   const data: Record<string, unknown> = {};
   for (const f of projection.fields.filter((x) => x.mode === 'edit')) {
+    if (f.component === 'core.multiselect') {
+      const picked = [...form.querySelectorAll<HTMLInputElement>('input[data-kind="multi"]')].filter((i) => i.name === f.path && i.checked).map((i) => i.value);
+      setPath(data, f.path, picked);
+      continue;
+    }
     const el = form.elements.namedItem(f.path) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | RadioNodeList | null;
     if (!el) continue;
     if (el instanceof RadioNodeList || (el instanceof HTMLInputElement && el.type === 'radio')) {
@@ -490,10 +616,27 @@ export function checkForm(projection: ScreenProjection, data: Record<string, unk
     if (f.required && (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))) errors.push({ path: f.path, message: t.required });
     if (f.component === 'core.table' && typeof f.config.minRows === 'number' && (Array.isArray(v) ? v.length : 0) < f.config.minRows) errors.push({ path: f.path, message: t.minRows(f.config.minRows) });
     const c = f.config;
+    if (f.component === 'core.table' && Array.isArray(v)) {
+      const need = ((c.columns as Column[] | undefined) ?? []).filter((x) => x.required);
+      if (need.some((col) => (v as Array<Record<string, unknown>>).some((r) => r[col.key] === undefined || r[col.key] === ''))) errors.push({ path: f.path, message: t.rowRequired });
+    }
     if (f.component === 'core.text' && typeof v === 'string' && v !== '') {
       if (typeof c.minLength === 'number' && [...v].length < c.minLength) errors.push({ path: f.path, message: t.minLength(c.minLength) });
       else if (typeof c.maxLength === 'number' && [...v].length > c.maxLength) errors.push({ path: f.path, message: t.maxLength(c.maxLength) });
       else if (typeof c.pattern === 'string' && c.pattern && !safeTest(c.pattern, v)) errors.push({ path: f.path, message: t.pattern });
+    }
+    if (f.component === 'core.multiselect' && Array.isArray(v)) {
+      if (typeof c.minSelected === 'number' && v.length < c.minSelected) errors.push({ path: f.path, message: t.minSelected(c.minSelected) });
+      else if (typeof c.maxSelected === 'number' && v.length > c.maxSelected) errors.push({ path: f.path, message: t.maxSelected(c.maxSelected) });
+    }
+    if (typeof v === 'string' && v !== '') {
+      const bad = f.component === 'core.email' ? !new RegExp(EMAIL_PATTERN).test(v) && t.email
+        : f.component === 'core.phone' ? !new RegExp(PHONE_PATTERN).test(v) && t.phone
+          : f.component === 'core.url' ? !new RegExp(URL_PATTERN).test(v) && t.url
+            : f.component === 'core.national_id' ? !(new RegExp(NATIONAL_ID_PATTERN).test(v) && isThaiNationalId(v)) && t.nationalId
+              : f.component === 'core.textarea' ? ((typeof c.minLength === 'number' && [...v].length < c.minLength && t.minLength(c.minLength)) || (typeof c.maxLength === 'number' && [...v].length > c.maxLength && t.maxLength(c.maxLength)))
+                : false;
+      if (bad) errors.push({ path: f.path, message: bad });
     }
     if (f.component === 'core.number' && typeof v === 'number') {
       if (typeof c.min === 'number' && v < c.min) errors.push({ path: f.path, message: t.min(c.min) });
@@ -515,7 +658,7 @@ function setPath(data: Record<string, unknown>, path: string, value: unknown) {
   cur[parts.at(-1)!] = value;
 }
 
-export function ScreenRenderer({ projection, registry, onSelectField, selectedPath, files, errors, locale = 'th' }: {
+export function ScreenRenderer({ projection, registry, onSelectField, selectedPath, files, errors, locale = 'th', teams }: {
   projection: ScreenProjection;
   registry: ComponentRegistry;
   /** Attachments of the task on screen; without it doc.file fields show a placeholder. */
@@ -526,11 +669,15 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
   /** Field errors to show under each field (from the client check or the server). */
   errors?: Array<{ path: string; message: string }>;
   locale?: Locale;
+  /** Teams a core.team_picker offers; without them the picker is a text box. */
+  teams?: Array<{ key: string; name: string }>;
 }) {
   const t = TEXT[locale];
   // Values on screen, kept current while the user types, so computed fields update live.
   const base = () => onScreen(projection, {});
   const [live, setLive] = useState<Record<string, unknown> | null>(null);
+  // "Clear" buttons remount the fields so every control returns to an empty state.
+  const [clearGen, setClearGen] = useState(0);
   // Computed fields and live conditions both follow the values as the user types.
   const hasComputed = projection.fields.some((f) => f.component === 'core.computed' || f.component === 'core.chart' || f.visibleWhen !== undefined);
   const update = (form: HTMLFormElement) => {
@@ -542,14 +689,7 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
     setLive(onScreen(projection, readForm(form, projection)));
   };
   const errorFor = (path: string) => errors?.filter((e) => e.path === path || e.path.startsWith(`${path}.`)).map((e) => e.message).join(' · ');
-  return (
-    <Ctx.Provider value={{ locale, live }}>
-    <Files.Provider value={files ?? null}>
-    <div className="wf-host">
-    <form className="wf-screen" data-screen={projection.key} data-version={projection.version} noValidate
-      onInput={(e) => update(e.currentTarget)} onChange={(e) => update(e.currentTarget)}
-      ref={(el) => { if (el && hasComputed && live === null) queueMicrotask(() => update(el)); }}>
-      {projection.fields.map((f) => {
+  const cell = (f: Field) => {
         const devices: Device[] = registry.get(f.component)?.compatibility.devices ?? ['desktop', 'tablet', 'mobile'];
         const style = {
           '--d-col': f.layout.desktop.col, '--d-span': f.layout.desktop.span,
@@ -559,9 +699,11 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
         const shown = f.visibleWhen === undefined ? true : shownOn(f, live ?? base());
         const mobileUnsupported = !devices.includes('mobile') && f.mode === 'edit';
         const err = errorFor(f.path);
+        const isStatic = STATIC_COMPONENTS.has(f.component);
         return (
-          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}${err ? ' wf-invalid' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode} hidden={!shown}
+          <div className={`wf-cell${selectedPath === f.path ? ' wf-selected' : ''}${err ? ' wf-invalid' : ''}${isStatic ? ' wf-static' : ''}`} key={f.path} style={style} data-path={f.path} data-mode={f.mode} hidden={!shown}
             onClickCapture={onSelectField ? (e) => { e.preventDefault(); onSelectField(f.path); } : undefined}>
+            {isStatic ? <StaticControl f={f} locale={locale} /> : <>
             <label htmlFor={`f-${f.path}`}>
               {labelOf(f.label, locale)}
               {f.required && <span className="req"> *</span>}
@@ -575,11 +717,33 @@ export function ScreenRenderer({ projection, registry, onSelectField, selectedPa
               <Control f={f} />
             )}
             {err && <div className="wf-error" role="alert">{err}</div>}
+            </>}
           </div>
         );
-      })}
+  };
+  // A collapsible section groups the fields after it, up to the next section.
+  const groups: Array<{ section?: Field; fields: Field[] }> = [];
+  const fieldsNow = clearGen ? projection.fields.map((f) => (f.mode === 'edit' ? { ...f, value: undefined } : f)) : projection.fields;
+  for (const f of fieldsNow) {
+    if (f.component === 'core.section') groups.push({ section: f, fields: [] });
+    else if (groups.length) groups[groups.length - 1]!.fields.push(f);
+    else groups.push({ fields: [f] });
+  }
+  return (
+    <Ctx.Provider value={{ locale, live, teams }}>
+    <Files.Provider value={files ?? null}>
+    <div className="wf-host">
+    <form className="wf-screen" data-screen={projection.key} data-version={projection.version} noValidate
+      onInput={(e) => update(e.currentTarget)} onChange={(e) => update(e.currentTarget)}
+      ref={(el) => { if (el && hasComputed && live === null) queueMicrotask(() => update(el)); }}>
+      <Fragment key={clearGen}>{groups.map((g) => g.section ? (
+        <Section key={g.section.path} f={g.section} locale={locale} shown={g.section.visibleWhen === undefined ? true : shownOn(g.section, live ?? base())}
+          selected={selectedPath === g.section.path} onSelect={onSelectField}>{g.fields.map(cell)}</Section>
+      ) : g.fields.map(cell))}</Fragment>
       <div className="wf-actions">
-        {projection.actions.map((a) => <button key={a.id} type="submit" name="action" value={a.id}>{labelOf(a.label, locale)}</button>)}
+        {projection.actions.map((a) => a.kind === 'clear'
+          ? <button key={a.id} type="button" className="wf-clear" data-action={a.id} onClick={() => { setClearGen((n) => n + 1); setLive(null); }}>{labelOf(a.label, locale)}</button>
+          : <button key={a.id} type="submit" name="action" value={a.id}>{labelOf(a.label, locale)}</button>)}
       </div>
     </form>
     </div>

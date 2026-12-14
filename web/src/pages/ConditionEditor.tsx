@@ -10,7 +10,9 @@ const COMPARABLE = new Set(['string', 'number', 'integer', 'boolean', 'date', 'd
  * The condition on a path out of a choice, as rows of field, comparison and value. Stored as JSON
  * Logic; a condition the form cannot show opens in the JSON box, and the JSON box stays available.
  */
-export function ConditionEditor({ value, fields, disabled, onChange }: {
+export function ConditionEditor({ value, fields, disabled, onChange, showTitle = true }: {
+  /** false where the caller has its own heading (the "take this path when" wording is for branches). */
+  showTitle?: boolean;
   value: unknown; fields: Array<FieldInfo & { from?: string; via?: string }>; disabled: boolean; onChange: (v: unknown) => void;
 }) {
   const tr = useT();
@@ -61,7 +63,7 @@ export function ConditionEditor({ value, fields, disabled, onChange }: {
 
   return (
     <div className="cond" aria-label={tr('เงื่อนไขของเส้นทาง', 'Path condition')}>
-      <p className="field-title">{tr('ไปทางนี้เมื่อ', 'Take this path when')}</p>
+      {showTitle && <p className="field-title">{tr('ไปทางนี้เมื่อ', 'Take this path when')}</p>}
       {simple.rows.length > 1 && (
         <select aria-label={tr('รวมเงื่อนไขแบบ', 'Combine conditions as')} disabled={disabled} value={simple.join} onChange={(e) => commit({ ...simple, join: e.target.value as 'and' | 'or' })}>
           <option value="and">{tr('ต้องเป็นจริงทุกข้อ (และ)', 'All must be true (and)')}</option>

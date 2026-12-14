@@ -176,6 +176,8 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
   const [msg, setMsg] = useState<string | null>(null);
   const formBox = useRef<HTMLDivElement>(null);
   const [draftAt, setDraftAt] = useState<string | null>(null);
+  const [teams, setTeams] = useState<Array<{ key: string; name: string }> | undefined>();
+  useEffect(() => { api<Array<{ key: string; name: string }>>('GET', '/api/teams').then(setTeams).catch(() => undefined); }, []);
   const load = () => {
     api<ScreenProjection>('GET', `/api/tasks/${item.taskId}/screen`).then((sc) => { setScreen(sc); setDraftAt(sc.draft?.savedAt ?? null); }).catch((e) => setMsg(e.message));
     api<Comment[]>('GET', `/api/tasks/${item.taskId}/comments`).then(setComments).catch(() => undefined);
@@ -288,7 +290,7 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
       )}
       {screen && (
         <div key={`${item.taskId}:${screen.key}:${screen.version}`} ref={formBox} onSubmit={(e) => { e.preventDefault(); submit(e.target as HTMLFormElement); }} onInput={() => { if (errors.length) setErrors([]); }}>
-          <ScreenRenderer projection={screen} registry={registry} files={files} errors={errors} locale={locale} />
+          <ScreenRenderer projection={screen} registry={registry} files={files} errors={errors} locale={locale} teams={teams} />
         </div>
       )}
       {canDraft && (

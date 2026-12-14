@@ -71,8 +71,10 @@ export function withReferenceOptions(screen: ScreenDefinition, options: Map<stri
     const opts = options.get(key) ?? [];
     const node = schemaAt(dataSchema, f.path);
     if (node) {
-      if (opts.length) node.enum = opts.map((o) => o.value);
-      else node.not = {}; // no current record: nothing can be chosen
+      // A multi-select holds an array: the codes are the allowed items.
+      const target = node.type === 'array' ? ((node.items ??= { type: 'string' }) as Record<string, unknown>) : node;
+      if (opts.length) target.enum = opts.map((o) => o.value);
+      else target.not = {}; // no current record: nothing can be chosen
     }
     return { ...f, config: { ...f.config, options: opts } };
   });

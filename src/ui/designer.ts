@@ -4,9 +4,10 @@
  * and schema nodes of data from earlier steps are kept as they were imported.
  */
 import { schemaAt } from './screen.js';
+import { EMAIL_PATTERN, NATIONAL_ID_PATTERN, PHONE_PATTERN, URL_PATTERN } from './formats.js';
 import { featuresSchema, pointSchema, type GeometryType } from './geo.js';
 import type { ComponentManifest } from './registry.js';
-import type { FieldDef, ScreenDefinition } from './types.js';
+import { STATIC_COMPONENTS, type FieldDef, type ScreenDefinition } from './types.js';
 
 export type ScreenBody = Omit<ScreenDefinition, 'key' | 'version'>;
 
@@ -24,6 +25,12 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return { type: 'string', format: 'date-time' };
     case 'core.checkbox':
       return { type: 'boolean' };
+    case 'core.heading':
+    case 'core.divider':
+    case 'core.help':
+    case 'core.section':
+    case 'core.image':
+      return { type: 'null', 'x-kind': 'static' };
     case 'core.chart':
       return { type: 'array', items: { type: 'object' } };
     case 'core.select':
@@ -33,13 +40,25 @@ export function schemaForComponent(component: string, config: Record<string, unk
       const values = ((config.options as Array<{ value: string }> | undefined) ?? []).map((o) => o.value);
       return values.length ? { type: 'string', enum: values } : { type: 'string' };
     }
+    case 'core.multiselect': {
+      const values = typeof config.reference === 'string' ? [] : ((config.options as Array<{ value: string }> | undefined) ?? []).map((o) => o.value);
+      return { type: 'array', uniqueItems: true, ...num('minItems', config.minSelected), ...num('maxItems', config.maxSelected), items: values.length ? { type: 'string', enum: values } : { type: 'string' } };
+    }
     case 'core.table': {
-      const cols = (config.columns as Array<{ key: string; type?: string; min?: number; max?: number }> | undefined) ?? [];
+      type Col = { key: string; type?: string; min?: number; max?: number; options?: Array<{ value: string }>; required?: boolean };
+      const cols = (config.columns as Col[] | undefined) ?? [];
+      const colSchema = (c: Col): Record<string, unknown> =>
+        c.type === 'number' ? { type: 'number', ...num('minimum', c.min), ...num('maximum', c.max) }
+          : c.type === 'date' ? { type: 'string', format: 'date' }
+            : c.type === 'checkbox' ? { type: 'boolean' }
+              : c.type === 'select' && c.options?.length ? { type: 'string', enum: c.options.map((o) => o.value) }
+                : { type: 'string' };
+      const required = cols.filter((c) => c.required).map((c) => c.key);
       return {
         type: 'array',
         ...(typeof config.minRows === 'number' ? { minItems: config.minRows } : {}),
         ...(typeof config.maxRows === 'number' ? { maxItems: config.maxRows } : {}),
-        items: { type: 'object', properties: Object.fromEntries(cols.map((c) => [c.key, c.type === 'number' ? { type: 'number', ...num('minimum', c.min), ...num('maximum', c.max) } : { type: 'string' }])), additionalProperties: false },
+        items: { type: 'object', properties: Object.fromEntries(cols.map((c) => [c.key, colSchema(c)])), ...(required.length ? { required } : {}), additionalProperties: false },
       };
     }
     case 'core.computed':
@@ -50,6 +69,19 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return pointSchema();
     case 'eng.map_draw':
       return featuresSchema(config.geometryTypes as GeometryType[] | undefined, config.maxFeatures as number | undefined);
+    case 'core.team_picker':
+      return { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' };
+    case 'core.signature':
+      return { type: 'string', pattern: '^data:image/png;base64,[A-Za-z0-9+/=]+$', maxLength: 150000 };
+    case 'core.email':
+      return { type: 'string', format: 'email', maxLength: 254 };
+    case 'core.phone':
+      return { type: 'string', pattern: PHONE_PATTERN };
+    case 'core.url':
+      return { type: 'string', format: 'uri', pattern: URL_PATTERN, maxLength: 2048 };
+    case 'core.national_id':
+      return { type: 'string', pattern: NATIONAL_ID_PATTERN, format: 'thai-national-id' };
+    case 'core.textarea':
     case 'core.text':
       return { type: 'string', ...num('minLength', config.minLength), ...num('maxLength', config.maxLength), ...(typeof config.pattern === 'string' && config.pattern ? { pattern: config.pattern } : {}) };
     default:
@@ -115,18 +147,19 @@ function chartDefaults(body: ScreenBody): Record<string, unknown> {
 
 /** New field for the palette: editable for `roles`, half width on desktop. */
 export function newField(body: ScreenBody, component: string, label: string, roles: string[]): FieldDef {
-  const config = component === 'core.select' || component === 'core.radio' ? { options: [{ value: 'option_1', label: 'ตัวเลือก 1' }] }
+  const config = component === 'core.select' || component === 'core.radio' || component === 'core.multiselect' ? { options: [{ value: 'option_1', label: 'ตัวเลือก 1' }] }
     : component === 'core.table' ? { columns: [{ key: 'item', label: 'รายการ', type: 'text' }, { key: 'qty', label: 'จำนวน', type: 'number' }] }
       : component === 'core.computed' ? { expression: { '+': [0, 0] } }
         : component === 'core.chart' ? chartDefaults(body)
           : undefined;
+  const staticSpan = STATIC_COMPONENTS.has(component);
   return {
-    path: freePath(body),
+    path: freePath(body, staticSpan ? component.replace('core.', '') : 'field'),
     component,
     label: { th: label },
     ...(config ? { config } : {}),
     access: Object.fromEntries(roles.map((r) => [r, 'edit' as const])),
-    layout: { desktop: { span: 6 }, tablet: { span: 12 } },
+    layout: staticSpan ? { desktop: { span: 12 } } : { desktop: { span: 6 }, tablet: { span: 12 } },
   };
 }
 

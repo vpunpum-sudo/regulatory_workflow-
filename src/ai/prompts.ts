@@ -38,7 +38,7 @@ Answer with a Change Set only: operations that turn the current screen into the 
 
 Screen rules:
 - A field has a dotted path into instance data. A field the screen edits must sit under the screen's node id, for example b_design.cable_type for node b_design. Fields from earlier steps are read-only.
-- component is a registry key such as core.text, core.number, core.select, core.radio, core.checkbox, core.chart, core.date, core.datetime, core.table, core.computed, eng.map_point, eng.map_draw or doc.file.
+- component is a registry key such as core.text, core.textarea, core.email, core.phone, core.url, core.national_id, core.number, core.select, core.radio, core.multiselect, core.checkbox, core.chart, core.team_picker, core.signature, core.image, core.heading, core.divider, core.help, core.section, core.date, core.datetime, core.table, core.computed, eng.map_point, eng.map_draw or doc.file.
 - When you add a field that is not in the dataSchema yet, give schema: its JSON Schema as JSON text, for example {"type":"string","maxLength":200}.
 - access lists the roles (team keys) that may see the field and how: edit, read or hidden. A role that is not listed cannot see the field.
 - span is the width on a 12-column grid.

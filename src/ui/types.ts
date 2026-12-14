@@ -4,6 +4,9 @@ import type { Condition } from '../runtime/types.js';
 /** Role key meaning every team: whoever opens the step. The step's own team is what limits who gets to the screen. */
 export const ALL_TEAMS = '*';
 
+/** Components that only show text or structure: no data, never submitted. */
+export const STATIC_COMPONENTS: ReadonlySet<string> = new Set(['core.heading', 'core.divider', 'core.help', 'core.image', 'core.section']);
+
 export type FieldAccess = 'edit' | 'read' | 'hidden';
 
 export type Device = 'desktop' | 'tablet' | 'mobile';
@@ -37,6 +40,8 @@ export interface FieldDef {
 
 export interface ActionDef {
   id: string;
+  /** "submit" (default) sends the form; "clear" only empties it in the browser and sends nothing. */
+  kind?: 'submit' | 'clear';
   label: { th: string; en?: string };
   roles: string[];
 }
@@ -77,7 +82,7 @@ export interface ScreenProjection {
     /** true when the condition does not hold for the data as stored; the value is then left out. */
     hidden?: boolean;
   }>;
-  actions: Array<{ id: string; label: { th: string; en?: string } }>;
+  actions: Array<{ id: string; label: { th: string; en?: string }; kind?: 'submit' | 'clear' }>;
   /** Set when the field values include a draft the viewer saved earlier (not yet submitted). */
   draft?: { savedAt: string };
 }

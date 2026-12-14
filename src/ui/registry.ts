@@ -15,7 +15,7 @@ export interface ComponentManifest {
   name: { th: string; en: string };
   kind: 'ui';
   category: 'basic' | 'document' | 'engineering' | 'extension';
-  /** JSON Schema `type` values (or the `x-kind` "geojson-point" / "geojson-features") the bound field may have. */
+  /** JSON Schema `type` values (or the `x-kind` "geojson-point" / "geojson-features" / "static") the bound field may have. */
   binds: string[];
   configSchema: Record<string, unknown>;
   /**
@@ -46,7 +46,7 @@ export const manifestSchema = {
     name: { type: 'object', required: ['th', 'en'], additionalProperties: false, properties: { th: { type: 'string', minLength: 1 }, en: { type: 'string', minLength: 1 } } },
     kind: { const: 'ui' },
     category: { enum: ['basic', 'document', 'engineering', 'extension'] },
-    binds: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: ['string', 'number', 'integer', 'boolean', 'array', 'object', 'geojson-point', 'geojson-features'] } },
+    binds: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: ['string', 'number', 'integer', 'boolean', 'array', 'object', 'geojson-point', 'geojson-features', 'static'] } },
     configSchema: { type: 'object', required: ['type'], properties: { type: { const: 'object' } } },
     outputSchema: { type: 'object' },
     validation: { type: 'object', required: ['rules'], additionalProperties: false, properties: { rules: { type: 'array', items: { type: 'string', pattern: '^[a-z][a-zA-Z0-9_.]*$' } } } },
@@ -147,6 +147,33 @@ export const coreComponents: ComponentManifest[] = [
     }, additionalProperties: false },
     validation: { rules: ['required', 'minLength', 'maxLength', 'pattern'] },
     examples: { config: { minLength: 2, maxLength: 20, pattern: '^[^<>]*$' }, valid: ['ถนนพหลโยธิน', 'ab'], invalid: [12, null, 'ก', 'a<b>', 'x'.repeat(21)] } }),
+  // Multi-line text (notes, reasons, addresses). Same value as core.text; shown as a resizable box.
+  core({ key: 'core.textarea', version: '1.0.0', name: { th: 'ข้อความหลายบรรทัด', en: 'Multi-line text' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: {
+      rows: { type: 'integer', minimum: 2, maximum: 20 }, placeholder: { type: 'string' },
+      minLength: { type: 'integer', minimum: 0 }, maxLength: { type: 'integer', minimum: 1 },
+    }, additionalProperties: false },
+    validation: { rules: ['required', 'minLength', 'maxLength'] },
+    examples: { config: { rows: 4, maxLength: 50 }, valid: ['บรรทัดที่ 1\nบรรทัดที่ 2', 'ok'], invalid: [12, null, 'x'.repeat(51)] } }),
+  // Formatted inputs: the browser and the server apply the same rules (src/ui/formats.ts).
+  core({ key: 'core.email', version: '1.0.0', name: { th: 'อีเมล', en: 'Email' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: { placeholder: { type: 'string' } }, additionalProperties: false },
+    validation: { rules: ['required', 'format.email'] },
+    examples: { config: {}, valid: ['somchai@example.go.th'], invalid: ['somchai', 'a@b', 12, null] } }),
+  core({ key: 'core.phone', version: '1.0.0', name: { th: 'เบอร์โทรศัพท์', en: 'Phone number' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: { placeholder: { type: 'string' } }, additionalProperties: false },
+    validation: { rules: ['required', 'format.phone'] },
+    examples: { config: {}, valid: ['0812345678', '021234567', '+66812345678'], invalid: ['081-234-5678', '12345', '0812345678901', 812345678, null] } }),
+  core({ key: 'core.url', version: '1.0.0', name: { th: 'ลิงก์เว็บไซต์ (URL)', en: 'Web link (URL)' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: { placeholder: { type: 'string' } }, additionalProperties: false },
+    validation: { rules: ['required', 'format.url'] },
+    examples: { config: {}, valid: ['https://example.go.th/path?q=1', 'http://example.com'], invalid: ['example.com', 'javascript:alert(1)', 'ftp://example.com', 12] } }),
+  core({ key: 'core.national_id', version: '1.0.0', name: { th: 'เลขบัตรประชาชน', en: 'National ID' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', properties: {}, additionalProperties: false },
+    validation: { rules: ['required', 'format.thaiNationalId'] },
+    // Personal data: the designer warns to limit access (dictionary classification).
+    permissions: { requires: ['field.read', 'field.write'], dataClassMax: 'restricted' },
+    examples: { config: {}, valid: ['1101700230678'], invalid: ['1101700230679', '110170023067', '1-1017-00230-67-3', 1101700230678, null] } }),
   core({ key: 'core.number', version: '1.0.0', name: { th: 'ตัวเลข', en: 'Number' }, category: 'basic', binds: ['number', 'integer'],
     configSchema: { type: 'object', properties: { unit: { type: 'string' }, min: { type: 'number' }, max: { type: 'number' }, step: { type: 'number' } }, additionalProperties: false },
     validation: { rules: ['required', 'number', 'min', 'max'] },
@@ -165,16 +192,25 @@ export const coreComponents: ComponentManifest[] = [
     configSchema: { type: 'object', properties: { options: optionsSchema, reference: referenceSchema }, anyOf: optionsOrReference, additionalProperties: false },
     validation: { rules: ['required', 'enum'] },
     examples: { config: yesNo, valid: ['yes', 'no'], invalid: ['maybe', 1] } }),
+  // Several choices from a list (checkbox group); options fixed or from a Reference Dataset, like core.select.
+  core({ key: 'core.multiselect', version: '1.0.0', name: { th: 'เลือกได้หลายข้อ', en: 'Multi-select' }, category: 'basic', binds: ['array'],
+    configSchema: { type: 'object', properties: {
+      options: optionsSchema, reference: referenceSchema, inline: { type: 'boolean' },
+      minSelected: { type: 'integer', minimum: 0 }, maxSelected: { type: 'integer', minimum: 1 },
+    }, anyOf: optionsOrReference, additionalProperties: false },
+    validation: { rules: ['required', 'enum', 'minSelected', 'maxSelected'] },
+    examples: { config: { ...yesNo, maxSelected: 2 }, valid: [[], ['yes'], ['yes', 'no']], invalid: [['maybe'], 'yes', ['yes', 'yes'], [1]] } }),
   core({ key: 'core.radio', version: '1.1.0', name: { th: 'ตัวเลือกแบบปุ่มกลม', en: 'Radio' }, category: 'basic', binds: ['string'],
     configSchema: { type: 'object', properties: { options: optionsSchema, reference: referenceSchema, inline: { type: 'boolean' } }, anyOf: optionsOrReference, additionalProperties: false },
     validation: { rules: ['required', 'enum'] },
     examples: { config: { ...yesNo, inline: true }, valid: ['yes', 'no'], invalid: ['maybe', false] } }),
   // 1.1.0: number columns take min / max. 1.2.0: searchable (a search box that filters the rows on screen).
-  core({ key: 'core.table', version: '1.2.0', name: { th: 'ตาราง', en: 'Table' }, category: 'basic', binds: ['array'],
+  // 1.3.0: repeating group: column types date / select / checkbox, required columns, display as cards.
+  core({ key: 'core.table', version: '1.3.0', name: { th: 'ตาราง', en: 'Table' }, category: 'basic', binds: ['array'],
     configSchema: { type: 'object', properties: {
-      columns: { type: 'array', minItems: 1, items: { type: 'object', properties: { key: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' }, label: { type: 'string' }, type: { enum: ['text', 'number'] }, min: { type: 'number' }, max: { type: 'number' } }, required: ['key', 'label'], additionalProperties: false } },
+      columns: { type: 'array', minItems: 1, items: { type: 'object', properties: { key: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,62}$' }, label: { type: 'string' }, type: { enum: ['text', 'number', 'date', 'select', 'checkbox'] }, min: { type: 'number' }, max: { type: 'number' }, required: { type: 'boolean' }, options: optionsSchema }, required: ['key', 'label'], additionalProperties: false } },
       minRows: { type: 'integer', minimum: 0 }, maxRows: { type: 'integer', minimum: 1, maximum: 500 },
-      searchable: { type: 'boolean' },
+      searchable: { type: 'boolean' }, display: { enum: ['table', 'cards'] },
     }, required: ['columns'], additionalProperties: false },
     validation: { rules: ['minRows', 'maxRows', 'number'] },
     examples: {
@@ -199,6 +235,42 @@ export const coreComponents: ComponentManifest[] = [
     permissions: { requires: ['field.read'], dataClassMax: 'confidential' },
     events: [],
     examples: { config: { source: 'n.items', category: 'item', value: 'qty', unit: 'ชิ้น' }, valid: [[{ item: 'สายไฟ', qty: 2 }], []], invalid: ['สายไฟ', { item: 'สายไฟ' }] } }),
+  // Team chosen from the teams of the organisation; stores the team key. (A user picker is not offered: there is no user directory API.)
+  core({ key: 'core.team_picker', version: '1.0.0', name: { th: 'เลือกทีม', en: 'Team picker' }, category: 'basic', binds: ['string'],
+    configSchema: { type: 'object', additionalProperties: false },
+    validation: { rules: ['required', 'team.key'] },
+    examples: { config: {}, valid: ['licensing', 'team_a'], invalid: ['Licensing', 'a b', 12, null] } }),
+  // Hand-drawn signature, stored as a small PNG data URL.
+  core({ key: 'core.signature', version: '1.0.0', name: { th: 'ลายเซ็น', en: 'Signature' }, category: 'basic', binds: ['string'], devices: ALL,
+    configSchema: { type: 'object', properties: { height: { type: 'integer', minimum: 80, maximum: 400 } }, additionalProperties: false },
+    validation: { rules: ['required', 'signature.png'] },
+    errors: [{ code: 'SIGNATURE_TOO_LARGE', recoverable: true, userMessage: { th: 'ลายเซ็นใหญ่เกินไป ลองเซ็นใหม่ให้เล็กลง', en: 'The signature is too large; sign again smaller.' } }],
+    examples: { config: { height: 120 }, valid: ['data:image/png;base64,iVBORw0KGgo='], invalid: ['data:text/html;base64,PGI+', 'https://x.test/a.png', 12, null] } }),
+  // Layout-only components: they show text or structure, hold no data and are never submitted.
+  // Their schema node is `{ type: 'null', 'x-kind': 'static' }`; the label is the text shown.
+  core({ key: 'core.heading', version: '1.0.0', name: { th: 'หัวข้อ', en: 'Heading' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', properties: { size: { enum: ['small', 'medium', 'large'] } }, additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    examples: { config: { size: 'large' }, valid: [null], invalid: ['x', 1] } }),
+  core({ key: 'core.divider', version: '1.0.0', name: { th: 'เส้นคั่น', en: 'Divider' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    examples: { config: {}, valid: [null], invalid: ['x', 1] } }),
+  core({ key: 'core.help', version: '1.0.0', name: { th: 'ข้อความอธิบาย', en: 'Help text' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', properties: { tone: { enum: ['info', 'warning'] } }, additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    examples: { config: { tone: 'warning' }, valid: [null], invalid: ['x', 1] } }),
+  // Groups the fields after it, up to the next section, in a box that can be collapsed.
+  // Picture from a web address (https only), with a text alternative.
+  core({ key: 'core.image', version: '1.0.0', name: { th: 'รูปภาพ', en: 'Image' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', properties: { url: { type: 'string', pattern: '^https://[^\\s]+$' }, alt: { type: 'string' }, maxHeight: { type: 'integer', minimum: 40, maximum: 800 } }, additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    security: { network: ['*'], secrets: [], sandbox: 'first-party' },
+    examples: { config: { url: 'https://example.go.th/a.png', alt: 'แผนผัง' }, valid: [null], invalid: ['x', 1] } }),
+  core({ key: 'core.section', version: '1.0.0', name: { th: 'กลุ่มที่ย่อได้', en: 'Collapsible section' }, category: 'basic', binds: ['static'],
+    configSchema: { type: 'object', properties: { collapsible: { type: 'boolean' }, collapsed: { type: 'boolean' } }, additionalProperties: false },
+    permissions: { requires: ['field.read'], dataClassMax: 'public' }, events: [],
+    examples: { config: { collapsible: true, collapsed: true }, valid: [null], invalid: ['x', 1] } }),
   core({ key: 'core.checkbox', version: '1.0.0', name: { th: 'ช่องทำเครื่องหมาย', en: 'Checkbox' }, category: 'basic', binds: ['boolean'],
     configSchema: { type: 'object', additionalProperties: false },
     examples: { config: {}, valid: [true, false], invalid: ['true', 1] } }),
