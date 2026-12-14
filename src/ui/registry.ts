@@ -192,6 +192,14 @@ export const coreComponents: ComponentManifest[] = [
     configSchema: { type: 'object', properties: { options: optionsSchema, reference: referenceSchema }, anyOf: optionsOrReference, additionalProperties: false },
     validation: { rules: ['required', 'enum'] },
     examples: { config: yesNo, valid: ['yes', 'no'], invalid: ['maybe', 1] } }),
+  // Several choices from a list (checkbox group); options fixed or from a Reference Dataset, like core.select.
+  core({ key: 'core.multiselect', version: '1.0.0', name: { th: 'เลือกได้หลายข้อ', en: 'Multi-select' }, category: 'basic', binds: ['array'],
+    configSchema: { type: 'object', properties: {
+      options: optionsSchema, reference: referenceSchema, inline: { type: 'boolean' },
+      minSelected: { type: 'integer', minimum: 0 }, maxSelected: { type: 'integer', minimum: 1 },
+    }, anyOf: optionsOrReference, additionalProperties: false },
+    validation: { rules: ['required', 'enum', 'minSelected', 'maxSelected'] },
+    examples: { config: { ...yesNo, maxSelected: 2 }, valid: [[], ['yes'], ['yes', 'no']], invalid: [['maybe'], 'yes', ['yes', 'yes'], [1]] } }),
   core({ key: 'core.radio', version: '1.1.0', name: { th: 'ตัวเลือกแบบปุ่มกลม', en: 'Radio' }, category: 'basic', binds: ['string'],
     configSchema: { type: 'object', properties: { options: optionsSchema, reference: referenceSchema, inline: { type: 'boolean' } }, anyOf: optionsOrReference, additionalProperties: false },
     validation: { rules: ['required', 'enum'] },

@@ -15,7 +15,7 @@ describe('component contract: every core component', () => {
   }
   test('each component is on the Phase 3 list and offered by the palette', () => {
     assert.deepEqual(coreComponents.map((c) => c.key).sort(), [
-      'core.chart', 'core.checkbox', 'core.computed', 'core.date', 'core.datetime', 'core.email', 'core.national_id', 'core.number', 'core.phone', 'core.radio', 'core.select', 'core.table', 'core.text', 'core.textarea', 'core.url',
+      'core.chart', 'core.checkbox', 'core.computed', 'core.date', 'core.datetime', 'core.email', 'core.multiselect', 'core.national_id', 'core.number', 'core.phone', 'core.radio', 'core.select', 'core.table', 'core.text', 'core.textarea', 'core.url',
       'doc.file', 'eng.map_draw', 'eng.map_point',
     ]);
     assert.equal(registry.palette().length, coreComponents.length);

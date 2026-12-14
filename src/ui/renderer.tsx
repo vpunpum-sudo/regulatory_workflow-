@@ -197,8 +197,8 @@ const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null
 export const labelOf = (l: { th: string; en?: string }, locale: Locale) => (locale === 'en' && l.en ? l.en : l.th);
 
 const TEXT = {
-  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', email: 'อีเมลไม่ถูกต้อง เช่น name@example.com', phone: 'เบอร์โทรไม่ถูกต้อง ใส่ตัวเลข 9-10 หลักขึ้นต้นด้วย 0 หรือ +66', url: 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://', nationalId: 'เลขบัตรประชาชนไม่ถูกต้อง (13 หลัก)', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
-  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', email: 'Invalid email, e.g. name@example.com', phone: 'Invalid phone number: 9-10 digits starting with 0, or +66', url: 'The link must start with http:// or https://', nationalId: 'Invalid national ID (13 digits)', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
+  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', minSelected: (n: number) => `เลือกอย่างน้อย ${n} ข้อ`, maxSelected: (n: number) => `เลือกได้ไม่เกิน ${n} ข้อ`, email: 'อีเมลไม่ถูกต้อง เช่น name@example.com', phone: 'เบอร์โทรไม่ถูกต้อง ใส่ตัวเลข 9-10 หลักขึ้นต้นด้วย 0 หรือ +66', url: 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://', nationalId: 'เลขบัตรประชาชนไม่ถูกต้อง (13 หลัก)', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
+  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', minSelected: (n: number) => `Select at least ${n}`, maxSelected: (n: number) => `Select at most ${n}`, email: 'Invalid email, e.g. name@example.com', phone: 'Invalid phone number: 9-10 digits starting with 0, or +66', url: 'The link must start with http:// or https://', nationalId: 'Invalid national ID (13 digits)', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
 };
 
 /** Thailand has one offset all year (no daylight saving), so local Thai time is UTC+7. */
@@ -377,6 +377,7 @@ function Control({ f }: { f: Field }): ReactElement {
     const text = f.component === 'core.date' ? formatDate(f.value, f.config.calendar, locale)
       : f.component === 'core.datetime' ? formatDateTime(f.value, f.config.calendar, locale)
       : f.component === 'core.select' || f.component === 'core.radio' ? (options.find((o) => o.value === f.value)?.label ?? show(f.value))
+        : f.component === 'core.multiselect' ? (Array.isArray(f.value) && f.value.length ? f.value.map((v) => options.find((o) => o.value === v)?.label ?? String(v)).join(', ') : '—')
         : f.component === 'core.checkbox' ? (f.value === true ? '✓' : f.value === false ? '✗' : '—')
           : f.component === 'core.number' && typeof f.value === 'number' ? `${f.value.toLocaleString('th-TH')}${f.config.unit ? ` ${f.config.unit}` : ''}`
             : f.component === 'core.national_id' ? formatNationalId(f.value)
@@ -400,6 +401,17 @@ function Control({ f }: { f: Field }): ReactElement {
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
+    case 'core.multiselect': {
+      const chosen = Array.isArray(f.value) ? (f.value as string[]) : [];
+      return (
+        <div id={id} role="group" aria-label={labelOf(f.label, locale)} className={`wf-radio${f.config.inline ? ' wf-inline' : ''}`}>
+          {options.length === 0 && typeof f.config.reference === 'string' && <span className="na">{locale === 'en' ? 'No options in Shared data' : 'ไม่มีตัวเลือกในข้อมูลกลาง'}</span>}
+          {options.map((o) => (
+            <label key={o.value}><input type="checkbox" name={f.path} value={o.value} data-kind="multi" defaultChecked={chosen.includes(o.value)} /> {o.label}</label>
+          ))}
+        </div>
+      );
+    }
     case 'core.radio':
       return (
         <div id={id} role="radiogroup" aria-label={labelOf(f.label, locale)} className={`wf-radio${f.config.inline ? ' wf-inline' : ''}`}>
@@ -482,6 +494,11 @@ export function collectForm(form: HTMLFormElement, projection: ScreenProjection)
 function readForm(form: HTMLFormElement, projection: ScreenProjection): Record<string, unknown> {
   const data: Record<string, unknown> = {};
   for (const f of projection.fields.filter((x) => x.mode === 'edit')) {
+    if (f.component === 'core.multiselect') {
+      const picked = [...form.querySelectorAll<HTMLInputElement>('input[data-kind="multi"]')].filter((i) => i.name === f.path && i.checked).map((i) => i.value);
+      setPath(data, f.path, picked);
+      continue;
+    }
     const el = form.elements.namedItem(f.path) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | RadioNodeList | null;
     if (!el) continue;
     if (el instanceof RadioNodeList || (el instanceof HTMLInputElement && el.type === 'radio')) {
@@ -509,6 +526,10 @@ export function checkForm(projection: ScreenProjection, data: Record<string, unk
       if (typeof c.minLength === 'number' && [...v].length < c.minLength) errors.push({ path: f.path, message: t.minLength(c.minLength) });
       else if (typeof c.maxLength === 'number' && [...v].length > c.maxLength) errors.push({ path: f.path, message: t.maxLength(c.maxLength) });
       else if (typeof c.pattern === 'string' && c.pattern && !safeTest(c.pattern, v)) errors.push({ path: f.path, message: t.pattern });
+    }
+    if (f.component === 'core.multiselect' && Array.isArray(v)) {
+      if (typeof c.minSelected === 'number' && v.length < c.minSelected) errors.push({ path: f.path, message: t.minSelected(c.minSelected) });
+      else if (typeof c.maxSelected === 'number' && v.length > c.maxSelected) errors.push({ path: f.path, message: t.maxSelected(c.maxSelected) });
     }
     if (typeof v === 'string' && v !== '') {
       const bad = f.component === 'core.email' ? !new RegExp(EMAIL_PATTERN).test(v) && t.email

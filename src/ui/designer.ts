@@ -34,6 +34,10 @@ export function schemaForComponent(component: string, config: Record<string, unk
       const values = ((config.options as Array<{ value: string }> | undefined) ?? []).map((o) => o.value);
       return values.length ? { type: 'string', enum: values } : { type: 'string' };
     }
+    case 'core.multiselect': {
+      const values = typeof config.reference === 'string' ? [] : ((config.options as Array<{ value: string }> | undefined) ?? []).map((o) => o.value);
+      return { type: 'array', uniqueItems: true, ...num('minItems', config.minSelected), ...num('maxItems', config.maxSelected), items: values.length ? { type: 'string', enum: values } : { type: 'string' } };
+    }
     case 'core.table': {
       const cols = (config.columns as Array<{ key: string; type?: string; min?: number; max?: number }> | undefined) ?? [];
       return {
@@ -125,7 +129,7 @@ function chartDefaults(body: ScreenBody): Record<string, unknown> {
 
 /** New field for the palette: editable for `roles`, half width on desktop. */
 export function newField(body: ScreenBody, component: string, label: string, roles: string[]): FieldDef {
-  const config = component === 'core.select' || component === 'core.radio' ? { options: [{ value: 'option_1', label: 'ตัวเลือก 1' }] }
+  const config = component === 'core.select' || component === 'core.radio' || component === 'core.multiselect' ? { options: [{ value: 'option_1', label: 'ตัวเลือก 1' }] }
     : component === 'core.table' ? { columns: [{ key: 'item', label: 'รายการ', type: 'text' }, { key: 'qty', label: 'จำนวน', type: 'number' }] }
       : component === 'core.computed' ? { expression: { '+': [0, 0] } }
         : component === 'core.chart' ? chartDefaults(body)

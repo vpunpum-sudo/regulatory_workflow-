@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ScreenRenderer, checkForm, formatDate, chartBars, formatDateTime, fromThaiLocal, rowMatches, toThaiLocal } from '../../src/ui/renderer.js';
 import { ComponentRegistry } from '../../src/ui/registry.js';
 import { applySubmission, project, validateScreen } from '../../src/ui/screen.js';
+import { withReferenceOptions } from '../../src/data/checks.js';
 import { rebuildSchema, type ScreenBody } from '../../src/ui/designer.js';
 import type { ScreenDefinition } from '../../src/ui/types.js';
 
@@ -146,4 +147,26 @@ test('formatted inputs: browser check and server agree (email, phone, URL, natio
   const edit = renderToStaticMarkup(createElement(ScreenRenderer, { projection: proj, registry, locale: 'en' }));
   for (const t of ['type="email"', 'type="tel"', 'type="url"', 'inputMode="numeric"', '<textarea']) assert.ok(edit.includes(t), t);
   assert.match(renderToStaticMarkup(createElement('div', null, checkForm(proj, bad, 'en')[0]!.message)), /./);
+});
+
+test('multi-select: schema, limits, reference options and rendering', () => {
+  const b: ScreenBody = {
+    nodeId: 'm', dataSchema: {},
+    fields: [{ path: 'm.tags', component: 'core.multiselect', label: { th: 'แท็ก', en: 'Tags' }, config: { options: [{ value: 'a', label: 'เอ' }, { value: 'b', label: 'บี' }, { value: 'c', label: 'ซี' }], minSelected: 1, maxSelected: 2 }, access: { team_a: 'edit', team_b: 'read' }, layout: d }],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }],
+  };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_m', version: 1 };
+  assert.doesNotThrow(() => validateScreen(s, registry));
+  assert.ok(applySubmission(s, 'team_a', {}, { m: { tags: ['a', 'c'] } }).ok);
+  for (const bad of [[], ['a', 'b', 'c'], ['z'], ['a', 'a']]) assert.ok(!applySubmission(s, 'team_a', {}, { m: { tags: bad } }).ok, JSON.stringify(bad));
+  const proj = project(s, 'team_a', {});
+  assert.deepEqual(checkForm(proj, { m: { tags: [] } }).length, 1);
+  assert.deepEqual(checkForm(proj, { m: { tags: ['a', 'b', 'c'] } }, 'en').map((e) => e.message), ['Select at most 2']);
+  assert.match(renderToStaticMarkup(createElement(ScreenRenderer, { projection: proj, registry })), /type="checkbox"[^>]*name="m.tags" value="b"/);
+  assert.match(renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_b', { m: { tags: ['a', 'c'] } }), registry })), /เอ, ซี/);
+  // Reference-backed: the server swaps in the current codes as the allowed items.
+  const ref = { ...b, fields: [{ ...b.fields[0]!, config: { reference: 'tags' } }] };
+  const rs = withReferenceOptions({ ...ref, dataSchema: rebuildSchema(ref), key: 'scr_r', version: 1 }, new Map([['tags', [{ value: 'x', label: 'X' }]]]));
+  assert.ok(applySubmission(rs, 'team_a', {}, { m: { tags: ['x'] } }).ok);
+  assert.ok(!applySubmission(rs, 'team_a', {}, { m: { tags: ['y'] } }).ok);
 });
