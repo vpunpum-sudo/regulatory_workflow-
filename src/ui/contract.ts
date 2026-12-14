@@ -15,6 +15,7 @@ import { Ajv } from 'ajv';
 import addFormats from 'ajv-formats';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { addUiFormats } from './formats.js';
 import { schemaForComponent } from './designer.js';
 import { ComponentRegistry, coreComponents, manifestProblems, type ComponentManifest } from './registry.js';
 import { ScreenRenderer } from './renderer.js';
@@ -23,6 +24,7 @@ import type { ScreenDefinition } from './types.js';
 
 const ajv = new Ajv({ allErrors: true, strict: true });
 addFormats.default(ajv);
+addUiFormats(ajv);
 ajv.addKeyword({ keyword: 'x-kind', schemaType: 'string' });
 
 const isReadOnly = (c: ComponentManifest) => !c.permissions.requires.includes('field.write');

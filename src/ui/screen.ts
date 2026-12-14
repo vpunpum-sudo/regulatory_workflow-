@@ -1,5 +1,6 @@
 import { Ajv, type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
+import { addUiFormats } from './formats.js';
 import { sourcesOf } from '../data/expression.js';
 import { ValidationError } from '../engine/errors.js';
 import { compute, evaluate } from '../runtime/definition.js';
@@ -10,6 +11,7 @@ const DEVICES: Device[] = ['desktop', 'tablet', 'mobile'];
 
 const ajv = new Ajv({ allErrors: true, strict: true });
 addFormats.default(ajv);
+addUiFormats(ajv);
 ajv.addKeyword({ keyword: 'x-kind', schemaType: 'string' });
 
 // ---------------------------------------------------------------- paths

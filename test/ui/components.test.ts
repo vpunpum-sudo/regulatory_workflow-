@@ -124,3 +124,26 @@ test('bar chart: shows a table that is on screen, grouped and summed, and is nev
   const r = applySubmission(s, 'team_a', {}, { q: { items_chart: [] } });
   assert.deepEqual(r.errors.filter((e) => e.path === 'q.items_chart').map((e) => e.code), ['forbidden']);
 });
+
+test('formatted inputs: browser check and server agree (email, phone, URL, national ID, textarea)', () => {
+  const b: ScreenBody = {
+    nodeId: 'p', dataSchema: {},
+    fields: ['textarea', 'email', 'phone', 'url', 'national_id'].map((k) => ({ path: `p.${k}`, component: `core.${k}`, label: { th: k }, ...(k === 'textarea' ? { config: { maxLength: 5 } } : {}), access: { team_a: 'edit' as const, team_b: 'read' as const }, layout: d })),
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_a'] }],
+  };
+  const s: ScreenDefinition = { ...b, dataSchema: rebuildSchema(b), key: 'scr_p', version: 1 };
+  assert.doesNotThrow(() => validateScreen(s, registry));
+  const good = { p: { textarea: 'a\nb', email: 'a@b.th', phone: '0812345678', url: 'https://x.go.th/a', national_id: '1101700230678' } };
+  const bad = { p: { textarea: 'toolong', email: 'a@b', phone: '081-234', url: 'javascript:alert(1)', national_id: '1101700230679' } };
+  assert.ok(applySubmission(s, 'team_a', {}, good).ok);
+  const server = applySubmission(s, 'team_a', {}, bad).errors.map((e) => e.path).sort();
+  assert.deepEqual(server, ['p.email', 'p.national_id', 'p.phone', 'p.textarea', 'p.url']);
+  const proj = project(s, 'team_a', {});
+  assert.deepEqual(checkForm(proj, good), []);
+  assert.deepEqual(checkForm(proj, bad).map((e) => e.path).sort(), server);
+  // Read mode groups the national ID; the edit mode uses the right input types.
+  assert.match(renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(s, 'team_b', good), registry })), /1-1017-00230-67-8/);
+  const edit = renderToStaticMarkup(createElement(ScreenRenderer, { projection: proj, registry, locale: 'en' }));
+  for (const t of ['type="email"', 'type="tel"', 'type="url"', 'inputMode="numeric"', '<textarea']) assert.ok(edit.includes(t), t);
+  assert.match(renderToStaticMarkup(createElement('div', null, checkForm(proj, bad, 'en')[0]!.message)), /./);
+});

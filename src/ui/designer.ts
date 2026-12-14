@@ -4,6 +4,7 @@
  * and schema nodes of data from earlier steps are kept as they were imported.
  */
 import { schemaAt } from './screen.js';
+import { EMAIL_PATTERN, NATIONAL_ID_PATTERN, PHONE_PATTERN, URL_PATTERN } from './formats.js';
 import { featuresSchema, pointSchema, type GeometryType } from './geo.js';
 import type { ComponentManifest } from './registry.js';
 import type { FieldDef, ScreenDefinition } from './types.js';
@@ -50,6 +51,15 @@ export function schemaForComponent(component: string, config: Record<string, unk
       return pointSchema();
     case 'eng.map_draw':
       return featuresSchema(config.geometryTypes as GeometryType[] | undefined, config.maxFeatures as number | undefined);
+    case 'core.email':
+      return { type: 'string', format: 'email', maxLength: 254 };
+    case 'core.phone':
+      return { type: 'string', pattern: PHONE_PATTERN };
+    case 'core.url':
+      return { type: 'string', format: 'uri', pattern: URL_PATTERN, maxLength: 2048 };
+    case 'core.national_id':
+      return { type: 'string', pattern: NATIONAL_ID_PATTERN, format: 'thai-national-id' };
+    case 'core.textarea':
     case 'core.text':
       return { type: 'string', ...num('minLength', config.minLength), ...num('maxLength', config.maxLength), ...(typeof config.pattern === 'string' && config.pattern ? { pattern: config.pattern } : {}) };
     default:

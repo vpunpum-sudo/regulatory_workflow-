@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import type { ComponentRegistry } from './registry.js';
+import { EMAIL_PATTERN, NATIONAL_ID_PATTERN, PHONE_PATTERN, URL_PATTERN, formatNationalId, isThaiNationalId } from './formats.js';
 import { computedValue, getPath, shownOn } from './screen.js';
 import { MapDrawControl, MapPointControl } from './map.js';
 import type { Device, ScreenProjection } from './types.js';
@@ -66,6 +67,8 @@ export const screenCss = `
 .wf-table th, .wf-table td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; }
 .wf-table td input { width: 100%; box-sizing: border-box; }
 .wf-computed { font-weight: 600; }
+.wf-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wf-cell textarea { resize: vertical; min-height: 4em; }
 .wf-cell.wf-selected { outline: 2px solid #1f5fbf; outline-offset: 4px; border-radius: 4px; }
 `;
 
@@ -194,8 +197,8 @@ const Ctx = createContext<{ locale: Locale; live: Record<string, unknown> | null
 export const labelOf = (l: { th: string; en?: string }, locale: Locale) => (locale === 'en' && l.en ? l.en : l.th);
 
 const TEXT = {
-  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
-  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
+  th: { required: 'ต้องกรอก', addRow: '+ เพิ่มแถว', remove: 'ลบ', noRows: 'ไม่มีข้อมูล', search: 'ค้นหาในตาราง', noMatch: 'ไม่พบแถวที่ตรงกับคำค้น', shown: (n: number, of: number) => `แสดง ${n} จาก ${of} แถว`, onlyLarge: 'ใช้งานได้บนแท็บเล็ตหรือคอมพิวเตอร์เท่านั้น', number: 'ต้องเป็นตัวเลข', minRows: (n: number) => `ต้องมีอย่างน้อย ${n} แถว`, minLength: (n: number) => `ต้องมีอย่างน้อย ${n} ตัวอักษร`, maxLength: (n: number) => `ไม่เกิน ${n} ตัวอักษร`, pattern: 'รูปแบบไม่ถูกต้อง', email: 'อีเมลไม่ถูกต้อง เช่น name@example.com', phone: 'เบอร์โทรไม่ถูกต้อง ใส่ตัวเลข 9-10 หลักขึ้นต้นด้วย 0 หรือ +66', url: 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://', nationalId: 'เลขบัตรประชาชนไม่ถูกต้อง (13 หลัก)', min: (n: number) => `ต้องไม่น้อยกว่า ${n}`, max: (n: number) => `ต้องไม่เกิน ${n}` },
+  en: { required: 'Required', addRow: '+ Add row', remove: 'Remove', noRows: 'No rows', search: 'Search table', noMatch: 'No rows match the search', shown: (n: number, of: number) => `Showing ${n} of ${of} rows`, onlyLarge: 'Available on tablet or desktop only', number: 'Must be a number', minRows: (n: number) => `At least ${n} rows`, minLength: (n: number) => `At least ${n} characters`, maxLength: (n: number) => `At most ${n} characters`, pattern: 'Invalid format', email: 'Invalid email, e.g. name@example.com', phone: 'Invalid phone number: 9-10 digits starting with 0, or +66', url: 'The link must start with http:// or https://', nationalId: 'Invalid national ID (13 digits)', min: (n: number) => `Must be at least ${n}`, max: (n: number) => `Must be at most ${n}` },
 };
 
 /** Thailand has one offset all year (no daylight saving), so local Thai time is UTC+7. */
@@ -376,8 +379,9 @@ function Control({ f }: { f: Field }): ReactElement {
       : f.component === 'core.select' || f.component === 'core.radio' ? (options.find((o) => o.value === f.value)?.label ?? show(f.value))
         : f.component === 'core.checkbox' ? (f.value === true ? '✓' : f.value === false ? '✗' : '—')
           : f.component === 'core.number' && typeof f.value === 'number' ? `${f.value.toLocaleString('th-TH')}${f.config.unit ? ` ${f.config.unit}` : ''}`
-            : show(f.value);
-    return <div className="ro" id={id} data-path={f.path}>{text}</div>;
+            : f.component === 'core.national_id' ? formatNationalId(f.value)
+              : show(f.value);
+    return f.component === 'core.textarea' ? <div className="ro wf-pre" id={id} data-path={f.path}>{text}</div> : <div className="ro" id={id} data-path={f.path}>{text}</div>;
   }
   switch (f.component) {
     case 'core.number':
@@ -404,6 +408,17 @@ function Control({ f }: { f: Field }): ReactElement {
           ))}
         </div>
       );
+    case 'core.textarea':
+      return <textarea id={id} name={f.path} rows={(f.config.rows as number | undefined) ?? 4} defaultValue={f.value as string | undefined} required={f.required}
+        minLength={f.config.minLength as number | undefined} maxLength={f.config.maxLength as number | undefined} placeholder={f.config.placeholder as string | undefined} />;
+    case 'core.email':
+      return <input id={id} name={f.path} type="email" inputMode="email" autoComplete="email" defaultValue={f.value as string | undefined} required={f.required} maxLength={254} placeholder={(f.config.placeholder as string | undefined) ?? 'name@example.com'} />;
+    case 'core.phone':
+      return <input id={id} name={f.path} type="tel" inputMode="tel" autoComplete="tel" defaultValue={f.value as string | undefined} required={f.required} maxLength={13} placeholder={(f.config.placeholder as string | undefined) ?? '0812345678'} />;
+    case 'core.url':
+      return <input id={id} name={f.path} type="url" inputMode="url" defaultValue={f.value as string | undefined} required={f.required} maxLength={2048} placeholder={(f.config.placeholder as string | undefined) ?? 'https://'} />;
+    case 'core.national_id':
+      return <input id={id} name={f.path} type="text" inputMode="numeric" autoComplete="off" defaultValue={f.value as string | undefined} required={f.required} maxLength={13} placeholder="1234567890123" />;
     default:
       return f.config.multiline
         ? <textarea id={id} name={f.path} defaultValue={f.value as string | undefined} required={f.required} maxLength={f.config.maxLength as number | undefined} />
@@ -494,6 +509,15 @@ export function checkForm(projection: ScreenProjection, data: Record<string, unk
       if (typeof c.minLength === 'number' && [...v].length < c.minLength) errors.push({ path: f.path, message: t.minLength(c.minLength) });
       else if (typeof c.maxLength === 'number' && [...v].length > c.maxLength) errors.push({ path: f.path, message: t.maxLength(c.maxLength) });
       else if (typeof c.pattern === 'string' && c.pattern && !safeTest(c.pattern, v)) errors.push({ path: f.path, message: t.pattern });
+    }
+    if (typeof v === 'string' && v !== '') {
+      const bad = f.component === 'core.email' ? !new RegExp(EMAIL_PATTERN).test(v) && t.email
+        : f.component === 'core.phone' ? !new RegExp(PHONE_PATTERN).test(v) && t.phone
+          : f.component === 'core.url' ? !new RegExp(URL_PATTERN).test(v) && t.url
+            : f.component === 'core.national_id' ? !(new RegExp(NATIONAL_ID_PATTERN).test(v) && isThaiNationalId(v)) && t.nationalId
+              : f.component === 'core.textarea' ? ((typeof c.minLength === 'number' && [...v].length < c.minLength && t.minLength(c.minLength)) || (typeof c.maxLength === 'number' && [...v].length > c.maxLength && t.maxLength(c.maxLength)))
+                : false;
+      if (bad) errors.push({ path: f.path, message: bad });
     }
     if (f.component === 'core.number' && typeof v === 'number') {
       if (typeof c.min === 'number' && v < c.min) errors.push({ path: f.path, message: t.min(c.min) });
