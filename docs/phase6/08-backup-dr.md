@@ -42,3 +42,10 @@
 - **Bucket ใหม่:** Object Storage ที่ Bucket หนึ่งใช้พื้นที่หลาย Volume อาจเขียนไม่ได้เมื่อโควตาของระบบเต็ม (พบใน CI กับ SeaweedFS ตั้งต้น ซึ่งจำกัดไว้ 8 Volume: Bucket ที่สองเขียนไม่ได้ ตอบ 500) แก้ใน Dev ด้วย `-volume.max=100` ใน `compose.yaml` และสคริปต์ลบ Bucket ของตัวเองหลังซ้อม ที่ระบบจริงต้องตรวจโควตาและความจุของ Object Storage ก่อนกู้คืน และลองเขียนซ้ำเมื่อได้ 500
 - **งานของ Worker:** ในการซ้อมไม่ได้เริ่ม Worker บนที่กู้คืน ต้องเพิ่มใน Runbook จริง (Job ที่ค้าง, อีเมลที่ยังไม่ส่ง จะถูกประมวลผลต่อเมื่อ Worker เริ่มทำงาน)
 - **การเปิดใช้:** Job และ Timer ที่ครบกำหนดระหว่างที่ระบบหยุด (SLA) จะถูกประมวลผลทันทีเมื่อ Worker ขึ้น ผู้ดูแลต้องรู้เรื่องนี้ก่อนเปิดระบบ
+
+## สำรองรายวันบน Supabase (เพิ่ม 14 ธ.ค. 2569)
+แผนฟรีของ Supabase ไม่มี Point-in-time recovery จึงมี `.github/workflows/backup.yml` สำรองฐานข้อมูลทุกวัน 03:00 (เวลาไทย) ด้วย `scripts/backup-db.sh` (pg_dump แล้วเข้ารหัส AES-256 และตรวจว่าเปิดกลับมาได้) เก็บเป็น artifact ของ workflow 14 วัน **RPO จึงสูงสุด 24 ชั่วโมง ไม่ใช่ 15 นาที** และ **ไม่รวมไฟล์แนบใน Supabase Storage**
+- Workflow ไม่ทำงานจนกว่าจะตั้ง Secret `BACKUP_DATABASE_URL` (Session pooler ของ Supabase) และ `BACKUP_PASSPHRASE` ที่ GitHub → Settings → Secrets and variables → Actions และจะปฏิเสธการรันถ้า repo เป็น public
+- เก็บ `BACKUP_PASSPHRASE` ไว้ที่อื่นด้วย (ตัวจัดการรหัสผ่าน) ถ้าหายจะเปิดไฟล์สำรองไม่ได้
+- กู้คืน: ดาวน์โหลด artifact แล้ว `RESTORE_DATABASE_URL=<ฐานข้อมูลว่าง> BACKUP_PASSPHRASE=... scripts/restore-db.sh <ไฟล์>` (ปฏิเสธถ้าปลายทางมีตารางของระบบอยู่แล้ว) ทดสอบในเครื่องแล้ว: กู้ได้และจำนวนแถวตรงกัน
+- ควรซ้อมกู้จากไฟล์จริงเป็นระยะ และพิจารณาอัปเกรด Supabase เป็นแผนที่มี PITR ก่อนใช้งานจริง

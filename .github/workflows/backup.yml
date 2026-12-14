@@ -1,0 +1,45 @@
+name: Daily database backup
+
+# Supabase's free plan keeps no point-in-time recovery. Every day this dumps the application database, encrypts the dump and keeps it
+# as a workflow artifact for 14 days (restore: scripts/restore-db.sh, docs/phase6/08-backup-dr.md). It does nothing until the repository
+# secrets BACKUP_DATABASE_URL and BACKUP_PASSPHRASE exist, and it refuses to run in a public repository, because the artifact would
+# then be downloadable by anyone (the dump is encrypted, but personal data should not be on public storage at all).
+# Not covered: files in Supabase Storage, and the point-in-time gap of up to 24 hours (RPO).
+on:
+  schedule:
+    - cron: '0 20 * * *'   # 03:00 in Bangkok
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Skip until the secrets are set
+        if: env.BACKUP_DATABASE_URL == '' || env.BACKUP_PASSPHRASE == ''
+        run: echo "BACKUP_DATABASE_URL / BACKUP_PASSPHRASE are not set; nothing to back up." && exit 0
+      - name: Refuse in a public repository
+        if: env.BACKUP_DATABASE_URL != '' && env.BACKUP_PASSPHRASE != '' && github.event.repository.private == false
+        run: echo "::error::This repository is public; backups would be downloadable. Make it private first." && exit 1
+      - uses: actions/checkout@v4
+        if: env.BACKUP_DATABASE_URL != '' && env.BACKUP_PASSPHRASE != '' && github.event.repository.private == true
+      - name: Install the PostgreSQL client matching the server
+        if: env.BACKUP_DATABASE_URL != '' && env.BACKUP_PASSPHRASE != '' && github.event.repository.private == true
+        run: |
+          major="$(psql "$BACKUP_DATABASE_URL" -Atc 'show server_version_num' | cut -c1-2)"
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y "postgresql-client-$major"
+          pg_dump --version
+      - name: Dump, encrypt and verify
+        if: env.BACKUP_DATABASE_URL != '' && env.BACKUP_PASSPHRASE != '' && github.event.repository.private == true
+        run: scripts/backup-db.sh backups
+      - uses: actions/upload-artifact@v4
+        if: env.BACKUP_DATABASE_URL != '' && env.BACKUP_PASSPHRASE != '' && github.event.repository.private == true
+        with:
+          name: workflow-db-backup
+          path: backups/*.dump.enc
+          retention-days: 14
+          if-no-files-found: error
