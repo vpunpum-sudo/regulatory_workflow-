@@ -25,6 +25,7 @@ const users: Record<string, { groups: string[]; roles: string[] }> = {
   bob: { groups: ['/org/team_b'], roles: ['task_worker'] },
   bea: { groups: ['/org/team_b'], roles: ['task_worker'] },
   carol: { groups: ['/org/team_c'], roles: ['task_worker'] },
+  boss: { groups: ['/org/team_a'], roles: ['platform_admin'] },
   root: { groups: ['/org/platform'], roles: ['platform_admin'] },
   dana: { groups: ['/org/platform'], roles: ['workflow_designer'] },
   erin: { groups: ['/org/platform'], roles: ['change_approver'] },
@@ -150,6 +151,14 @@ test('the creator is claimed on the first task; a first task of another team sta
   assert.equal((await call('bea', 'GET', '/api/tasks')).body.filter((x: any) => x.instanceId === again.body.instanceId).length, 0);
   const [w] = (await call('alice', 'GET', '/api/tasks?view=team')).body.filter((x: any) => x.instanceId === again.body.instanceId);
   assert.equal(w.claimedBy, null, 'unclaimed, waiting in team A queue');
+});
+
+test('a platform admin who is a member of team A sees team A tasks without a separate task_worker role', async () => {
+  const started = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {}, idempotencyKey: 'req-admin-queue' });
+  const mine = (await call('boss', 'GET', '/api/tasks?view=team')).body.filter((x: any) => x.instanceId === started.body.instanceId);
+  assert.equal(mine.length, 1, 'admin in team_a sees the team A task');
+  assert.equal((await call('boss', 'GET', `/api/tasks/${mine[0].taskId}/screen`)).status, 200, 'and may open it');
+  assert.deepEqual((await call('root', 'GET', '/api/tasks?view=team')).body, [], 'an admin outside the team sees nothing');
 });
 
 test('bad input is rejected with 422, not 500', async () => {
