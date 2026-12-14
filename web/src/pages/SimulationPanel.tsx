@@ -15,6 +15,11 @@ export interface SimReport {
 interface Case { name: string; body: unknown }
 interface Suite { workflow: string; total: number; passed: number; results: Array<{ case: string; passed: boolean; report: SimReport }> }
 
+interface Suggestions {
+  status: string; summary: string; assumptions: string[]; questions: string[]; problems: string[];
+  cases: Array<{ name: string; body: unknown; passed: boolean; failed: string[] }>;
+}
+
 const TEMPLATE = {
   name: 'กรณีทดสอบใหม่',
   input: {},
@@ -53,6 +58,7 @@ export function SimulationPanel({ versionId, workflow, canEdit, dirty }: { versi
   const [suite, setSuite] = useState<Suite | null>(null);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ideas, setIdeas] = useState<Suggestions | null>(null);
   const load = () => api<Case[]>('GET', `/api/workflows/${workflow}/sim-cases`).then(setCases).catch((e) => setMsg({ text: e.message, error: true }));
   useEffect(() => void load(), [workflow]);
 
@@ -65,6 +71,12 @@ export function SimulationPanel({ versionId, workflow, canEdit, dirty }: { versi
   const save = () => act(async () => {
     const c = parse(); if (!c) return;
     await api('PUT', `/api/workflows/${workflow}/sim-cases`, { case: c });
+    setMsg({ text: tr(`บันทึกกรณี "${c.name}" ในชุดทดสอบแล้ว`, `Saved case “${c.name}” to the suite`) });
+    await load();
+  });
+  const suggest = () => act(async () => { setIdeas(await api<Suggestions>('POST', `/api/versions/${versionId}/ai/test-cases`, {})); });
+  const keep = (c: { name: string; body: unknown }) => act(async () => {
+    await api('PUT', `/api/workflows/${workflow}/sim-cases`, { case: c.body });
     setMsg({ text: tr(`บันทึกกรณี "${c.name}" ในชุดทดสอบแล้ว`, `Saved case “${c.name}” to the suite`) });
     await load();
   });
@@ -92,7 +104,30 @@ export function SimulationPanel({ versionId, workflow, canEdit, dirty }: { versi
               ))}
             </tbody>
           </table>
-          <button className="primary" disabled={busy || !cases.length} onClick={regression}>{tr('รันทั้งชุด', 'Run the whole suite')}</button>
+          <div className="row">
+            <button className="primary" disabled={busy || !cases.length} onClick={regression}>{tr('รันทั้งชุด', 'Run the whole suite')}</button>
+            {canEdit && <button disabled={busy} onClick={suggest}>{tr('ขอ AI เสนอกรณีทดสอบ', 'Ask the AI for test cases')}</button>}
+          </div>
+          {ideas && (
+            <div className="ai-proposal" aria-label={tr('กรณีทดสอบที่ AI เสนอ', 'Test cases suggested by the AI')}>
+              <h4>{tr('กรณีทดสอบที่ AI เสนอ (ยังไม่บันทึก)', 'Test cases suggested by the AI (not saved yet)')}</h4>
+              {ideas.summary && <p>{ideas.summary}</p>}
+              {ideas.problems.length > 0 && <div className="problems"><ul>{ideas.problems.map((q) => <li key={q}>{q}</li>)}</ul></div>}
+              {ideas.questions.length > 0 && <ul>{ideas.questions.map((q) => <li key={q}>{q}</li>)}</ul>}
+              {ideas.assumptions.length > 0 && <><h4>{tr('สิ่งที่ AI สมมติ', 'What the AI assumed')}</h4><ul>{ideas.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></>}
+              <table><tbody>
+                {ideas.cases.map((c) => (
+                  <tr key={c.name}>
+                    <td>{c.name}<br /><span className={c.passed ? 'ok' : 'error'}>{c.passed ? tr('ผ่านกับฉบับนี้', 'Passes on this version') : tr(`ไม่ผ่านกับฉบับนี้: ${c.failed.join('; ')}`, `Fails on this version: ${c.failed.join('; ')}`)}</span></td>
+                    <td className="row">
+                      <button disabled={busy} onClick={() => setText(JSON.stringify(c.body, null, 2))}>{tr('เปิด', 'Open')}</button>
+                      {canEdit && <button disabled={busy} onClick={() => keep(c)}>{tr('บันทึกเข้าชุดทดสอบ', 'Save to the suite')}</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody></table>
+            </div>
+          )}
           {msg && <p className={msg.error ? 'error' : 'ok'}>{msg.text}</p>}
           {suite && (
             <div aria-label={tr('ผลทั้งชุด', 'Suite result')}>
