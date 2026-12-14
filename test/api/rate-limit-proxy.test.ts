@@ -17,3 +17,11 @@ test('wrong or missing secret, or a malformed address, falls back to the connect
   assert.equal(clientIp(req({ 'x-client-ip': '203.0.113.7' }), 's3cret'), '10.0.0.9');
   assert.equal(clientIp(req({ 'x-client-ip': 'evil, 1.1.1.1', 'x-proxy-secret': 's3cret' }), 's3cret'), '10.0.0.9');
 });
+
+import { perInstanceLimits } from '../../src/api/server.js';
+test('with N API instances each gets 1/N of every limit (rounded up, at least 1); bad values mean one instance', () => {
+  assert.deepEqual(perInstanceLimits({ perUser: 600, authFailuresPerIp: 30, openPerIp: 300 }, 3), { perUser: 200, authFailuresPerIp: 10, openPerIp: 100 });
+  assert.deepEqual(perInstanceLimits({ perUser: 10, authFailuresPerIp: 1 }, 4), { perUser: 3, authFailuresPerIp: 1, openPerIp: undefined });
+  assert.deepEqual(perInstanceLimits({ perUser: 600 }, 0), { perUser: 600, authFailuresPerIp: undefined, openPerIp: undefined });
+  assert.deepEqual(perInstanceLimits({ perUser: 600 }, Number.NaN), { perUser: 600, authFailuresPerIp: undefined, openPerIp: undefined });
+});
