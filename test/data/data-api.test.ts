@@ -213,3 +213,31 @@ test('Reference Data: delete entries, archive and delete datasets; a dataset a s
   const actions = await db.query(`SELECT action FROM audit.log WHERE resource_type = 'reference_dataset' AND action LIKE 'data.dataset.%' ORDER BY id`);
   assert.deepEqual(actions.rows.map((r) => r.action).slice(-3), ['data.dataset.delete', 'data.dataset.archive', 'data.dataset.restore']);
 });
+
+test('task screens: a dropdown shows every entry effective today, none when all start later or are retired; workers need no dataset read right', async () => {
+  const schema = { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] };
+  await call('gus', 'POST', '/api/data/datasets', { key: 'zones', name: 'zones', recordSchema: schema, classification: 'confidential', ownerTeam: 'team_gis' });
+  const put = (code: string, body: unknown) => call('gus', 'PUT', `/api/data/datasets/zones/records/${code}`, body);
+  await put('Z1', { data: { name: 'โซน 1' }, validFrom: '2026-01-01' });
+  await put('Z2', { data: { name: 'โซน 2' }, validFrom: '2999-01-01' });
+  await put('Z3', { data: { name: 'โซน 3' }, validFrom: '2026-01-01' });
+  await put('Z3', { data: null, validFrom: '2026-02-01' });
+  // Only Z1 is effective today: Z2 starts in the future, Z3 was retired.
+  assert.deepEqual([...(await data.options(['zones'])).get('zones')!], [{ value: 'Z1', label: 'โซน 1' }]);
+  // Bob is a task worker: he cannot browse the dataset, yet his task screen carries the options.
+  assert.equal((await call('bob', 'GET', '/api/data/datasets/zones/records')).status, 403);
+  const screen = { nodeId: 'a_request', key: 'scr_zone', version: 1, dataSchema: { type: 'object', properties: { a_request: { type: 'object', properties: { zone: { type: 'string' } } } } },
+    fields: [{ path: 'a_request.zone', component: 'core.select', label: { th: 'โซน' }, config: { reference: 'zones' }, access: { team_b: 'edit' }, layout: { desktop: { span: 6 } } }],
+    actions: [{ id: 'submit', label: { th: 'ส่ง' }, roles: ['team_b'] }] } as any;
+  const svc = new TaskScreenService(backend, new ComponentRegistry(), undefined, (ds) => data.options(ds));
+  const graph = { nodes: [{ id: 'start', type: 'start' as const }, { id: 'a_request', type: 'task' as const, assignee: 'team_b' }, { id: 'end', type: 'end' as const }],
+    edges: [{ id: 'e1', from: 'start', to: 'a_request' }, { id: 'e2', from: 'a_request', to: 'end' }] };
+  const { definitionId } = await backend.publish('zone_demo', graph);
+  svc.bind(definitionId, screen);
+  const task = (await backend.listTasks((await backend.start(definitionId, {}, 'bob')).id))[0]!;
+  assert.deepEqual((await svc.open(task.id, 'team_b')).fields[0]!.config.options, [{ value: 'Z1', label: 'โซน 1' }]);
+  // Once nothing is effective, the dropdown is empty and no code is accepted.
+  await put('Z1', { data: null, validFrom: '2026-03-01' });
+  assert.deepEqual((await svc.open(task.id, 'team_b')).fields[0]!.config.options, []);
+  await assert.rejects(svc.submit(task.id, 'bob', 'team_b', { a_request: { zone: 'Z1' } }), (e: unknown) => e instanceof SubmissionRejected);
+});
