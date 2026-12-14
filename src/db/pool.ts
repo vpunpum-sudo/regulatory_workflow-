@@ -35,3 +35,29 @@ export async function withTransaction<T>(db: Db, fn: (tx: Tx) => Promise<T>): Pr
     client.release();
   }
 }
+
+/** True for "the pooler has no free client right now" (Supabase EMAXCONNSESSION / Postgres too_many_connections). */
+export function isConnectionLimit(e: unknown): boolean {
+  const x = e as { code?: string; message?: string } | null;
+  return x?.code === '53300' || /EMAXCONNSESSION|too many (clients|connections)|max clients reached/i.test(x?.message ?? '');
+}
+
+/**
+ * Waits until the database hands out a connection. During a deploy the old instance still holds its
+ * connections, so the new one may find the pooler full for a while; it should wait for them to drain
+ * rather than crash. Other errors (bad password, unreachable host) fail at once.
+ */
+export async function waitForConnection(
+  db: Db, opts: { timeoutMs?: number; delayMs?: number; onWait?: (e: unknown) => void } = {},
+): Promise<void> {
+  const deadline = Date.now() + (opts.timeoutMs ?? 120_000);
+  let delay = opts.delayMs ?? 1_000;
+  for (;;) {
+    try { await db.query('SELECT 1'); return; } catch (e) {
+      if (!isConnectionLimit(e) || Date.now() + delay > deadline) throw e;
+      opts.onWait?.(e);
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(delay * 2, 10_000);
+    }
+  }
+}
