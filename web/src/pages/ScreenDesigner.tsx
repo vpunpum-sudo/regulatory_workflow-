@@ -31,7 +31,9 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
   const [available, setAvailable] = useState<ExternalField[]>([]);
   const [teams, setTeams] = useState<string[]>([]);
   const [dictionary, setDictionary] = useState<DictEntry[]>([]);
-  const [datasets, setDatasets] = useState<{ key: string; name: string; archived?: boolean }[]>([]);
+  const [datasets, setDatasets] = useState<{ key: string; name: string; labelField?: string; archived?: boolean }[]>([]);
+  // Entries of the reference datasets the screen binds to (all versions), so the preview shows real options.
+  const [refRecords, setRefRecords] = useState<Record<string, Array<{ code: string; data: Record<string, unknown>; validFrom: string; validTo: string | null }> | 'error'>>({});
   const [screens, setScreens] = useState<Array<{ key: string; name: string; latest: { id: string; version: number } | null }>>([]);
   const [template, setTemplate] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
@@ -71,7 +73,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     api<{ key: string }[]>('GET', '/api/teams').then((t) => setTeams(t.map((x) => x.key))).catch(() => setTeams([]));
     api<ExternalField[]>('GET', '/api/screen-fields').then(setAvailable).catch(() => setAvailable([]));
     api<DictEntry[]>('GET', '/api/data/fields').then(setDictionary).catch(() => setDictionary([]));
-    api<{ key: string; name: string; archived?: boolean }[]>('GET', '/api/data/datasets').then(setDatasets).catch(() => setDatasets([]));
+    api<{ key: string; name: string; labelField?: string; archived?: boolean }[]>('GET', '/api/data/datasets').then(setDatasets).catch(() => setDatasets([]));
     api<Array<{ key: string; name: string; latest: { id: string; version: number } | null }>>('GET', '/api/artifacts?kind=screen').then(setScreens).catch(() => setScreens([]));
     api<ComponentManifest[]>('GET', '/api/components').then((list) => {
       for (const m of list) if (!registry.get(m.key)) registry.register(m);
@@ -97,18 +99,39 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     return [ALL, ...[...used].sort()];
   }, [teams, body]);
   // New fields start open to every team of the step (access follows the step's team); restrict per field if needed.
+  const refKeys = useMemo(() => [...new Set((body?.fields ?? []).map((f) => f.config?.reference).filter((r): r is string => typeof r === 'string'))].sort().join(','), [body]);
+  useEffect(() => {
+    for (const k of refKeys ? refKeys.split(',') : []) {
+      api<Array<{ code: string; data: Record<string, unknown>; validFrom: string; validTo: string | null }>>('GET', `/api/data/datasets/${k}/records?all=true`)
+        .then((r) => setRefRecords((m) => ({ ...m, [k]: r })))
+        .catch(() => setRefRecords((m) => ({ ...m, [k]: 'error' })));
+    }
+  }, [refKeys]);
   const ownerRoles = useMemo(() => { const r = body?.actions.flatMap((a) => a.roles) ?? []; return r.length ? r : [ALL]; }, [body]);
 
   const preview = useMemo(() => {
     if (!body || !v) return null;
     let data: Record<string, unknown> = {};
     try { data = JSON.parse(sample || '{}'); } catch { /* keep empty while typing */ }
-    const screen = { ...body, key: v.key, version: v.version };
+    const today = new Date().toISOString().slice(0, 10);
+    const withOptions = body.fields.map((f) => {
+      const ref = f.config?.reference;
+      if (typeof ref !== 'string') return f;
+      const recs = refRecords[ref];
+      const label = datasets.find((d) => d.key === ref)?.labelField ?? 'name';
+      const options = Array.isArray(recs)
+        ? recs.filter((r) => r.validFrom <= today && (!r.validTo || r.validTo > today))
+            .map((r) => ({ value: r.code, label: String(r.data[label] ?? r.code) }))
+            .sort((a, b) => a.label.localeCompare(b.label, 'th') || a.value.localeCompare(b.value))
+        : [];
+      return { ...f, config: { ...f.config, options } };
+    });
+    const screen = { ...body, fields: withOptions, key: v.key, version: v.version };
     if (role === ALL) {
       return project({ ...screen, fields: screen.fields.map((f) => ({ ...f, access: { [ALL]: f.path.startsWith(`${body.nodeId}.`) ? 'edit' : 'read' } })), actions: screen.actions.map((a) => ({ ...a, roles: [ALL] })) }, ALL, data);
     }
     return project(screen, role, data);
-  }, [body, v, role, sample]);
+  }, [body, v, role, sample, refRecords, datasets]);
 
   const run = async (label: string, fn: () => Promise<unknown>) => {
     try { setMsg(null); await fn(); setMsg({ text: label }); }
@@ -221,7 +244,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
         </main>
         <aside className="inspector">
           {field ? (
-            <FieldPanel key={field.path} f={field} body={body} roles={roles} disabled={!editable} dictionary={dictionary} datasets={datasets}
+            <FieldPanel key={field.path} f={field} body={body} roles={roles} disabled={!editable} dictionary={dictionary} datasets={datasets} refRecords={refRecords}
               onPatch={patchField}
               onRename={(name) => { const next = renameField(body, field.path, name); if (!next) { setMsg({ text: tr('ชื่อช่องต้องเป็น a-z 0-9 _ และไม่ซ้ำ', 'A field name may only use a-z 0-9 _ and must be unique'), error: true }); return; } change(next); setSelected(`${body.nodeId}.${name}`); }}
               onMove={(by) => change(moveField(body, field.path, by))}
@@ -248,8 +271,8 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, onRename, onMove, onDelete, onClose }: {
-  f: FieldDef; body: ScreenBody; roles: string[]; disabled: boolean; dictionary: DictEntry[]; datasets: { key: string; name: string; archived?: boolean }[];
+function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords, onPatch, onRename, onMove, onDelete, onClose }: {
+  f: FieldDef; body: ScreenBody; roles: string[]; disabled: boolean; dictionary: DictEntry[]; datasets: { key: string; name: string; labelField?: string; archived?: boolean }[]; refRecords: Record<string, Array<{ code: string; validFrom: string; validTo: string | null }> | 'error'>;
   onPatch: (p: Partial<FieldDef>) => void; onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onDelete: () => void; onClose: () => void;
 }) {
   const tr = useT();
@@ -303,6 +326,17 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, onPatch, o
               <option value="">{tr('— กำหนดเอง —', '— Custom —')}</option>
               {datasets.filter((d) => !d.archived || d.key === config.reference).map((d) => <option key={d.key} value={d.key}>{d.name} ({d.key}){d.archived ? tr(' · เก็บถาวร', ' · archived') : ''}</option>)}
             </select>
+            {typeof config.reference === 'string' && (() => {
+              const recs = refRecords[config.reference as string];
+              if (!recs) return <p className="muted small">{tr('กำลังโหลดรายการ…', 'Loading entries…')}</p>;
+              if (recs === 'error') return <p className="badge warn">{tr('อ่านรายการของชุดนี้ไม่ได้ (ไม่มีสิทธิ์อ่านหรือชุดข้อมูลถูกลบ) Preview จึงไม่แสดงตัวเลือก', 'Cannot read this dataset (no permission, or it was deleted), so the preview shows no options.')}</p>;
+              const day = new Date().toISOString().slice(0, 10);
+              const now = new Set(recs.filter((r) => r.validFrom <= day && (!r.validTo || r.validTo > day)).map((r) => r.code)).size;
+              const later = new Set(recs.filter((r) => r.validFrom > day).map((r) => r.code)).size;
+              return now > 0
+                ? <p className="muted small">{tr(`มี ${now} รายการที่มีผลวันนี้`, `${now} entries effective today`)}{later ? tr(` · อีก ${later} รายการเริ่มมีผลภายหลัง`, ` · ${later} more start later`) : ''}</p>
+                : <p className="badge warn">{tr('ชุดนี้ไม่มีรายการที่มีผลวันนี้ dropdown จะว่างในหน้างานจริง', 'No entries are effective today, so the dropdown will be empty at run time.')}{later ? tr(` (มี ${later} รายการที่เริ่มมีผลภายหลัง)`, ` (${later} entries start later)`) : ''}</p>;
+            })()}
           </Field>
         );
         if (k === 'options' && typeof config.reference === 'string') return null;

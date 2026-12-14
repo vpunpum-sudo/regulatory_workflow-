@@ -392,7 +392,7 @@ function Control({ f }: { f: Field }): ReactElement {
     case 'core.select':
       return (
         <select id={id} name={f.path} defaultValue={(f.value as string | undefined) ?? ''} required={f.required}>
-          <option value="">—</option>
+          <option value="">{options.length || typeof f.config.reference !== 'string' ? '—' : locale === 'en' ? '— No options in Shared data —' : '— ไม่มีตัวเลือกในข้อมูลกลาง —'}</option>
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
