@@ -34,6 +34,7 @@ export function Integrations() {
   const [roles, setRoles] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [form, setForm] = useState({ key: '', name: '', ownerTeam: '', config: JSON.stringify(example, null, 2), rowVersion: undefined as number | undefined });
+  const [oas, setOas] = useState({ text: '', warnings: [] as string[], problems: [] as string[] });
   const [secret, setSecret] = useState({ key: '', value: '', ownerTeam: '', expiresAt: '' });
   const [host, setHost] = useState({ host: '', note: '' });
   const [trial, setTrial] = useState({ connector: '', operation: '', input: '{}' });
@@ -62,6 +63,15 @@ export function Integrations() {
     try { setMsg(null); await fn(); await load(); setMsg({ text: label }); } catch (e) { setMsg({ text: (e as Error).message, error: true }); }
   };
   const edit = (c: Connector) => setForm({ key: c.key, name: c.name, ownerTeam: c.ownerTeam, config: JSON.stringify(c.config, null, 2), rowVersion: c.rowVersion });
+  /** FR-AI-04: turn an OpenAPI document into a draft connector in the form below. Nothing is saved or called. */
+  const importOpenApi = () => run(tr('สร้างฉบับร่าง Connector จาก OpenAPI แล้ว ตรวจในฟอร์มด้านล่างก่อนบันทึก', 'Draft connector made from the OpenAPI document. Check it in the form below before saving.'), async () => {
+    let spec: unknown;
+    try { spec = JSON.parse(oas.text); } catch { throw new Error(tr('เอกสาร OpenAPI ต้องเป็น JSON (ยังไม่รองรับ YAML)', 'The OpenAPI document must be JSON (YAML is not supported yet)')); }
+    const d = await api<{ title: string; config: unknown; warnings: string[]; problems: string[] }>('POST', '/api/integration/connectors/import-openapi', { spec });
+    setOas((o) => ({ ...o, warnings: d.warnings, problems: d.problems }));
+    const key = d.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(?![a-z])/, 'api_').slice(0, 40);
+    setForm((f) => ({ ...f, key, name: d.title, config: JSON.stringify(d.config, null, 2), rowVersion: undefined }));
+  });
   const saveConnector = () => run(tr(`บันทึก Connector ${form.key} แล้ว`, `Saved connector ${form.key}`), async () => {
     let config: unknown;
     try { config = JSON.parse(form.config); } catch { throw new Error(tr('การตั้งค่าไม่ใช่ JSON ที่ถูกต้อง', 'The settings are not valid JSON')); }
@@ -112,6 +122,14 @@ export function Integrations() {
           {!connectors.length && <tr><td colSpan={8} className="muted">{tr('ยังไม่มี Connector', 'No connectors yet')}</td></tr>}
         </tbody>
       </table>
+      <div className="card" aria-label={tr('นำเข้าจาก OpenAPI', 'Import from OpenAPI')}>
+        <h4>{tr('นำเข้าจาก OpenAPI (JSON)', 'Import from OpenAPI (JSON)')}</h4>
+        <p className="muted">{tr('สร้างฉบับร่างในฟอร์มด้านล่าง เป็นโหมด Mock ไม่มี Auth ไม่เรียก API จริงและยังไม่บันทึก คุณต้องตั้ง Secret และสลับเป็น Live เอง', 'Fills the form below with a draft: mock mode, no auth, no real call and nothing saved. You set the secret and switch to live yourself.')}</p>
+        <textarea aria-label={tr('เอกสาร OpenAPI', 'OpenAPI document')} rows={4} value={oas.text} onChange={(e) => setOas({ ...oas, text: e.target.value })} />
+        <div className="row"><button disabled={!oas.text.trim()} onClick={importOpenApi}>{tr('สร้างฉบับร่าง', 'Make a draft')}</button></div>
+        {oas.warnings.length > 0 && <ul className="warn">{oas.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+        {oas.problems.length > 0 && <ul className="error">{oas.problems.map((w) => <li key={w}>{w}</li>)}</ul>}
+      </div>
       <div className="card" aria-label={tr('แก้ไข Connector', 'Edit connector')}>
         <div className="row wrap">
           <input aria-label={tr('key ของ Connector', 'Connector key')} placeholder={tr('key เช่น survey_api', 'key, e.g. survey_api')} value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value, rowVersion: undefined })} />
