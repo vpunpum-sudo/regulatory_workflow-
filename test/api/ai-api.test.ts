@@ -18,6 +18,7 @@ import { SimulationService } from '../../src/sim/service.js';
 import { Simulator } from '../../src/sim/simulator.js';
 import { AiAssistant } from '../../src/ai/assistant.js';
 import { RecordedProvider, type Recording } from '../../src/ai/recorded-provider.js';
+import { OpsService } from '../../src/ops/service.js';
 import { templateOfSystem } from '../../src/ai/eval.js';
 
 const ISSUER = 'http://idp.test/realms/workflow-dev';
@@ -31,6 +32,7 @@ const users: Record<string, string[]> = {
   erin: ['change_approver'],
   sam: ['workflow_designer', 'change_approver'],
   bob: ['task_worker'],
+  olga: ['process_owner'],
 };
 
 const T = 'workflow-change@2';
@@ -80,6 +82,13 @@ recordings.push({
     { summary: 'ทดสอบเส้นทางหลักของการขอซื้อ', assumptions: ['ใช้ข้อมูลสมมติ'], questions: [], cases: [{ name: goodCase.name, body: JSON.stringify(goodCase) }] },
   ],
 });
+recordings.push({
+  template: 'process-insights@1', request: 'ขั้นตอนไหนช้าที่สุด',
+  outputs: [
+    { summary: 'x', assumptions: [], questions: [], findings: [{ nodeId: 'ghost', issue: 'ช้า', evidence: 'เฉลี่ย 7200 วินาที', suggestion: 'เพิ่มคน' }] },
+    { summary: 'ขั้นอนุมัติของทีม C รอนานที่สุด', assumptions: [], questions: [], findings: [{ nodeId: 'c_approve', issue: 'งานค้างรอทีม C', evidence: 'เฉลี่ย 7200 วินาที, ค้าง 3 งาน', suggestion: 'เพิ่มผู้อนุมัติหรือกำหนดเตือนก่อนครบกำหนด' }] },
+  ],
+});
 const provider = new RecordedProvider(recordings, templateOfSystem);
 
 async function call(user: string, method: string, path: string, body?: unknown) {
@@ -113,6 +122,7 @@ before(async () => {
   server = createApi({
     db, backend, artifacts, simulation,
     assistant: new AiAssistant(db, artifacts, simulation, { provider, monthlyTokenBudget: 1_000_000 }),
+    ops: new OpsService(db, backend),
     inbox: new TaskInbox(db, backend, new TaskScreenService(backend, registry)),
     verifier: new OidcVerifier({ issuer: ISSUER, audience: 'workflow-api', keys: createLocalJWKSet({ keys: [jwk] }) }),
   });
@@ -287,4 +297,30 @@ test('text inside the draft is redacted before it reaches the model', async () =
   const sent = provider.calls.slice(calls).map((c) => c.prompt).join('\n');
   assert.ok(sent.includes('<current_graph>') && sent.includes('[EMAIL]'));
   assert.ok(!sent.includes('somchai@example.com'));
+});
+
+test('the AI points at bottlenecks from aggregate timings only; advice, nothing changed (FR-AI-06)', async () => {
+  // Access follows ops.read: a designer cannot read a workflow's operations.
+  assert.equal((await call('dana', 'POST', '/api/ai/process-insights', { workflow: 'purchase' })).status, 403);
+  assert.equal((await call('olga', 'POST', '/api/ai/process-insights', { workflow: 'nope' })).status, 404);
+  // No finished or waiting work yet: nothing to analyse, and the model is not called.
+  const calls = provider.calls.length;
+  const empty = await call('olga', 'POST', '/api/ai/process-insights', { workflow: 'purchase' });
+  assert.equal(empty.status, 200, JSON.stringify(empty.body));
+  assert.equal(empty.body.status, 'no_data');
+  assert.equal(provider.calls.length, calls);
+
+  const olga = await new Directory(db).signIn({ subject: 'sub-olga', username: 'olga', email: null, name: null, groups: ['/org/platform'], roles: ['process_owner'] });
+  const stats = (await new OpsService(db, new PgExecutionBackend(db)).workflowStats(olga.principal, 'purchase'));
+  assert.ok(stats.graph && stats.graph.nodes.some((n) => n.id === 'c_approve'));
+  const fed = { ...stats, steps: [{ nodeId: 'c_approve', completed: 4, avgSeconds: 7200, maxSeconds: 20000 }], waiting: [{ nodeId: 'c_approve', team: 'team_c', count: 3, unclaimed: 3, warning: 1, breached: 0, avgWaitSeconds: 7200, maxWaitSeconds: 9000 }] };
+  const ai = new AiAssistant(db, artifacts, null, { provider, monthlyTokenBudget: 10_000_000 });
+  const r = await ai.insights(olga.principal, fed, 'ขั้นตอนไหนช้าที่สุด');
+  assert.equal(r.status, 'suggested', JSON.stringify(r.problems));
+  assert.equal(r.attempts, 2, 'the answer naming a step that does not exist was rejected');
+  assert.equal(r.findings[0]!.nodeId, 'c_approve');
+  const sent = provider.calls[provider.calls.length - 2]!.prompt;
+  assert.ok(sent.includes('<waiting_now>') && !/instance|business_key|@/.test(sent.replace(/<\/?[a-z_]+>/g, '')), 'only aggregates and step labels are sent');
+  const audit = (await db.query(`SELECT data FROM audit.log WHERE action = 'ai.process_insights' ORDER BY id DESC LIMIT 1`)).rows[0];
+  assert.equal(audit.data.findings, 1);
 });
