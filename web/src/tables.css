@@ -55,7 +55,6 @@ details > summary { cursor: pointer; font-weight: 500; padding: 6px 0; }
 .inbox .list li b.warn-text { background: var(--warn-soft); color: var(--warn); }
 .inbox .list li.late { color: inherit; box-shadow: inset 3px 0 0 var(--bad); }
 .inbox .list li.sel.late { box-shadow: inset 3px 0 0 var(--bad); }
-.inbox .detail > * { max-width: 980px; }
 .start-new { padding: 10px 14px; }
 
 /* Wide tables scroll sideways instead of squashing on narrow screens. */
