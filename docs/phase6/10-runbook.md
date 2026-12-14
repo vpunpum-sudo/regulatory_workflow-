@@ -34,6 +34,10 @@ Designer ส่งคำขอเปลี่ยนแปลง ผู้อน�
 ### ตั้ง PROXY_SECRET (Rate limit ต่อ IP หลัง Cloudflare Worker)
 ตั้งค่าเดียวกันสองที่: Cloudflare Worker → Settings → Variables and Secrets → Secret `PROXY_SECRET` และ Render → Environment → `PROXY_SECRET` (สร้างด้วย `openssl rand -base64 32`) Worker จะส่ง IP ผู้เข้าชมให้ API พร้อม Secret นี้ ถ้าไม่ตั้ง ระบบใช้ IP ของ Worker ทำให้ทุกคนใช้โควตา "Token ผิด 30 ครั้ง/นาที" ร่วมกัน
 
+### ตรวจสุขภาพระบบและแจ้งเตือน (Uptime check)
+Cron ของ Cloudflare Worker (ทุก 10 นาที) เรียก `/api/health?db=1` (ถามฐานข้อมูลด้วย) ถ้าล้มจะลองซ้ำหลังรอ 20 วินาที ถ้ายังล้ม จะบันทึก error ใน Logs ของ Worker และถ้าตั้ง `ALERT_WEBHOOK_URL` จะส่งข้อความไปที่ Webhook นั้น (รูปแบบ Slack/Discord/Teams ที่รับ JSON `text` หรือ `content`) ตลอดที่ระบบล่ม จะส่งทุกรอบ 10 นาที
+ที่คุณต้องทำ: สร้าง Incoming Webhook ในช่องแชตที่ทีมดู แล้วใส่ URL เป็น Secret `ALERT_WEBHOOK_URL` ที่ Cloudflare → Workers → regulatory-workflow → Settings → Variables and Secrets (อย่าส่ง URL ในแชต) ถ้าอยากได้แจ้งเตือนทางอีเมล/LINE ให้ใช้ตัวแปลง Webhook ที่องค์กรอนุญาต
+
 ### Rate limit เมื่อมีหลาย Instance
 ตัวนับอยู่ในหน่วยความจำของแต่ละ API ตั้ง `RATE_LIMIT_INSTANCES` เป็นจำนวน Instance (Render: ตัวแปร Environment) แล้วแต่ละตัวจะใช้ 1/N ของโควตา (ค่าเริ่มต้น 1) เป็นค่าประมาณ ถ้าต้องการเพดานรวมจริง ให้เพิ่ม Rate Limiting Rule สำหรับ `/api/*` ที่ Cloudflare Dashboard → Security → WAF → Rate limiting rules (ต้องใช้บัญชี Cloudflare ของคุณ)
 

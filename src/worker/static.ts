@@ -6,7 +6,7 @@
  * A cron trigger (wrangler.jsonc) pings API_ORIGIN/api/health every few minutes, so a free host that sleeps when idle
  * (Render Free: after 15 minutes) stays awake and the API's background work (timers, escalation) keeps running.
  */
-interface Env { API_ORIGIN?: string; PROXY_SECRET?: string }
+interface Env { API_ORIGIN?: string; PROXY_SECRET?: string; ALERT_WEBHOOK_URL?: string }
 
 const json = (status: number, body: object) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -37,11 +37,28 @@ export default {
     }
   },
 
-  /** Cron: keep the hosted API awake. */
+  /**
+   * Cron: keep the hosted API awake and watch it. The ping asks the database too (?db=1). A failed ping is retried once after
+   * a pause (a sleeping free host needs about a minute to wake); if it still fails, the failure is logged and, when
+   * ALERT_WEBHOOK_URL is set (a Slack/Discord/Teams-style incoming webhook), posted there. While an outage lasts it posts on every run.
+   */
   async scheduled(_event: unknown, env: Env): Promise<void> {
     const origin = env.API_ORIGIN?.trim().replace(/\/+$/, '');
     if (!origin || !/^https:\/\//.test(origin)) return;
-    const res = await fetch(`${origin}/api/health`).catch((err: Error) => ({ ok: false, status: err.message }));
-    if (!res.ok) console.error(JSON.stringify({ level: 'error', msg: `keep-awake ping: ${res.status}` }));
+    const ping = async (): Promise<string | null> => {
+      try {
+        const res = await fetch(`${origin}/api/health?db=1`, { signal: AbortSignal.timeout(60_000) });
+        return res.ok ? null : `HTTP ${res.status}`;
+      } catch (err) { return (err as Error).message; }
+    };
+    let failure = await ping();
+    if (failure) { await new Promise((r) => setTimeout(r, 20_000)); failure = await ping(); }
+    if (!failure) return;
+    console.error(JSON.stringify({ level: 'error', msg: `uptime check failed: ${failure}` }));
+    const hook = env.ALERT_WEBHOOK_URL?.trim();
+    if (hook && /^https:\/\//.test(hook)) {
+      const text = `Regulatory workflow API is not healthy (${failure}). Checked ${origin}/api/health?db=1 twice, 20 s apart.`;
+      await fetch(hook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, content: text }) }).catch(() => undefined);
+    }
   },
 };
