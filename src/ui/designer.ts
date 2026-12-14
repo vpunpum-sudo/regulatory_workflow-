@@ -159,6 +159,25 @@ export function ownFieldsOf(screenKey: string, body: ScreenBody) {
 }
 
 /**
+ * Fields offered by "add data from an earlier step". A screen is a template: the values entered on
+ * it are stored under the step that uses it, so a screen used by `task_1` offers `task_1.field_1`,
+ * not the template's own path (which is `.field_1` for a screen saved without a step). A screen
+ * used by no step offers its own fields only if it names a step; one used by several offers each.
+ */
+export function offeredFields(
+  screens: Array<{ key: string; body: ScreenBody }>,
+  workflows: Array<{ screens?: Record<string, string> }>,
+) {
+  const usedAt = new Map<string, Set<string>>();
+  for (const w of workflows) for (const [nodeId, key] of Object.entries(w.screens ?? {})) usedAt.set(key, (usedAt.get(key) ?? new Set()).add(nodeId));
+  return screens.flatMap(({ key, body }) => {
+    const nodes = usedAt.get(key);
+    if (nodes?.size) return [...nodes].flatMap((n) => ownFieldsOf(key, screenForNode(body, n)));
+    return body.nodeId ? ownFieldsOf(key, body) : [];
+  });
+}
+
+/**
  * The screen as used at another step: its own fields (under its nodeId) move under `nodeId`, with
  * the conditions and expressions that read them (JSON Logic vars). A screen is a template, so one screen can serve
  * several task steps, each writing its own output. A screen saved without a step ("") is rebased

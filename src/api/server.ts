@@ -10,7 +10,7 @@ import { AuthenticationError, bearerToken, type TokenVerifier } from '../iam/oid
 import { ForbiddenError, Policy, selfApprovalAllowed, setSelfApprovalAllowed } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected } from '../ui/task-screens.js';
-import { ownFieldsOf } from '../ui/designer.js';
+import { offeredFields } from '../ui/designer.js';
 import type { TaskInbox } from '../work/inbox.js';
 import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/artifacts.js';
 import { describeDiff, diffGraphs } from '../ai/changeset.js';
@@ -413,7 +413,10 @@ export function createApi(deps: ApiDeps): ApiServer {
         `SELECT DISTINCT ON (a.key) a.key, v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
           WHERE a.kind = 'screen' AND v.status = 'published' ORDER BY a.key, v.version DESC`,
       );
-      return rows.flatMap((r) => ownFieldsOf(r.key, r.body));
+      const wfs = await deps.db.query(
+        `SELECT DISTINCT ON (a.key) v.body FROM design.artifact_versions v JOIN design.artifacts a ON a.id = v.artifact_id
+          WHERE a.kind = 'workflow' AND v.status = 'published' ORDER BY a.key, v.version DESC`);
+      return offeredFields(rows, wfs.rows.map((r) => r.body));
     });
     route('POST', '/api/artifacts', async ({ p, body }) => a.create(p, kind(body?.kind), opt(body, 'key'), str(body, 'name'), opt(body, 'ownerTeam'), obj(body, 'body') as never, opt(body, 'orgUnit')));
     route('GET', '/api/artifacts/workflow/:key/template', async ({ p, params }) => a.templateTeams(p, params.key!));

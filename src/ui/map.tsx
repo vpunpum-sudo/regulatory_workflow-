@@ -127,6 +127,8 @@ export function MapDrawControl({ f }: { f: Field }) {
   const allowed = (Array.isArray(f.config.geometryTypes) && f.config.geometryTypes.length ? f.config.geometryTypes : ['point', 'line', 'polygon']) as GeometryType[];
   const max = typeof f.config.maxFeatures === 'number' ? f.config.maxFeatures : 50;
   const [fc, setFc] = useState<FeatureCollection>(asCollection(f.value));
+  // A read-only drawing shows what the server sends, also when that arrives or changes after the first render.
+  useEffect(() => { if (!edit) setFc(asCollection(f.value)); }, [edit, f.value]);
   const [mode, setMode] = useState<GeometryType | null>(null);
   const [sketch, setSketch] = useState<Position[]>([]);
   const box = useRef<HTMLDivElement>(null);
