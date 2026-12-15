@@ -100,7 +100,7 @@ export function layoutFor(fields: FieldDef[], device: Device): Array<Cell & { co
   let cursor = 1;
   return fields.map((f) => {
     const cell: Cell = f.layout[device] ?? (device === 'mobile' ? { span: 12 } : f.layout.tablet ?? f.layout.desktop);
-    let col = cell.col ?? cursor;
+    let col = cell.col ?? (cell.newRow ? 1 : cursor);
     if (col + cell.span - 1 > 12) col = 1; // wrap to the next row
     cursor = col + cell.span > 12 ? 1 : col + cell.span;
     return { col, span: cell.span };

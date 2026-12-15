@@ -289,7 +289,12 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
     onPatch({ config: Object.keys(next).length ? next : undefined });
   };
   const span = (d: Device) => f.layout[d]?.span ?? (d === 'mobile' ? 12 : f.layout.desktop.span);
-  const setSpan = (d: Device, n: number) => onPatch({ layout: { ...f.layout, [d]: { span: Math.min(12, Math.max(1, n)) } } });
+  const setSpan = (d: Device, n: number) => onPatch({ layout: { ...f.layout, [d]: { ...f.layout[d], span: Math.min(12, Math.max(1, n)) } } });
+  const newRow = (d: Device) => (f.layout[d] ?? (d === 'mobile' ? undefined : f.layout.tablet ?? f.layout.desktop))?.newRow ?? false;
+  const setNewRow = (d: Device, on: boolean) => {
+    const { newRow: _drop, ...cell } = f.layout[d] ?? { span: span(d) };
+    onPatch({ layout: { ...f.layout, [d]: on ? { ...cell, newRow: true } : cell } });
+  };
 
   return (
     <div>
@@ -383,7 +388,12 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
 
       <h4>{tr('ขนาดช่อง (จาก 12 คอลัมน์)', 'Field width (out of 12 columns)')}</h4>
       {(['desktop', 'tablet', 'mobile'] as Device[]).map((d) => (
-        <Field key={d} label={tr(...DEVICE[d])}><input type="number" min={1} max={12} disabled={disabled} value={span(d)} onChange={(e) => setSpan(d, Number(e.target.value))} /></Field>
+        <div key={d}>
+          <Field label={tr(...DEVICE[d])}><input type="number" min={1} max={12} disabled={disabled} value={span(d)} onChange={(e) => setSpan(d, Number(e.target.value))} /></Field>
+          {d !== 'mobile' && (
+            <label className="check"><input type="checkbox" disabled={disabled} checked={newRow(d)} onChange={(e) => setNewRow(d, e.target.checked)} /> {tr('เริ่มบรรทัดใหม่', 'Start on a new row')}</label>
+          )}
+        </div>
       ))}
       <div className="row">
         <button disabled={disabled} onClick={() => onMove(-1)}>{tr('↑ เลื่อนขึ้น', '↑ Move up')}</button>

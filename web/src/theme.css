@@ -228,3 +228,6 @@ tr.sel, tr.sel:hover { background: var(--accent-soft); }
   .login-mobile-mark svg { width: 24px; height: 24px; }
   .login-box h1 { font-size: 24px; }
 }
+
+/* Screen Designer: every column scrolls on its own to the very last item, with room under it (also under a phone's browser bar). */
+.designer .palette, .designer .preview, .designer .inspector { padding-bottom: 56px; overscroll-behavior: contain; }

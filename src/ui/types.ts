@@ -16,6 +16,8 @@ export interface Cell {
   /** 1-based start column. Omitted: placed after the previous cell. */
   col?: number;
   span: number;
+  /** Start a new row: the cell goes to column 1 even when the previous row still has room. */
+  newRow?: boolean;
 }
 
 export interface FieldDef {
