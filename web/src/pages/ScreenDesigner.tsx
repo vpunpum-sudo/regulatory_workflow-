@@ -291,6 +291,16 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
   const span = (d: Device) => f.layout[d]?.span ?? (d === 'mobile' ? 12 : f.layout.desktop.span);
   const setSpan = (d: Device, n: number) => onPatch({ layout: { ...f.layout, [d]: { ...f.layout[d], span: Math.min(12, Math.max(1, n)) } } });
   const newRow = (d: Device) => (f.layout[d] ?? (d === 'mobile' ? undefined : f.layout.tablet ?? f.layout.desktop))?.newRow ?? false;
+  // One button for the common case: put this field on a line of its own start (desktop and tablet together).
+  const toggleNewLine = () => {
+    const on = !newRow('desktop');
+    const next = { ...f.layout };
+    for (const d of ['desktop', 'tablet'] as const) {
+      const { newRow: _drop, ...cell } = f.layout[d] ?? { span: span(d) };
+      next[d] = on ? { ...cell, newRow: true } : cell;
+    }
+    onPatch({ layout: next });
+  };
   const setNewRow = (d: Device, on: boolean) => {
     const { newRow: _drop, ...cell } = f.layout[d] ?? { span: span(d) };
     onPatch({ layout: { ...f.layout, [d]: on ? { ...cell, newRow: true } : cell } });
@@ -299,6 +309,10 @@ function FieldPanel({ f, body, roles, disabled, dictionary, datasets, refRecords
   return (
     <div>
       <div className="row"><h4>{manifest?.name.th ?? f.component}</h4><span className="spacer" /><button className="small" onClick={onClose}>{tr('ปิด', 'Close')}</button></div>
+      <div className="row">
+        <button disabled={disabled} aria-pressed={newRow('desktop')} className={newRow('desktop') ? 'primary' : ''} onClick={toggleNewLine}
+          title={tr('ให้ช่องนี้ขึ้นบรรทัดใหม่ (เริ่มที่คอลัมน์แรก) ช่องถัดไปจะตามมาในบรรทัดนี้', 'Put this field at the start of a new line; the next fields follow on that line.')}>{newRow('desktop') ? tr('✓ ขึ้นบรรทัดใหม่', '✓ On a new line') : tr('↵ ขึ้นบรรทัดใหม่', '↵ New line')}</button>
+      </div>
       {own ? (
         <Field label={tr(`ชื่อช่อง (${body.nodeId}.…)`, `Field name (${body.nodeId}.…)`)}>
           <input disabled={disabled} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => onRename(name.trim())} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
