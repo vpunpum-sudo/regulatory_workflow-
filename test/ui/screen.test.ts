@@ -178,6 +178,13 @@ describe('POC-2 responsive layout and renderer', () => {
     assert.ok(layoutFor(fields, 'mobile').every((c) => c.col === 1 && c.span === 12));
   });
 
+  test('a field marked "new row" starts at column 1 even when the row has room', () => {
+    const base = designScreen.fields.filter((f) => f.path.startsWith('b_design') && f.path !== 'b_design.permit_no').slice(0, 3);
+    const fields = base.map((f, i) => ({ ...f, layout: { desktop: { span: 4, ...(i === 1 ? { newRow: true } : {}) } } }));
+    assert.deepEqual(layoutFor(fields, 'desktop'), [{ col: 1, span: 4 }, { col: 1, span: 4 }, { col: 5, span: 4 }]);
+    validateScreen({ ...designScreen, fields: designScreen.fields.map((f) => (f.path === fields[1]!.path ? fields[1]! : f)) }, registry);
+  });
+
   test('renderer draws read-only values, inputs for editable fields, and no hidden data', () => {
     const html = renderToStaticMarkup(createElement(ScreenRenderer, { projection: project(designScreen, 'team_b', data), registry }));
     assert.match(html, /<div class="ro" id="f-a_request.customer.name" data-path="a_request.customer.name">บริษัท ตัวอย่าง จำกัด<\/div>/);
