@@ -893,7 +893,7 @@ function Editor({ versionId }: { versionId: string }) {
             minZoom={0.2}
           >
             <Background gap={GRID} />
-            <Panel position="top-left" className="wf-search">
+            <Panel position="top-right" className="wf-search">
               <input ref={searchBox} type="search" aria-label={tr('ค้นหาขั้นตอน', 'Find a step')} placeholder={tr('ค้นหาขั้นตอน (Ctrl+K)', 'Find a step (Ctrl+K)')} value={query}
                 onChange={(e) => { setQuery(e.target.value); setHitIdx(-1); }}
                 onKeyDown={(e) => {
