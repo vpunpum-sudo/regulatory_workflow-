@@ -229,3 +229,44 @@ export function layeredPositions(nodes: WorkflowNode[], edges: E[]): Record<stri
   }
   return out;
 }
+
+/** Gap between paths that would otherwise share one segment. */
+export const LINE_GAP = 9;
+
+/**
+ * Paths that leave or enter one step by the same side would draw on top of each other as a single line.
+ * Each gets a small shift along that side (in pixels), ordered so the paths do not cross each other:
+ * on the way out the farther target runs nearer the step's outer edge, on the way in the farther source runs lower.
+ */
+export function spreadPaths(
+  items: Array<{ id: string; from: string; to: string; source: Side; target: Side }>,
+  nodes: Map<string, Placed>,
+): Map<string, { s: number; t: number }> {
+  const out = new Map(items.map((i) => [i.id, { s: 0, t: 0 }]));
+  const groups = new Map<string, Array<{ id: string; key: number; end: 's' | 't' }>>();
+  const cx = (id: string) => { const p = nodes.get(id); return p ? p.x + p.w / 2 : 0; };
+  const cy = (id: string) => { const p = nodes.get(id); return p ? p.y + p.h / 2 : 0; };
+  for (const i of items) {
+    for (const end of ['s', 't'] as const) {
+      const at = end === 's' ? i.from : i.to;
+      const other = end === 's' ? i.to : i.from;
+      const side = end === 's' ? i.source : i.target;
+      const horizontal = side === 'l' || side === 'r';
+      // Sideways: order by how far the other end is; up and down: by where it is across the page.
+      let key: number;
+      if (horizontal) {
+        const far = Math.abs(cx(other) - cx(at));
+        key = end === 's' ? -far : far;
+        if (cy(other) < cy(at)) key = -key;
+      } else key = cx(other);
+      const g = `${at}\u0000${side}`;
+      groups.set(g, [...(groups.get(g) ?? []), { id: i.id, key, end }]);
+    }
+  }
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.key - b.key || a.id.localeCompare(b.id));
+    list.forEach((m, k) => { out.get(m.id)![m.end] = (k - (list.length - 1) / 2) * LINE_GAP; });
+  }
+  return out;
+}

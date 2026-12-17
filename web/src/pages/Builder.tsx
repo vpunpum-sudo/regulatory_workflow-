@@ -11,14 +11,14 @@ import { AiPanel } from './AiPanel';
 import { describeProblems, type Problem } from '../problems';
 import { ConditionEditor } from './ConditionEditor';
 import { conditionText, type FieldInfo } from '../conditions';
-import { NOTE, NO_TEAM, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, yesNo } from '../swimlane';
+import { NOTE, NO_TEAM, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, spreadPaths, yesNo } from '../swimlane';
 import { UndoHistory } from '../history';
 import { diagramPicture, printPicture } from '../diagram-export';
 import { align, distribute, type AlignMode, type Axis } from '../align';
 import { searchSteps } from '../search';
 import { copySelection, loadClip, pasteClip, saveClip, type Clip } from '../clipboard';
 import { DRAG_TYPE, ShapePalette } from './ShapePalette';
-import { SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
+import { SWIMLANE_EDGE_TYPES, SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
 import { GROUP_COLORS, frameAround, groupSteps, renameMember, type GroupColor, type Groups, type Rect } from '../groups';
 
 type View = 'lanes' | 'free';
@@ -565,16 +565,22 @@ function Editor({ versionId }: { versionId: string }) {
   }, [view, shownNodes, nodes, groups, selected, lanes, dragPos, teams, answers, fields, noteKey, tr('th', 'en')]);
   const laneEdges = useMemo((): FlowEdge[] => {
     if (view !== 'lanes') return shownEdges;
-    return shownEdges.map((e) => {
+    const all = [...lanes.nodes.values()];
+    const routed = shownEdges.flatMap((e) => {
       const a = lanes.nodes.get(e.source);
       const b = lanes.nodes.get(e.target);
-      if (!a || !b) return e;
-      const s = sides(a, b, lanes.back.has(e.id), lanes.nodes.values());
+      return a && b ? [{ id: e.id, from: e.source, to: e.target, ...sides(a, b, lanes.back.has(e.id), all) }] : [];
+    });
+    const shifts = spreadPaths(routed, lanes.nodes);
+    const bySide = new Map(routed.map((r) => [r.id, r]));
+    return shownEdges.map((e) => {
+      const s = bySide.get(e.id);
+      if (!s) return e;
       const yn = answers.get(e.id);
       const ret = e.data?.edge.return;
       const cls = [e.className, yn ? `sl-${yn}` : '', ret ? 'sl-return' : ''].filter(Boolean).join(' ');
-      return { ...e, type: 'smoothstep', sourceHandle: s.source, targetHandle: s.target,
-        pathOptions: { borderRadius: 8, offset: 24 }, className: cls, ...(yn ? { zIndex: 1 } : {}),
+      return { ...e, type: 'lane', sourceHandle: s.source, targetHandle: s.target, data: { ...e.data!, shift: shifts.get(e.id) },
+        className: cls, ...(yn ? { zIndex: 1 } : {}),
         // A return is already shown by the dashed line, so Yes/No stays short.
         label: yn ? (yn === 'yes' ? tr('ใช่', 'Yes') : tr('ไม่ใช่', 'No')) : e.label } as FlowEdge;
     });
@@ -862,6 +868,7 @@ function Editor({ versionId }: { versionId: string }) {
             nodes={laneNodes}
             edges={laneEdges}
             nodeTypes={SWIMLANE_NODE_TYPES}
+            edgeTypes={SWIMLANE_EDGE_TYPES}
             proOptions={{ hideAttribution: true }}
             connectionMode={view === 'lanes' ? ConnectionMode.Loose : ConnectionMode.Strict}
             onInit={setFlow}

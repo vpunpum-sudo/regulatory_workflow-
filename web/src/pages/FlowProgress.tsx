@@ -2,8 +2,8 @@ import { useMemo } from 'react';
 import { Background, ConnectionMode, Controls, ReactFlow } from '@xyflow/react';
 import type { WorkflowEdge, WorkflowNode } from '../../../src/runtime/types';
 import { useT } from '../locale';
-import { NO_TEAM, layoutSwimlanes, sides, yesNo } from '../swimlane';
-import { SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
+import { NO_TEAM, layoutSwimlanes, sides, spreadPaths, yesNo } from '../swimlane';
+import { SWIMLANE_EDGE_TYPES, SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
 import { shapeData } from './Builder';
 
 /**
@@ -54,20 +54,25 @@ export function FlowProgress({ flow, counts, times, height = 420, onStep, picked
     return [...bg, ...shapes];
   }, [layout, flow.active, flow.done, counts, times, picked, tr('th', 'en')]);
 
-  const rfEdges = useMemo(() => edges.map((e) => {
-    const a = layout.nodes.get(e.from);
-    const b = layout.nodes.get(e.to);
-    if (!a || !b) return null;
-    const s = sides(a, b, layout.back.has(e.id), layout.nodes.values());
+  const rfEdges = useMemo(() => {
+    const all = [...layout.nodes.values()];
+    const routed = edges.flatMap((e) => {
+      const a = layout.nodes.get(e.from);
+      const b = layout.nodes.get(e.to);
+      return a && b ? [{ e, id: e.id, from: e.from, to: e.to, ...sides(a, b, layout.back.has(e.id), all) }] : [];
+    });
+    const shifts = spreadPaths(routed, layout.nodes);
+    return routed.map(({ e, ...s }) => {
     const yn = answers.get(e.id);
     const cls = [yn ? `sl-${yn}` : '', e.return ? 'sl-return' : '', taken.has(e.id) ? 'sl-taken' : ''].filter(Boolean).join(' ');
-    return { id: e.id, source: e.from, target: e.to, type: 'smoothstep', sourceHandle: s.source, targetHandle: s.target,
-      pathOptions: { borderRadius: 8, offset: 24 }, className: cls, ...(yn ? { label: yn === 'yes' ? tr('ใช่', 'Yes') : tr('ไม่ใช่', 'No'), zIndex: 1 } : {}) };
-  }).filter((x) => x !== null), [layout, flow.taken, tr('th', 'en')]);
+    return { id: e.id, source: e.from, target: e.to, type: 'lane', sourceHandle: s.source, targetHandle: s.target, data: { shift: shifts.get(e.id) },
+      className: cls, ...(yn ? { label: yn === 'yes' ? tr('ใช่', 'Yes') : tr('ไม่ใช่', 'No'), zIndex: 1 } : {}) };
+    });
+  }, [layout, flow.taken, tr('th', 'en')]);
 
   return (
     <div className="flow-progress" style={{ height }} aria-label={tr('ตำแหน่งของงานใน Flow', 'Where the item is in the flow')}>
-      <ReactFlow key={`${layout.height}-${flow.nodes.length}`} className="swimlanes" nodes={rfNodes as never} edges={rfEdges as never} nodeTypes={SWIMLANE_NODE_TYPES}
+      <ReactFlow key={`${layout.height}-${flow.nodes.length}`} className="swimlanes" nodes={rfNodes as never} edges={rfEdges as never} nodeTypes={SWIMLANE_NODE_TYPES} edgeTypes={SWIMLANE_EDGE_TYPES}
         connectionMode={ConnectionMode.Loose} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
         onNodeClick={onStep ? (_, n) => { if (!n.id.startsWith('lane:')) onStep(n.id); } : undefined}
         fitView fitViewOptions={{ padding: 0.06, maxZoom: 1 }} minZoom={0.2} proOptions={{ hideAttribution: true }}>
