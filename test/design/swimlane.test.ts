@@ -81,7 +81,7 @@ test('swimlane: arrows go down within a lane, across between lanes, and loops le
 test('swimlane: a path never leaves sideways along a row where another step is in the way', () => {
   const fan: WorkflowGraph = {
     nodes: [{ id: 'start', type: 'start' }, { id: 'p', type: 'parallel' }, { id: 't1', type: 'task', assignee: 't' }, { id: 't2', type: 'task', assignee: 't' },
-      { id: 't3', type: 'task', assignee: 't' }, { id: 'j', type: 'join' }, { id: 'end', type: 'end' }],
+      { id: 't3', type: 'task', assignee: 't' }, { id: 'j', type: 'join', policy: 'all' }, { id: 'end', type: 'end' }],
     edges: [{ id: 'a', from: 'start', to: 'p' }, { id: 'b', from: 'p', to: 't1' }, { id: 'c', from: 'p', to: 't2' }, { id: 'd', from: 'p', to: 't3' },
       { id: 'e', from: 't1', to: 'j' }, { id: 'f', from: 't2', to: 'j' }, { id: 'g', from: 't3', to: 'j' }, { id: 'h', from: 'j', to: 'end' }],
   };
