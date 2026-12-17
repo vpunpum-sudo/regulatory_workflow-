@@ -1,5 +1,5 @@
-import type { WorkflowEdge, WorkflowNode } from '../../src/runtime/types';
-import { EDGE_MARKER, edgeLabel, kindOf, nodeLabel, uniqueId, type FlowEdge, type FlowNode } from './graph';
+import type { WorkflowEdge, WorkflowNode } from '../../src/runtime/types.js';
+import { EDGE_MARKER, edgeLabel, kindOf, nodeLabel, uniqueId, type FlowEdge, type FlowNode } from './graph.js';
 
 /** Steps copied from a diagram: with the paths between them, where they were, and what hangs on them. */
 export interface Clip {

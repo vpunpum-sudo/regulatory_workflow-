@@ -1,6 +1,6 @@
 import { MarkerType, Position, type Edge, type Node } from '@xyflow/react';
-import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from '../../src/runtime/types';
-import { conditionText, type FieldInfo } from './conditions';
+import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from '../../src/runtime/types.js';
+import { conditionText, type FieldInfo } from './conditions.js';
 
 export interface WorkflowBody {
   graph: WorkflowGraph;
