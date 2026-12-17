@@ -243,3 +243,12 @@ details.advanced { display: inline-block; }
 details.advanced > summary { cursor: pointer; font-size: 12px; opacity: 0.75; }
 details.advanced > input { display: block; margin-top: 4px; min-width: 260px; }
 tr.archived td { opacity: 0.6; }
+
+/* Find a step: a small box on the canvas; matches get an amber ring. */
+.wf-search { background: #fff; border: 1px solid #cfd6dc; border-radius: 8px; padding: 6px; max-width: 260px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+.wf-search input { width: 100%; box-sizing: border-box; }
+.wf-search-results ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 220px; overflow: auto; }
+.wf-search-results li { padding: 2px 0; font-size: 13px; }
+.react-flow__node.search-hit.wf-node { box-shadow: 0 0 0 3px #f5a524; }
+.react-flow__node.sl-node.search-hit .sl-box, .react-flow__node.sl-node.search-hit .sl-oval { box-shadow: 0 0 0 3px #f5a524; }
+.react-flow__node.sl-node.search-hit .sl-diamond polygon { stroke: #f5a524; stroke-width: 3.5; }
