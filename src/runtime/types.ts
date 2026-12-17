@@ -30,6 +30,11 @@ export interface TaskNode {
   maxVisits?: number;
   /** Values written into instance data once the task's output is stored (Phase 4). */
   mapping?: MappingRule[];
+  /**
+   * "approval": a decision step. Without a designed screen the person sees Approve / Reject and a
+   * comment; the answer is stored as `<node id>.decision` ("approved" | "rejected") for a gateway to route on.
+   */
+  kind?: 'approval';
 }
 
 /** Automated step: runs a registered handler outside the transaction, with retry. */
@@ -62,6 +67,38 @@ export interface WaitNode {
   mapping?: MappingRule[];
 }
 
+/**
+ * Notification (FR-WF-12): e-mails every active member of `team` and moves on at once; the step
+ * does not wait for a reply. The text is fixed by the designer: no instance data is put in it.
+ */
+export interface NotifyNode {
+  id: string;
+  type: 'notify';
+  label?: string;
+  /** Team key whose members receive the message. */
+  team: string;
+  subject?: string;
+  message?: string;
+}
+
+/**
+ * Sub-workflow (FR-WF-10, FR-WF-12): starts another workflow and waits until it ends. `version` pins
+ * the called workflow's version; without it the latest published version at that moment is used.
+ * Result: `<node id>` = { outcome, instanceId, data } (the called instance's data), then `mapping` applies.
+ */
+export interface SubflowNode {
+  id: string;
+  type: 'subflow';
+  label?: string;
+  /** Key of the workflow to call. */
+  workflow: string;
+  version?: number;
+  /** Builds the called workflow's input; without it the called workflow gets an empty input. */
+  input?: MappingRule[];
+  /** Values written into instance data once the called workflow's result is stored. */
+  mapping?: MappingRule[];
+}
+
 /** Durable wait. */
 export interface TimerNode { id: string; type: 'timer'; durationMs: number }
 
@@ -79,7 +116,7 @@ export interface ParallelNode { id: string; type: 'parallel' }
 export interface JoinNode { id: string; type: 'join'; policy: 'all' | 'n_of_m'; n?: number }
 
 export type WorkflowNode =
-  | StartNode | EndNode | TaskNode | ServiceNode | TimerNode | WaitNode | ExclusiveNode | ParallelNode | JoinNode;
+  | StartNode | EndNode | TaskNode | ServiceNode | TimerNode | WaitNode | NotifyNode | SubflowNode | ExclusiveNode | ParallelNode | JoinNode;
 
 export interface WorkflowEdge {
   id: string;
@@ -125,6 +162,8 @@ export interface TaskView {
   instanceId: string;
   nodeId: string;
   status: 'open' | 'completed' | 'cancelled';
+  /** Set by getTask: the step's kind ("approval"), when it has one. */
+  kind?: 'approval';
   slaState: 'ok' | 'warning' | 'breached';
   output: unknown;
   completedBy: string | null;

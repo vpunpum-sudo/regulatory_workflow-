@@ -58,7 +58,7 @@ export interface ImpactReport {
   upstream: Record<string, { before: string[]; after: string[] }>;
 }
 
-const WORK = new Set(['task', 'service', 'wait']);
+const WORK = new Set(['task', 'service', 'wait', 'subflow']);
 
 /** For each node, the nodes certain to have completed before it (not counting itself). */
 export function certainUpstream(graph: WorkflowGraph): Map<string, Set<string>> {

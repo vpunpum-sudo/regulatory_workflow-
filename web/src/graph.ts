@@ -16,19 +16,42 @@ export type FlowEdge = Edge<{ edge: WorkflowEdge }>;
 /** An arrow at the target end, so the direction of every path is visible. */
 export const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 18, height: 18 } as const;
 
-export const NODE_TYPES: Array<{ type: WorkflowNode['type']; th: string; en: string }> = [
-  { type: 'task', th: 'งานของคน', en: 'Human task' },
-  { type: 'service', th: 'งานอัตโนมัติ', en: 'Automatic task' },
-  { type: 'timer', th: 'รอเวลา', en: 'Timer' },
-  { type: 'wait', th: 'รอเหตุการณ์', en: 'Wait for event' },
-  { type: 'exclusive', th: 'ทางเลือก/รวมทาง', en: 'Decision / merge' },
-  { type: 'parallel', th: 'แยกทำพร้อมกัน', en: 'Parallel split' },
-  { type: 'join', th: 'รอรวม', en: 'Join' },
-  { type: 'end', th: 'จบ', en: 'End' },
+/** What a step looks like and is called: its type, except that an approval is a human task with a decision. */
+export type StepKind = WorkflowNode['type'] | 'approval';
+export const kindOf = (n: WorkflowNode): StepKind => (n.type === 'task' && n.kind === 'approval' ? 'approval' : n.type);
+
+export interface PaletteItem { key: StepKind; type: WorkflowNode['type']; th: string; en: string }
+/** The shapes offered in the palette (FR-WF-12), in the order they are shown. */
+export const PALETTE: PaletteItem[] = [
+  { key: 'task', type: 'task', th: 'งานของคน', en: 'Human task' },
+  { key: 'approval', type: 'task', th: 'อนุมัติ', en: 'Approval' },
+  { key: 'service', type: 'service', th: 'งานอัตโนมัติ', en: 'Automatic task' },
+  { key: 'notify', type: 'notify', th: 'แจ้งเตือน', en: 'Notification' },
+  { key: 'timer', type: 'timer', th: 'รอเวลา', en: 'Timer' },
+  { key: 'wait', type: 'wait', th: 'รอเหตุการณ์', en: 'Wait for event' },
+  { key: 'subflow', type: 'subflow', th: 'เรียก Workflow ย่อย', en: 'Sub-workflow' },
+  { key: 'exclusive', type: 'exclusive', th: 'ทางเลือก/รวมทาง', en: 'Decision / merge' },
+  { key: 'parallel', type: 'parallel', th: 'แยกทำพร้อมกัน', en: 'Parallel split' },
+  { key: 'join', type: 'join', th: 'รอรวม', en: 'Join' },
+  { key: 'end', type: 'end', th: 'จบ', en: 'End' },
 ];
 
+/** Starting values of a step added from the palette. */
+export function newStep(item: PaletteItem, id: string): WorkflowNode {
+  switch (item.key) {
+    case 'approval': return { id, type: 'task', kind: 'approval' };
+    case 'timer': return { id, type: 'timer', durationMs: 86_400_000 };
+    case 'join': return { id, type: 'join', policy: 'all' };
+    case 'service': return { id, type: 'service', handler: '' };
+    case 'wait': return { id, type: 'wait', event: '', correlate: { var: 'input.ref' } };
+    case 'notify': return { id, type: 'notify', team: '' };
+    case 'subflow': return { id, type: 'subflow', workflow: '' };
+    default: return { id, type: item.type } as WorkflowNode;
+  }
+}
+
 export const nodeLabel = (n: WorkflowNode) => {
-  const kind = NODE_TYPES.find((t) => t.type === n.type)?.th ?? (n.type === 'start' ? 'เริ่ม' : n.type);
+  const kind = PALETTE.find((t) => t.key === kindOf(n))?.th ?? (n.type === 'start' ? 'เริ่ม' : n.type);
   const title = (n as { label?: string }).label ?? n.id;
   const team = n.type === 'task' && n.assignee ? ` · ${n.assignee}` : '';
   return `${kind}: ${title}${team}`;
@@ -46,7 +69,7 @@ export function toFlow(body: WorkflowBody): { nodes: FlowNode[]; edges: FlowEdge
     id: n.id,
     position: body.layout?.[n.id] ?? { x: 80 + (i % 4) * 240, y: 60 + Math.floor(i / 4) * 140 },
     data: { node: n, label: nodeLabel(n) },
-    className: `wf-node wf-${n.type}`,
+    className: `wf-node wf-${kindOf(n)}`,
     deletable: n.type !== 'start',
     sourcePosition: Position.Right,
     targetPosition: Position.Left,

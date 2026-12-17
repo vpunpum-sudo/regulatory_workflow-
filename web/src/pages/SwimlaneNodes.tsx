@@ -1,4 +1,5 @@
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react';
+import { KindGlyph } from '../kind-glyph';
 import type { Shape } from '../swimlane';
 
 export interface ShapeData extends Record<string, unknown> {
@@ -38,6 +39,7 @@ function ShapeNode({ data }: NodeProps) {
           <polygon points="50,2 98,50 50,98 2,50" />
         </svg>
       )}
+      {d.shape === 'box' && <KindGlyph kind={d.kind} size={14} className="sl-glyph" />}
       <div className="sl-text">
         <span className="sl-title">{d.title}</span>
         {d.sub && <span className="sl-sub">{d.sub}</span>}

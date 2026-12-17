@@ -5,6 +5,29 @@ import { applySubmission, project, validateScreen, withStepOwner } from './scree
 import type { FieldError, ScreenDefinition, ScreenProjection } from './types.js';
 import { withReferenceOptions, type Option } from '../data/checks.js';
 
+/**
+ * The screen of an Approval step that has no designed screen: a decision and an optional comment.
+ * The decision lands in `<node id>.decision` so that a gateway after the step can route on it.
+ */
+export function approvalScreen(nodeId: string, role: string): ScreenDefinition {
+  const access = { [role]: 'edit' as const };
+  return {
+    key: 'approval',
+    version: 0,
+    nodeId,
+    dataSchema: {
+      type: 'object',
+      properties: { [nodeId]: { type: 'object', properties: { decision: { type: 'string', enum: ['approved', 'rejected'] }, comment: { type: 'string' } } } },
+    },
+    fields: [
+      { path: `${nodeId}.decision`, component: 'core.select', label: { th: 'ผลการพิจารณา', en: 'Decision' }, required: true, access,
+        config: { options: [{ value: 'approved', label: 'อนุมัติ' }, { value: 'rejected', label: 'ไม่อนุมัติ' }] }, layout: { desktop: { span: 12 } } },
+      { path: `${nodeId}.comment`, component: 'core.textarea', label: { th: 'ความเห็น', en: 'Comment' }, access, layout: { desktop: { span: 12 } } },
+    ],
+    actions: [{ id: 'submit', label: { th: 'บันทึกผลการพิจารณา' }, roles: [role] }],
+  };
+}
+
 export function plainScreen(nodeId: string, role: string): ScreenDefinition {
   return {
     key: 'plain',
@@ -83,7 +106,7 @@ export class TaskScreenService {
     if (screen) screen = withStepOwner(screen, role);
     // A task without a bound screen gets a plain "done" screen: no fields, one submit action for the
     // task's team. Lets a designer model approval or hand-off steps before a screen is designed.
-    screen ??= plainScreen(task.nodeId, role);
+    screen ??= task.kind === 'approval' ? approvalScreen(task.nodeId, role) : plainScreen(task.nodeId, role);
     // Dropdowns backed by reference data show, and accept, only the records valid today.
     const datasets = [...new Set(screen.fields.map((f) => f.config?.reference).filter((r): r is string => typeof r === 'string'))];
     if (datasets.length && this.referenceOptions) screen = withReferenceOptions(screen, await this.referenceOptions(datasets));

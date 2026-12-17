@@ -1,4 +1,5 @@
 import type { Db } from '../db/pool.js';
+import type { Tx } from '../db/pool.js';
 import { withTransaction } from '../db/pool.js';
 import { systemClock, type Clock } from '../runtime/clock.js';
 import type { WorkflowGraph } from '../runtime/types.js';
@@ -16,7 +17,7 @@ export interface NotifierOptions {
   leaseMs?: number;
 }
 
-export const NOTIFY_EVENTS = ['task.created', 'task.sla_warning', 'task.sla_breached', 'task.escalated'] as const;
+export const NOTIFY_EVENTS = ['task.created', 'task.sla_warning', 'task.sla_breached', 'task.escalated', 'notification.sent'] as const;
 
 /**
  * Turns task events into e-mails (FR-NOTIF) in two steps, each its own short transaction:
@@ -69,7 +70,11 @@ export class Notifier {
         const taskId: string | undefined = e.data?.taskId;
         let recipients: Row[] = [];
         let team: string | null = null;
-        if (taskId) {
+        if (e.type === 'notification.sent') {
+          // A Notification step: the designer named the team; there is no task to check.
+          team = e.data?.team ?? null;
+          if (team) recipients = (await this.teamMembers(tx, team)).rows;
+        } else if (taskId) {
           const t = await tx.query(
             `SELECT coalesce(r.team_key, t.assignee_team) AS team, t.status, t.due_at
                FROM rt.tasks t LEFT JOIN work.routing r ON r.task_id = t.id WHERE t.id = $1`,
@@ -84,15 +89,7 @@ export class Notifier {
             team = x.rows[0]?.from_team ?? task?.team;
           } else team = task?.team;
           if (task?.status === 'open' && team) {
-            recipients = (
-              await tx.query(
-                `SELECT DISTINCT u.email, coalesce(u.display_name, u.username) AS name
-                   FROM iam.teams tm JOIN iam.team_members m ON m.team_id = tm.id JOIN iam.users u ON u.id = m.user_id
-                  WHERE tm.key = $1 AND u.active AND u.email IS NOT NULL
-                  ORDER BY u.email`,
-                [team],
-              )
-            ).rows;
+            recipients = (await this.teamMembers(tx, team)).rows;
           }
         }
         const msg = this.compose(e, team);
@@ -107,6 +104,16 @@ export class Notifier {
       }
       return events.rowCount ?? 0;
     });
+  }
+
+  private teamMembers(tx: Tx, team: string) {
+    return tx.query(
+      `SELECT DISTINCT u.email, coalesce(u.display_name, u.username) AS name
+         FROM iam.teams tm JOIN iam.team_members m ON m.team_id = tm.id JOIN iam.users u ON u.id = m.user_id
+        WHERE tm.key = $1 AND u.active AND u.email IS NOT NULL
+        ORDER BY u.email`,
+      [team],
+    );
   }
 
   /** Step 2: send due outbox rows. Returns the number of send attempts. */
@@ -155,6 +162,11 @@ export class Notifier {
     const link = `${this.opts.appUrl.replace(/\/$/, '')}/#/inbox`;
     const ref = `Workflow: ${e.definition_key} · Instance: ${e.instance_id} · Task: ${e.data?.taskId ?? '-'}`;
     switch (e.type) {
+      case 'notification.sent':
+        return {
+          subject: e.data?.subject || `[แจ้งเตือน] ${label}`,
+          body: `${e.data?.message || `แจ้งเตือนจากขั้นตอน "${label}"`}\n\nเปิดระบบ: ${link}\n\nWorkflow: ${e.definition_key} · Instance: ${e.instance_id}\n`,
+        };
       case 'task.created':
         return {
           subject: `[งานใหม่] ${label} (ทีม ${team ?? '-'})`,
