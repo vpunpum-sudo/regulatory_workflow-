@@ -32,7 +32,7 @@ table { border-collapse: collapse; width: 100%; background: #fff; } th, td { tex
 .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 14px; }
 .problems { background: #fff5f5; padding: 8px 12px; border-radius: 6px; } .problems li { margin: 4px 0; font-size: 14px; }
 .wf-node { font-size: 13px; } .wf-start, .wf-end { border-radius: 24px !important; background: #eef7ee !important; }
-.wf-exclusive, .wf-parallel, .wf-join { background: #fff8e6 !important; } .wf-service, .wf-timer { background: #eef3ff !important; }
+.wf-exclusive, .wf-parallel, .wf-join { background: #fff8e6 !important; } .wf-service { background: #eef3ff !important; } .wf-timer { background: #fff3d6 !important; } .wf-wait { background: #f0f7dc !important; } .wf-notify { background: #fbe9f1 !important; } .wf-approval { background: #e3f4e3 !important; } .wf-subflow { background: #ecebfb !important; }
 .inbox { display: flex; height: calc(100vh - 53px); }
 .inbox .list { width: 340px; background: #fff; border-right: 1px solid #e2e5e9; overflow: auto; }
 .inbox .list ul { list-style: none; margin: 0; padding: 0; } .inbox .list li { padding: 10px 16px; border-bottom: 1px solid #eef0f3; cursor: pointer; }
@@ -155,7 +155,13 @@ button.link-plain { background: none; border: none; padding: 0; color: inherit; 
 .sl-title { font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .sl-sub { font-size: 11px; color: #3d5a5c; }
 .sl-box { background: #a9d8db; border: 1px solid #7fb9bd; border-radius: 3px; }
-.sl-kind-service, .sl-kind-timer, .sl-kind-wait { background: #dcecf9; border-color: #9bbfdf; }
+.sl-kind-approval { background: #cfeccf; border-color: #86c286; }
+.sl-kind-service { background: #dcecf9; border-color: #9bbfdf; }
+.sl-kind-notify { background: #f8dcea; border-color: #e0a0c0; }
+.sl-kind-timer { background: #fdebc4; border-color: #e3bd63; }
+.sl-kind-wait { background: #e4f0c4; border-color: #aecb63; }
+.sl-kind-subflow { background: #dedcf7; border-color: #a9a3e0; border-width: 2px; }
+.sl-glyph { position: absolute; top: 4px; left: 5px; opacity: .65; }
 .sl-oval { border-radius: 999px; background: #ffb38a; border: 1px solid #ef8a55; font-weight: 600; }
 .sl-kind-end { background: #f6cf4a; border-color: #d9ad1d; }
 .sl-diamond .sl-diamond-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -183,7 +189,14 @@ button.link-plain { background: none; border: none; padding: 0; color: inherit; 
 .wf-palette button:active { cursor: grabbing; }
 .pal-icon { width: 36px; height: 24px; }
 .pal-icon rect, .pal-icon polygon { fill: #a9d8db; stroke: #5f9ea2; stroke-width: 1.2; }
-.pal-icon rect.auto { fill: #dcecf9; stroke: #7fa7cc; }
+.pal-icon-wrap { position: relative; display: inline-block; width: 36px; height: 24px; }
+.pal-icon-wrap .pal-glyph { position: absolute; top: 6px; left: 12px; color: #2b4a4c; }
+.pal-approval rect { fill: #cfeccf; stroke: #6fae6f; }
+.pal-service rect { fill: #dcecf9; stroke: #7fa7cc; }
+.pal-notify rect { fill: #f8dcea; stroke: #cf86ab; }
+.pal-timer rect { fill: #fdebc4; stroke: #d6a63a; }
+.pal-wait rect { fill: #e4f0c4; stroke: #94b44a; }
+.pal-subflow rect { fill: #dedcf7; stroke: #8f88d4; stroke-width: 2; }
 .pal-end rect { fill: #f6cf4a; stroke: #c99a10; }
 .pal-icon polygon { fill: #ffa587; stroke: #d9734f; }
 .pal-parallel polygon, .pal-join polygon { fill: #ffd8a8; stroke: #d09040; }

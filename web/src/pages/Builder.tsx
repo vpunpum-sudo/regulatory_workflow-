@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, ConnectionMode, Controls, MiniMap, NodeChangeset, Position, ReactFlow, addEdge, type Connection, type ReactFlowInstance } from '@xyflow/react';
 import { useT } from '../locale';
 import { api, ApiError } from '../api';
-import { EDGE_MARKER, NODE_TYPES, edgeLabel, fromFlow, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type WorkflowBody } from '../graph';
+import { EDGE_MARKER, PALETTE, edgeLabel, fromFlow, kindOf, newStep, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type StepKind, type WorkflowBody } from '../graph';
 import type { WorkflowEdge, WorkflowNode } from '../../../src/runtime/types';
 import { MappingRules, ProjectionPicker, type DictEntry, type Source } from './MappingEditor';
 import { ScreenDesigner } from './ScreenDesigner';
@@ -27,6 +27,7 @@ const isDecor = (id: string) => id.startsWith('__');
 interface ArtifactRow { kind: string; key: string; name: string; owner_team?: string | null; archived?: boolean; ever_published?: boolean; taskNodes?: string[]; published_version: number | null; latest: { id: string; version: number; status: string } }
 interface Team { key: string; name: string; orgUnit: string }
 interface ScreenOption { key: string; name: string; published: boolean }
+interface WorkflowOption { key: string; name: string; version: number | null }
 
 /** Teams that can be chosen for new work (active only), from the same list the admin manages. */
 function useTeams(): Team[] | null {
@@ -318,6 +319,7 @@ function Editor({ versionId }: { versionId: string }) {
   const [me, setMe] = useState<string>('');
   const [screens, setScreens] = useState<Record<string, string>>({});
   const [screenOptions, setScreenOptions] = useState<ScreenOption[] | null>(null);
+  const [workflowOptions, setWorkflowOptions] = useState<WorkflowOption[] | null>(null);
   const teams = useTeams();
   const [projection, setProjection] = useState<string[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
@@ -332,6 +334,12 @@ function Editor({ versionId }: { versionId: string }) {
     api<{ key: string; name: string; published_version: number | null }[]>('GET', '/api/artifacts?kind=screen')
       .then((list) => setScreenOptions(list.map((x) => ({ key: x.key, name: x.name, published: !!x.published_version }))))
       .catch(() => setScreenOptions([]));
+  }, []);
+
+  useEffect(() => {
+    api<{ key: string; name: string; published_version: number | null }[]>('GET', '/api/artifacts?kind=workflow')
+      .then((list) => setWorkflowOptions(list.map((x) => ({ key: x.key, name: x.name, version: x.published_version }))))
+      .catch(() => setWorkflowOptions([]));
   }, []);
 
   // Undo/redo: whole-draft snapshots, taken a moment after each change so one drag is one step.
@@ -577,12 +585,14 @@ function Editor({ versionId }: { versionId: string }) {
    * Adds a step. From the palette it may land at a point (free view) or in a lane (that team, for a
    * human step), and be joined to the step that was selected.
    */
-  const addNode = (type: WorkflowNode['type'], opts: { at?: { x: number; y: number }; team?: string; after?: string } = {}) => {
-    const id = uniqueId(type, nodes.map((n) => n.id));
-    const node = { id, type, ...(type === 'timer' ? { durationMs: 86_400_000 } : {}), ...(type === 'join' ? { policy: 'all' } : {}), ...(type === 'service' ? { handler: '' } : {}), ...(type === 'wait' ? { event: '', correlate: { var: 'input.ref' } } : {}) } as WorkflowNode;
+  const addNode = (key: StepKind, opts: { at?: { x: number; y: number }; team?: string; after?: string } = {}) => {
+    const item = PALETTE.find((p) => p.key === key)!;
+    const id = uniqueId(key, nodes.map((n) => n.id));
+    const node = newStep(item, id);
     // New steps go on a free row below the existing diagram, left to right, so they never overlap.
-    if (type === 'task' && opts.team) (node as { assignee?: string }).assignee = opts.team;
-    setNodes((ns) => [...ns, { id, position: opts.at ?? nextFreeSpot(ns), data: { node, label: nodeLabel(node) }, className: `wf-node wf-${type}`, sourcePosition: Position.Right, targetPosition: Position.Left }]);
+    if (node.type === 'task' && opts.team) node.assignee = opts.team;
+    if (node.type === 'notify' && opts.team) node.team = opts.team;
+    setNodes((ns) => [...ns, { id, position: opts.at ?? nextFreeSpot(ns), data: { node, label: nodeLabel(node) }, className: `wf-node wf-${key}`, sourcePosition: Position.Right, targetPosition: Position.Left }]);
     const after = opts.after;
     if (after && nodes.some((n) => n.id === after && n.data.node.type !== 'end')) {
       setEdges((es) => [...es, { id: uniqueId('e', es.map((e) => e.id)), source: after, target: id, markerEnd: EDGE_MARKER, data: { edge: { id: '', from: after, to: id } } }]);
@@ -591,8 +601,8 @@ function Editor({ versionId }: { versionId: string }) {
     setDirty(true);
   };
   const onDrop = (e: React.DragEvent) => {
-    const type = e.dataTransfer.getData(DRAG_TYPE) as WorkflowNode['type'];
-    if (!type || !editable || !flow) return;
+    const type = e.dataTransfer.getData(DRAG_TYPE) as StepKind;
+    if (!type || !PALETTE.some((p) => p.key === type) || !editable || !flow) return;
     e.preventDefault();
     const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
     const after = selected?.kind === 'node' ? selected.id : undefined;
@@ -746,7 +756,7 @@ function Editor({ versionId }: { versionId: string }) {
           {selNode && (
             <NodeInspector key={selNode.id} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
               note={notes[selNode.id] ?? ''} onNote={(t) => { setNotes((nt) => ({ ...nt, [selNode.id]: t })); setDirty(true); }}
-              screen={screens[selNode.id] ?? ''} screenOptions={screenOptions} teams={teams} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
+              screen={screens[selNode.id] ?? ''} screenOptions={screenOptions} workflowOptions={workflowOptions} selfKey={v.key} teams={teams} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
           )}
           {selEdge && <EdgeInspector key={selEdge.id} edge={selEdge.data?.edge ?? { id: selEdge.id, from: selEdge.source, to: selEdge.target }} disabled={!editable} onChange={patchEdge} fields={sources as FieldInfo[]} />}
           {!selected && <p className="muted">{tr('เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ', 'Select a node or edge to edit its properties · drag from a handle to draw an edge · press Delete to remove')}</p>}
@@ -770,11 +780,14 @@ const fmtDuration = (ms: number, tr: (th: string, en: string) => string) => {
 /** What a step shows in the swimlane view: its shape, a short title, and a hint for automatic steps. */
 export function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<string, 'yes' | 'no'>, fields: Map<string, FieldInfo>, tr: (th: string, en: string) => string): ShapeData {
   const own = (n as { label?: string }).label;
-  const base = { shape: shapeOf(n.type), kind: n.type };
+  const base = { shape: shapeOf(n.type), kind: kindOf(n) as string };
   switch (n.type) {
     case 'start': return { ...base, title: own ?? tr('เริ่ม', 'Start') };
     case 'end': return { ...base, title: own ?? tr('จบ', 'End'), ...(n.outcome ? { sub: n.outcome } : {}) };
+    case 'task': return { ...base, title: own ?? n.id, ...(n.kind === 'approval' ? { sub: tr('อนุมัติ', 'Approval') } : {}) };
     case 'service': return { ...base, title: own ?? n.id, sub: tr('งานอัตโนมัติ', 'Automatic task') };
+    case 'notify': return { ...base, title: own ?? n.id, sub: tr('แจ้งเตือนทีม', 'Notify team') + (n.team ? ` ${n.team}` : '') };
+    case 'subflow': return { ...base, title: own ?? n.id, sub: tr('Workflow ย่อย', 'Sub-workflow') + (n.workflow ? `: ${n.workflow}` : '') };
     case 'timer': return { ...base, title: own ?? n.id, sub: tr('รอเวลา', 'Wait') + ` ${fmtDuration(n.durationMs, tr)}` };
     case 'wait': return { ...base, title: own ?? n.id, sub: tr('รอเหตุการณ์', 'Wait for event') };
     case 'parallel': return { ...base, title: own ?? tr('แยกทำพร้อมกัน', 'Parallel split') };
@@ -785,7 +798,7 @@ export function shapeData(n: WorkflowNode, edges: WorkflowEdge[], answers: Map<s
       const q = yes?.condition !== undefined ? conditionText(yes.condition, fields, tr) : null;
       return { ...base, title: own ?? (q ? `${q} ?` : tr('ตัดสินใจ', 'Decision')) };
     }
-    default: return { ...base, title: own ?? n.id };
+    default: return { ...base, title: own ?? (n as WorkflowNode).id };
   }
 }
 
@@ -832,10 +845,10 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function NodeInspector({ node, disabled, onChange, onRename, note, onNote, screen, screenOptions, teams, onBindScreen, sources, dictionary }: {
+function NodeInspector({ node, disabled, onChange, onRename, note, onNote, screen, screenOptions, workflowOptions, selfKey, teams, onBindScreen, sources, dictionary }: {
   node: WorkflowNode; disabled: boolean; onChange: (p: Record<string, unknown>) => void; onRename: (id: string) => void;
   note: string; onNote: (text: string) => void;
-  screen: string; screenOptions: ScreenOption[] | null; teams: Team[] | null; onBindScreen: (key: string) => void; sources: Source[]; dictionary: DictEntry[];
+  screen: string; screenOptions: ScreenOption[] | null; workflowOptions: WorkflowOption[] | null; selfKey: string; teams: Team[] | null; onBindScreen: (key: string) => void; sources: Source[]; dictionary: DictEntry[];
 }) {
   const tr = useT();
   const n = node as Record<string, any>;
@@ -851,7 +864,7 @@ function NodeInspector({ node, disabled, onChange, onRename, note, onNote, scree
   return (
     <div>
       <h4>{nodeLabel(node)}</h4>
-      <p className="muted">{tr('ชนิด', 'Type')}: {node.type}</p>
+      <p className="muted">{tr('ชนิด', 'Type')}: {kindOf(node)}</p>
       <Field label={tr('รหัสขั้นตอน (id)', 'Step key (id)')}>
         <input disabled={disabled} value={idDraft} onChange={(e) => setIdDraft(e.target.value)} onBlur={() => onRename(idDraft.trim())}
           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
@@ -863,6 +876,7 @@ function NodeInspector({ node, disabled, onChange, onRename, note, onNote, scree
       {node.type === 'task' && (
         <>
           {text('label', tr('ชื่อขั้นตอน', 'Step name'))}
+          {n.kind === 'approval' && <p className="muted small">{tr('ขั้นตอนอนุมัติ: ผู้รับผิดชอบเลือก “อนุมัติ” หรือ “ไม่อนุมัติ” และใส่ความเห็นได้ ผลเก็บที่ รหัสขั้นตอน.decision ใช้ “ทางเลือก” ต่อท้ายเพื่อแยกทางตามผลนี้ (ไม่ต้องสร้างหน้าจอเองก็ได้)', 'Approval step: the assignee chooses Approve or Reject and may comment. The answer is stored as step-key.decision; put a Decision after it to route on the answer. No screen needs to be designed.')}</p>}
           <Field label={tr('ทีมที่รับผิดชอบ', 'Responsible team')}>
             <TeamSelect label={tr('ทีมที่รับผิดชอบ', 'Responsible team')} empty="— เลือกทีม —" teams={teams} disabled={disabled} value={n.assignee ?? ''} onChange={(v) => onChange({ assignee: v || undefined })} />
           </Field>
@@ -898,7 +912,40 @@ function NodeInspector({ node, disabled, onChange, onRename, note, onNote, scree
         <MappingRules title={tr('ข้อมูลที่ส่งให้ Handler (Input)', 'Data sent to the handler (input)')} input rules={n.input ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
           onChange={(r) => onChange({ input: r })} />
       )}
-      {(node.type === 'task' || node.type === 'service' || node.type === 'wait') && (
+      {node.type === 'notify' && (
+        <>
+          {text('label', tr('ชื่อขั้นตอน', 'Step name'))}
+          <Field label={tr('ส่งอีเมลถึงทีม', 'E-mail the team')}>
+            <TeamSelect label={tr('ส่งอีเมลถึงทีม', 'E-mail the team')} empty={tr('— เลือกทีม —', '— Select a team —')} teams={teams} disabled={disabled} value={n.team ?? ''} onChange={(v) => onChange({ team: v })} />
+          </Field>
+          <NoTeamsHint teams={teams} />
+          {text('subject', tr('หัวข้ออีเมล', 'E-mail subject'))}
+          <Field label={tr('ข้อความ', 'Message')}><textarea rows={3} disabled={disabled} value={n.message ?? ''} onChange={(e) => onChange({ message: e.target.value })} /></Field>
+          <p className="muted small">{tr('ส่งถึงสมาชิกที่ใช้งานอยู่ของทีม แล้ว Workflow เดินต่อทันทีโดยไม่รอการตอบกลับ · ข้อความเป็นข้อความตายตัว ไม่มีข้อมูลของคำขอในอีเมล', 'Sent to the active members of the team; the workflow carries on at once and does not wait for a reply. The text is fixed: no request data goes into the e-mail.')}</p>
+        </>
+      )}
+      {node.type === 'subflow' && (
+        <>
+          {text('label', tr('ชื่อขั้นตอน', 'Step name'))}
+          <Field label={tr('Workflow ที่เรียก', 'Workflow to call')}>
+            <select aria-label={tr('Workflow ที่เรียก', 'Workflow to call')} disabled={disabled || workflowOptions === null} value={n.workflow ?? ''} onChange={(e) => onChange({ workflow: e.target.value })}>
+              <option value="">{workflowOptions === null ? tr('กำลังโหลด…', 'Loading…') : tr('— เลือก Workflow —', '— Select a workflow —')}</option>
+              {n.workflow && !workflowOptions?.some((o) => o.key === n.workflow) && <option value={n.workflow}>{n.workflow} {tr('(ไม่พบ)', '(not found)')}</option>}
+              {workflowOptions?.map((o) => (
+                <option key={o.key} value={o.key} disabled={o.version === null && o.key !== n.workflow}>
+                  {o.name} ({o.key}){o.version === null ? tr(' · ยังไม่อนุมัติ', ' · not approved') : ` · v${o.version}`}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {n.workflow === selfKey && <p className="warn-text small">{tr('Workflow นี้เรียกตัวเอง ระบบจะหยุดเมื่อเรียกซ้อนกันเกิน 8 ชั้น', 'This workflow calls itself. The system stops when calls are nested more than 8 levels deep.')}</p>}
+          {num('version', tr('ใช้ฉบับที่ (เว้นว่าง = ฉบับใช้งานล่าสุด)', 'Use version (empty = latest live version)'))}
+          <MappingRules title={tr('ข้อมูลที่ส่งให้ Workflow ย่อย (Input)', 'Data sent to the sub-workflow (input)')} input rules={n.input ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
+            onChange={(r) => onChange({ input: r })} />
+          <p className="muted small">{tr('Workflow เดินต่อเมื่อ Workflow ย่อยจบ ผลลัพธ์เก็บที่ รหัสขั้นตอน (outcome, data) และใช้ Data Mapping ด้านล่างนำไปใช้ต่อได้ · ถ้า Workflow ย่อยถูกยกเลิก จะเกิดเหตุขัดข้องให้ผู้ดูแลลองใหม่หรือยกเลิก', 'The workflow carries on when the sub-workflow ends. Its result is stored at step-key (outcome, data) and the data mapping below can use it. If the sub-workflow is cancelled, an incident lets an operator retry or cancel.')}</p>
+        </>
+      )}
+      {(node.type === 'task' || node.type === 'service' || node.type === 'wait' || node.type === 'subflow') && (
         <MappingRules title={tr('Data Mapping หลังจบขั้นตอน', 'Data mapping after the step')} rules={n.mapping ?? []} sources={sources} dictionary={dictionary} disabled={disabled}
           onChange={(r) => onChange({ mapping: r })} />
       )}

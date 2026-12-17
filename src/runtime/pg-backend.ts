@@ -54,6 +54,8 @@ interface Lineage {
   forkPath: string[];
   branchPath: string[];
 }
+/** How many workflows may be called inside one another. */
+const MAX_SUBFLOW_DEPTH = 8;
 const ROOT: Lineage = { forkPath: [], branchPath: [] };
 type Token = { id: string; nodeId?: string; status?: string } & Lineage;
 const DEFAULT_MAX_VISITS = 20;
@@ -123,28 +125,40 @@ export class PgExecutionBackend implements ExecutionBackend {
   ): Promise<InstanceView> {
     return withTransaction(this.db, (tx) =>
       onceForKey(tx, opts.idempotencyKey, 'rt.start', { definitionId, input, actor, bk: opts.businessKey }, async () => {
-        const def = await tx.query('SELECT graph, status FROM rt.definitions WHERE id = $1', [definitionId]);
-        if (!def.rowCount) throw new NotFoundError(`definition ${definitionId} not found`);
-        let ins;
-        try {
-          ins = await tx.query(
-            'INSERT INTO rt.instances (definition_id, business_key, data) VALUES ($1, $2, $3) RETURNING id',
-            [definitionId, opts.businessKey ?? null, JSON.stringify({ input })],
-          );
-        } catch (err) {
-          if (pgCode(err) === 'WF002') throw new ConflictError((err as Error).message);
-          throw err;
-        }
-        const instanceId: string = ins.rows[0]!.id;
-        const inst = await this.lock(tx, instanceId);
-        await this.event(tx, instanceId, 'instance.started', null, actor, { definitionId });
-        await this.project(tx, inst);
-        const start = inst.graph.nodes.find((n) => n.type === 'start')!;
-        const token = await this.newToken(tx, instanceId, start.id);
-        await this.leave(tx, inst, token, start, actor);
+        const instanceId = await this.startIn(tx, definitionId, input, actor, { businessKey: opts.businessKey });
         return this.view(tx, instanceId);
       }),
     );
+  }
+
+  /** Creates an instance and moves its first token off the start node, inside the caller's transaction. */
+  private async startIn(
+    tx: Tx,
+    definitionId: string,
+    input: Record<string, unknown>,
+    actor: string,
+    link: { businessKey?: string; parent?: { instanceId: string; tokenId: string } } = {},
+  ): Promise<string> {
+    const def = await tx.query('SELECT graph, status FROM rt.definitions WHERE id = $1', [definitionId]);
+    if (!def.rowCount) throw new NotFoundError(`definition ${definitionId} not found`);
+    let ins;
+    try {
+      ins = await tx.query(
+        'INSERT INTO rt.instances (definition_id, business_key, data, parent_instance_id, parent_token_id) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+        [definitionId, link.businessKey ?? null, JSON.stringify({ input }), link.parent?.instanceId ?? null, link.parent?.tokenId ?? null],
+      );
+    } catch (err) {
+      if (pgCode(err) === 'WF002') throw new ConflictError((err as Error).message);
+      throw err;
+    }
+    const instanceId: string = ins.rows[0]!.id;
+    const inst = await this.lock(tx, instanceId);
+    await this.event(tx, instanceId, 'instance.started', null, actor, { definitionId, ...(link.parent ? { parent: link.parent.instanceId } : {}) });
+    await this.project(tx, inst);
+    const start = inst.graph.nodes.find((n) => n.type === 'start')!;
+    const token = await this.newToken(tx, instanceId, start.id);
+    await this.leave(tx, inst, token, start, actor);
+    return instanceId;
   }
 
   async completeTask(taskId: string, actor: string, output: Record<string, unknown>, opts: CommandOptions = {}) {
@@ -299,9 +313,14 @@ export class PgExecutionBackend implements ExecutionBackend {
   }
 
   async getTask(taskId: string) {
-    const res = await this.db.query('SELECT * FROM rt.tasks WHERE id = $1', [taskId]);
+    const res = await this.db.query(
+      `SELECT t.*, d.graph FROM rt.tasks t JOIN rt.instances i ON i.id = t.instance_id JOIN rt.definitions d ON d.id = i.definition_id WHERE t.id = $1`,
+      [taskId],
+    );
     if (!res.rowCount) throw new NotFoundError(`task ${taskId} not found`);
-    return toTask(res.rows[0]!);
+    const { graph, ...row } = res.rows[0]!;
+    const n = (graph as WorkflowGraph).nodes.find((x) => x.id === row.node_id);
+    return { ...toTask(row), ...(n?.type === 'task' && n.kind ? { kind: n.kind } : {}) };
   }
 
   async listTasks(instanceId: string) {
@@ -422,7 +441,7 @@ export class PgExecutionBackend implements ExecutionBackend {
   async setData(tx: Tx, inst: LockedInstance, nodeId: string, output: Record<string, unknown>, actor = 'system') {
     inst.data = { ...inst.data, [nodeId]: output };
     const n = inst.graph.nodes.find((x) => x.id === nodeId);
-    const rules = n && (n.type === 'task' || n.type === 'service' || n.type === 'wait') ? n.mapping : undefined;
+    const rules = n && (n.type === 'task' || n.type === 'service' || n.type === 'wait' || n.type === 'subflow') ? n.mapping : undefined;
     if (rules?.length) {
       const { data, writes } = applyMapping(rules, inst.data);
       inst.data = data;
@@ -576,6 +595,12 @@ export class PgExecutionBackend implements ExecutionBackend {
         await this.event(tx, inst.id, 'event.waiting', n.id, actor, { event: n.event, key: String(key) });
         return;
       }
+      case 'notify':
+        // The notifier turns this event into e-mails outside the transaction; the flow does not wait.
+        await this.event(tx, inst.id, 'notification.sent', n.id, actor, { team: n.team, ...(n.subject ? { subject: n.subject } : {}), ...(n.message ? { message: n.message } : {}) });
+        return this.leave(tx, inst, token, n, actor);
+      case 'subflow':
+        return this.enterSubflow(tx, inst, token, n, actor);
       case 'exclusive':
       case 'parallel':
         return this.leave(tx, inst, token, n, actor);
@@ -589,6 +614,71 @@ export class PgExecutionBackend implements ExecutionBackend {
         return;
       case 'start':
         throw new ValidationError(`cannot enter start node "${n.id}"`);
+    }
+  }
+
+  /** Starts the called workflow and parks the token until it ends. A call that cannot start suspends the instance with an incident. */
+  private async enterSubflow(tx: Tx, inst: LockedInstance, token: Token, n: Extract<WorkflowNode, { type: 'subflow' }>, actor: string) {
+    const fail = async (message: string) => {
+      await tx.query(`UPDATE rt.tokens SET status = 'cancelled', ended_at = now() WHERE id = $1`, [token.id]);
+      await this.subflowIncident(tx, inst, n, message, { forkPath: token.forkPath, branchPath: token.branchPath }, actor);
+    };
+    const def = await tx.query(
+      `SELECT id, version FROM rt.definitions WHERE key = $1 AND status = 'published' AND ($2::int IS NULL OR version = $2)
+        ORDER BY version DESC LIMIT 1`,
+      [n.workflow, n.version ?? null],
+    );
+    const depth = await tx.query(
+      `WITH RECURSIVE up AS (SELECT parent_instance_id AS id FROM rt.instances WHERE id = $1
+         UNION ALL SELECT i.parent_instance_id FROM rt.instances i JOIN up ON i.id = up.id WHERE up.id IS NOT NULL)
+       SELECT count(id)::int AS n FROM up`,
+      [inst.id],
+    );
+    if (depth.rows[0]!.n >= MAX_SUBFLOW_DEPTH) return fail(`sub-workflow "${n.id}": workflows are called inside each other more than ${MAX_SUBFLOW_DEPTH} levels deep (a workflow that calls itself?)`);
+    if (!def.rowCount) return fail(`sub-workflow "${n.id}": no published workflow "${n.workflow}"${n.version ? ` version ${n.version}` : ''}`);
+    let input: Record<string, unknown> = {};
+    if (n.input) {
+      try {
+        input = buildInput(n.input, inst.data);
+      } catch (err) {
+        return fail(`sub-workflow "${n.id}": ${(err as Error).message}`);
+      }
+    }
+    await tx.query(`UPDATE rt.tokens SET status = 'waiting' WHERE id = $1`, [token.id]);
+    await this.event(tx, inst.id, 'subflow.started', n.id, actor, { workflow: n.workflow, version: def.rows[0]!.version });
+    await this.startIn(tx, def.rows[0]!.id, input, actor, { parent: { instanceId: inst.id, tokenId: token.id } });
+    // A call that ended inside startIn already moved this instance on; carry the caller's copy forward.
+    const now = await this.lock(tx, inst.id);
+    inst.data = now.data;
+    inst.status = now.status;
+  }
+
+  private async subflowIncident(tx: Tx, inst: LockedInstance, n: WorkflowNode, message: string, lineage: Lineage, actor: string) {
+    // Where the token would have gone, so that a person can start the call again (resolveIncident retry).
+    await tx.query('INSERT INTO rt.incidents (instance_id, node_id, message, context) VALUES ($1, $2, $3, $4)', [inst.id, n.id, message, lineage]);
+    await tx.query(`UPDATE rt.instances SET status = 'suspended', row_version = row_version + 1 WHERE id = $1`, [inst.id]);
+    inst.status = 'suspended';
+    await this.event(tx, inst.id, 'subflow.failed', n.id, actor, { message });
+  }
+
+  /** A called instance has ended: let the parent step carry on (or raise an incident when the call did not complete). */
+  private async childEnded(tx: Tx, childId: string, status: 'completed' | 'cancelled' | 'failed', outcome: string | null) {
+    const link = await tx.query('SELECT parent_instance_id, parent_token_id, data FROM rt.instances WHERE id = $1', [childId]);
+    const { parent_instance_id: parentId, parent_token_id: tokenId, data } = link.rows[0] ?? {};
+    if (!parentId) return;
+    const parent = await this.lock(tx, parentId);
+    if (parent.status !== 'running') return; // like a waiting event: a suspended or ended parent does not move
+    const token = await this.token(tx, tokenId);
+    if (token.status !== 'waiting') return;
+    const n = nodeOf(parent.graph, token.nodeId!);
+    if (n.type !== 'subflow') return;
+    if (status === 'completed') {
+      await this.event(tx, parent.id, 'subflow.completed', n.id, 'system', { instanceId: childId, outcome });
+      await this.setData(tx, parent, n.id, { outcome, instanceId: childId, data }, 'system');
+      await this.leave(tx, parent, token, n, 'system');
+    } else {
+      await tx.query(`UPDATE rt.tokens SET status = 'cancelled', ended_at = now() WHERE id = $1`, [token.id]);
+      await this.subflowIncident(tx, parent, n, `sub-workflow "${n.id}" ended as ${status}`, { forkPath: token.forkPath, branchPath: token.branchPath }, 'system');
     }
   }
 
@@ -616,7 +706,7 @@ export class PgExecutionBackend implements ExecutionBackend {
     await this.leave(tx, inst, { id: token.id, forkPath: token.forkPath.slice(0, -1), branchPath: token.branchPath.slice(0, -1) }, n, actor);
   }
 
-  private async finish(tx: Tx, instanceId: string, status: 'completed' | 'cancelled' | 'failed', outcome: string | null) {
+  private async finish(tx: Tx, instanceId: string, status: 'completed' | 'cancelled' | 'failed', outcome: string | null, cascade = false) {
     await tx.query(`UPDATE rt.instances SET status = $2, outcome = $3, ended_at = now(), row_version = row_version + 1 WHERE id = $1`, [
       instanceId,
       status,
@@ -626,6 +716,13 @@ export class PgExecutionBackend implements ExecutionBackend {
     await tx.query(`UPDATE rt.tokens SET status = 'cancelled', ended_at = now() WHERE instance_id = $1 AND status IN ('active', 'waiting')`, [instanceId]);
     await tx.query(`UPDATE rt.tasks SET status = 'cancelled', row_version = row_version + 1 WHERE instance_id = $1 AND status = 'open'`, [instanceId]);
     await tx.query(`UPDATE rt.jobs SET status = 'cancelled' WHERE instance_id = $1 AND status IN ('pending', 'running')`, [instanceId]);
+    // Called workflows end with the step that called them.
+    const children = await tx.query(`SELECT id FROM rt.instances WHERE parent_instance_id = $1 AND status IN ('running', 'suspended') ORDER BY id`, [instanceId]);
+    for (const c of children.rows) {
+      await this.finish(tx, c.id, 'cancelled', null, true);
+      await this.event(tx, c.id, 'instance.cancelled', null, 'system', { reason: 'the calling workflow ended' });
+    }
+    if (!cascade) await this.childEnded(tx, instanceId, status, outcome);
   }
 
   private async transition(instanceId: string, from: string, to: string, type: string, actor: string, data: Record<string, unknown>) {

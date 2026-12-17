@@ -4,7 +4,8 @@ import { PATH, mappingProblems } from '../data/mapping.js';
 import { ValidationError } from '../engine/errors.js';
 import type { Condition, WorkflowEdge, WorkflowGraph, WorkflowNode } from './types.js';
 
-const NODE_TYPES = new Set(['start', 'end', 'task', 'service', 'timer', 'wait', 'exclusive', 'parallel', 'join']);
+const TEAM_KEY = /^[a-z][a-z0-9_]{0,62}$/;
+const NODE_TYPES = new Set(['start', 'end', 'task', 'service', 'timer', 'wait', 'notify', 'subflow', 'exclusive', 'parallel', 'join']);
 
 /**
  * Design-time validation of a graph. A graph that passes can be executed without the engine
@@ -43,7 +44,7 @@ export function validateGraph(graph: WorkflowGraph): void {
       problems.push(`node "${n.id}" has no outgoing edge`);
     }
     if (n.type === 'start' && inc.length) problems.push(`start node "${n.id}" has incoming edges`);
-    if (['start', 'task', 'service', 'timer', 'wait', 'join'].includes(n.type) && out.length > 1) {
+    if (['start', 'task', 'service', 'timer', 'wait', 'notify', 'subflow', 'join'].includes(n.type) && out.length > 1) {
       problems.push(`node "${n.id}" (${n.type}) must have one outgoing edge; use an exclusive or parallel gateway`);
     }
     if (n.type === 'exclusive') {
@@ -84,8 +85,20 @@ export function validateGraph(graph: WorkflowGraph): void {
       if (n.correlate === undefined) problems.push(`wait "${n.id}" needs correlate (the key that matches its event)`);
       else problems.push(...typeOf(n.correlate, null).problems.map((m) => `wait "${n.id}": ${m}`));
     }
+    if (n.type === 'task' && n.kind !== undefined && n.kind !== 'approval') problems.push(`task "${n.id}": kind must be "approval"`);
+    if (n.type === 'notify') {
+      if (typeof n.team !== 'string' || !TEAM_KEY.test(n.team)) problems.push(`notification "${n.id}" needs a team key`);
+      for (const k of ['subject', 'message'] as const) {
+        if (n[k] !== undefined && typeof n[k] !== 'string') problems.push(`notification "${n.id}": ${k} must be text`);
+      }
+    }
+    if (n.type === 'subflow') {
+      if (typeof n.workflow !== 'string' || !TEAM_KEY.test(n.workflow)) problems.push(`sub-workflow "${n.id}" needs the key of the workflow to call`);
+      if (n.version !== undefined && !(Number.isInteger(n.version) && n.version >= 1)) problems.push(`sub-workflow "${n.id}": version must be a positive integer`);
+      if (n.input !== undefined) problems.push(...mappingProblems(`node "${n.id}" input`, n.input, { sources: null, input: true }));
+    }
     if (n.type === 'service' && !n.handler) problems.push(`service "${n.id}" needs a handler`);
-    if ((n.type === 'task' || n.type === 'service' || n.type === 'wait') && n.mapping !== undefined) {
+    if ((n.type === 'task' || n.type === 'service' || n.type === 'wait' || n.type === 'subflow') && n.mapping !== undefined) {
       problems.push(...mappingProblems(`node "${n.id}" mapping`, n.mapping, { sources: null, reserved: ids }));
     }
     if (n.type === 'service' && n.input !== undefined) {
