@@ -1,4 +1,4 @@
-import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react';
+import { BaseEdge, Handle, Position, getSmoothStepPath, type EdgeProps, type EdgeTypes, type NodeProps, type NodeTypes } from '@xyflow/react';
 import { KindGlyph } from '../kind-glyph';
 import type { Shape } from '../swimlane';
 
@@ -81,3 +81,23 @@ function NoteNode({ data }: NodeProps) {
 }
 
 export const SWIMLANE_NODE_TYPES: NodeTypes = { shape: ShapeNode, lane: LaneNode, note: NoteNode, frame: GroupNode };
+
+/**
+ * Step-shaped path like React Flow's "smoothstep", with the two ends shifted along their side (`data.shift`)
+ * so paths sharing a side run side by side instead of on top of each other.
+ */
+function LaneEdge(p: EdgeProps) {
+  const shift = (p.data as { shift?: { s: number; t: number } } | undefined)?.shift ?? { s: 0, t: 0 };
+  const move = (pos: Position, x: number, y: number, d: number) => (pos === Position.Left || pos === Position.Right ? { x, y: y + d } : { x: x + d, y });
+  const a = move(p.sourcePosition, p.sourceX, p.sourceY, shift.s);
+  const b = move(p.targetPosition, p.targetX, p.targetY, shift.t);
+  const [path, labelX, labelY] = getSmoothStepPath({
+    sourceX: a.x, sourceY: a.y, sourcePosition: p.sourcePosition, targetX: b.x, targetY: b.y, targetPosition: p.targetPosition,
+    borderRadius: 8, offset: 24 + Math.abs(shift.s) + Math.abs(shift.t),
+  });
+  return <BaseEdge id={p.id} path={path} labelX={labelX} labelY={labelY} label={p.label} labelStyle={p.labelStyle} labelShowBg={p.labelShowBg}
+    labelBgStyle={p.labelBgStyle} labelBgPadding={p.labelBgPadding} labelBgBorderRadius={p.labelBgBorderRadius}
+    markerEnd={p.markerEnd} markerStart={p.markerStart} style={p.style} interactionWidth={p.interactionWidth} />;
+}
+
+export const SWIMLANE_EDGE_TYPES: EdgeTypes = { lane: LaneEdge };

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_TEAM, laneAt, laneOf, layoutSwimlanes, ranks, sides, yesNo } from '../../web/src/swimlane.js';
+import { NO_TEAM, laneAt, laneOf, layoutSwimlanes, ranks, sides, spreadPaths, yesNo } from '../../web/src/swimlane.js';
 import type { WorkflowGraph } from '../../src/runtime/types.js';
 
 // Hiring-style flow: request (A) -> plan (B) -> approve (C) -> decide -> yes: budget (B) / no: back to plan.
@@ -76,6 +76,35 @@ test('swimlane: arrows go down within a lane, across between lanes, and loops le
   assert.deepEqual(sides(p('decide'), p('notify'), false), { source: 'b', target: 't' });
   assert.deepEqual(sides(p('a_request'), p('b_plan'), false), { source: 'r', target: 't' });
   assert.deepEqual(sides(p('decide'), p('b_plan'), true), { source: 'l', target: 'r' });
+});
+
+test('swimlane: a path never leaves sideways along a row where another step is in the way', () => {
+  const fan: WorkflowGraph = {
+    nodes: [{ id: 'start', type: 'start' }, { id: 'p', type: 'parallel' }, { id: 't1', type: 'task', assignee: 't' }, { id: 't2', type: 'task', assignee: 't' },
+      { id: 't3', type: 'task', assignee: 't' }, { id: 'j', type: 'join', policy: 'all' }, { id: 'end', type: 'end' }],
+    edges: [{ id: 'a', from: 'start', to: 'p' }, { id: 'b', from: 'p', to: 't1' }, { id: 'c', from: 'p', to: 't2' }, { id: 'd', from: 'p', to: 't3' },
+      { id: 'e', from: 't1', to: 'j' }, { id: 'f', from: 't2', to: 'j' }, { id: 'g', from: 't3', to: 'j' }, { id: 'h', from: 'j', to: 'end' }],
+  };
+  const l = layoutSwimlanes(fan.nodes, fan.edges);
+  const all = [...l.nodes.values()];
+  const p = (id: string) => l.nodes.get(id)!;
+  assert.deepEqual(sides(p('t2'), p('j'), false, all), { source: 'b', target: 'r' });
+  assert.deepEqual(sides(p('t3'), p('j'), false, all), { source: 'b', target: 'r' });
+  // The fan-out itself has nothing in the way, so it still leaves by the side.
+  assert.deepEqual(sides(p('p'), p('t3'), false, all), { source: 'r', target: 't' });
+});
+
+test('swimlane: paths sharing a side are spread so they do not draw as one line', () => {
+  const fan: WorkflowGraph = {
+    nodes: [{ id: 'p', type: 'parallel' }, { id: 't1', type: 'task', assignee: 't' }, { id: 't2', type: 'task', assignee: 't' }, { id: 't3', type: 'task', assignee: 't' }],
+    edges: [{ id: 'b', from: 'p', to: 't1' }, { id: 'c', from: 'p', to: 't2' }, { id: 'd', from: 'p', to: 't3' }],
+  };
+  const l = layoutSwimlanes(fan.nodes, fan.edges);
+  const all = [...l.nodes.values()];
+  const routed = fan.edges.map((e) => ({ id: e.id, from: e.from, to: e.to, ...sides(l.nodes.get(e.from)!, l.nodes.get(e.to)!, false, all) }));
+  const s = spreadPaths(routed, l.nodes);
+  assert.equal(s.get('b')!.s, 0, 'the one leaving by the bottom is alone');
+  assert.ok(s.get('d')!.s < s.get('c')!.s, 'the farther target runs higher, so the paths do not cross');
 });
 
 test('swimlane: a decision with one condition and a default reads Yes / No', () => {

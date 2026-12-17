@@ -168,8 +168,23 @@ export function laneAt(lanes: Lane[], x: number): Lane | undefined {
 
 export type Side = 't' | 'r' | 'b' | 'l';
 
-/** The sides a path leaves and enters by, so arrows read top to bottom and across lanes. */
-export function sides(from: Placed, to: Placed, back: boolean): { source: Side; target: Side } {
+/** True when a step other than the two ends sits in the horizontal strip a path would run along. */
+function blocked(from: Placed, to: Placed, others: Iterable<Placed>): boolean {
+  const cy = from.y + from.h / 2;
+  const x0 = Math.min(from.x + from.w / 2, to.x + to.w / 2);
+  const x1 = Math.max(from.x + from.w / 2, to.x + to.w / 2);
+  for (const o of others) {
+    if (o === from || o === to) continue;
+    if (o.x < x1 && o.x + o.w > x0 && o.y < cy + 4 && o.y + o.h > cy - 4) return true;
+  }
+  return false;
+}
+
+/**
+ * The sides a path leaves and enters by, so arrows read top to bottom and across lanes. Pass every placed
+ * step as `all`, so a path never leaves sideways along a row where another step is in the way.
+ */
+export function sides(from: Placed, to: Placed, back: boolean, all: Iterable<Placed> = []): { source: Side; target: Side } {
   const fromCx = from.x + from.w / 2;
   const toCx = to.x + to.w / 2;
   if (back) {
@@ -178,6 +193,9 @@ export function sides(from: Placed, to: Placed, back: boolean): { source: Side; 
   }
   if (from.rank === to.rank) return toCx < fromCx ? { source: 'l', target: 'r' } : { source: 'r', target: 'l' };
   if (Math.abs(fromCx - toCx) < 1) return { source: 'b', target: 't' };
+  // Leaving by the side would run through a step on the same row: go down first, then come in from the
+  // side of the target, which keeps the path clear of the row above it.
+  if (to.rank > from.rank && blocked(from, to, all)) return { source: 'b', target: toCx < fromCx ? 'r' : 'l' };
   return { source: toCx < fromCx ? 'l' : 'r', target: 't' };
 }
 
@@ -208,6 +226,47 @@ export function layeredPositions(nodes: WorkflowNode[], edges: E[]): Record<stri
     const row = used.get(r) ?? 0;
     used.set(r, row + 1);
     out[n.id] = { x: 80 + r * 220, y: 60 + row * 130 };
+  }
+  return out;
+}
+
+/** Gap between paths that would otherwise share one segment. */
+export const LINE_GAP = 9;
+
+/**
+ * Paths that leave or enter one step by the same side would draw on top of each other as a single line.
+ * Each gets a small shift along that side (in pixels), ordered so the paths do not cross each other:
+ * on the way out the farther target runs nearer the step's outer edge, on the way in the farther source runs lower.
+ */
+export function spreadPaths(
+  items: Array<{ id: string; from: string; to: string; source: Side; target: Side }>,
+  nodes: Map<string, Placed>,
+): Map<string, { s: number; t: number }> {
+  const out = new Map(items.map((i) => [i.id, { s: 0, t: 0 }]));
+  const groups = new Map<string, Array<{ id: string; key: number; end: 's' | 't' }>>();
+  const cx = (id: string) => { const p = nodes.get(id); return p ? p.x + p.w / 2 : 0; };
+  const cy = (id: string) => { const p = nodes.get(id); return p ? p.y + p.h / 2 : 0; };
+  for (const i of items) {
+    for (const end of ['s', 't'] as const) {
+      const at = end === 's' ? i.from : i.to;
+      const other = end === 's' ? i.to : i.from;
+      const side = end === 's' ? i.source : i.target;
+      const horizontal = side === 'l' || side === 'r';
+      // Sideways: order by how far the other end is; up and down: by where it is across the page.
+      let key: number;
+      if (horizontal) {
+        const far = Math.abs(cx(other) - cx(at));
+        key = end === 's' ? -far : far;
+        if (cy(other) < cy(at)) key = -key;
+      } else key = cx(other);
+      const g = `${at}\u0000${side}`;
+      groups.set(g, [...(groups.get(g) ?? []), { id: i.id, key, end }]);
+    }
+  }
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.key - b.key || a.id.localeCompare(b.id));
+    list.forEach((m, k) => { out.get(m.id)![m.end] = (k - (list.length - 1) / 2) * LINE_GAP; });
   }
   return out;
 }
