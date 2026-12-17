@@ -19,6 +19,7 @@ import { searchSteps } from '../search';
 import { copySelection, loadClip, pasteClip, saveClip, type Clip } from '../clipboard';
 import { DRAG_TYPE, ShapePalette } from './ShapePalette';
 import { SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
+import { GROUP_COLORS, frameAround, groupSteps, renameMember, type GroupColor, type Groups, type Rect } from '../groups';
 
 type View = 'lanes' | 'free';
 const VIEW_KEY = 'builder.view';
@@ -27,6 +28,7 @@ const SNAP_KEY = 'builder.snap';
 const GRID = 20;
 const LANE_PREFIX = '__lane:';
 const NOTE_PREFIX = '__note:';
+const GROUP_PREFIX = '__group:';
 /** Lanes and notes are drawn on the diagram but are not steps (step ids start with a-z). */
 const isDecor = (id: string) => id.startsWith('__');
 
@@ -309,7 +311,7 @@ function Editor({ versionId }: { versionId: string }) {
   const [v, setV] = useState<Version | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [edges, setEdges] = useState<FlowEdge[]>([]);
-  const [selected, setSelected] = useState<{ kind: 'node' | 'edge'; id: string } | null>(null);
+  const [selected, setSelected] = useState<{ kind: 'node' | 'edge' | 'group'; id: string } | null>(null);
   const [problems, setProblems] = useState<Problem[] | null>(null);
   const [flow, setFlow] = useState<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
@@ -357,6 +359,7 @@ function Editor({ versionId }: { versionId: string }) {
   const history = useRef(new UndoHistory(''));
   const historyReset = useRef(true);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [groups, setGroups] = useState<Groups>({});
   const canvasRef = useRef<HTMLDivElement>(null);
   const savedState = useRef('');
   const [, setHistoryTick] = useState(0);
@@ -375,6 +378,7 @@ function Editor({ versionId }: { versionId: string }) {
       setScreens({ ...((ver.body as WorkflowBody).screens ?? {}) });
       setProjection([...((ver.body as WorkflowBody).graph.projection ?? [])]);
       setNotes({ ...((ver.body as WorkflowBody).notes ?? {}) });
+      setGroups(structuredClone((ver.body as WorkflowBody).groups ?? {}));
       loadSources();
     }
     setDirty(false);
@@ -384,7 +388,7 @@ function Editor({ versionId }: { versionId: string }) {
   useEffect(() => { load().catch((e) => setMsg({ text: e.message, error: true })); }, [load]);
 
   const editable = v?.status === 'draft' && v.lock?.username === me;
-  const body = useMemo(() => fromFlow(nodes, edges, screens, projection, notes), [nodes, edges, screens, projection, notes]);
+  const body = useMemo(() => fromFlow(nodes, edges, screens, projection, notes, groups), [nodes, edges, screens, projection, notes, groups]);
 
   const run = async (label: string, fn: () => Promise<unknown>): Promise<boolean> => {
     try {
@@ -418,6 +422,7 @@ function Editor({ versionId }: { versionId: string }) {
     setScreens({ ...(b.screens ?? {}) });
     setProjection([...(b.graph.projection ?? [])]);
     setNotes({ ...(b.notes ?? {}) });
+    setGroups(structuredClone(b.groups ?? {}));
     setSelected((sel) => (sel && (sel.kind === 'node' ? f.nodes : f.edges).some((x) => x.id === sel.id) ? sel : null));
     setDirty(state !== savedState.current);
     setHistoryTick((t) => t + 1);
@@ -443,6 +448,7 @@ function Editor({ versionId }: { versionId: string }) {
         else if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); k.redo(); }
         else if (key === 'a') { e.preventDefault(); k.selectAll(); }
         else if (key === 'd') { e.preventDefault(); k.duplicate(); }
+        else if (key === 'g' && k.hasSelection) { e.preventDefault(); k.group(); }
         // Copy and cut leave the browser's own behaviour alone when no step is selected.
         else if ((key === 'c' || key === 'x') && k.hasSelection) { e.preventDefault(); if (key === 'c') k.copy(); else k.cut(); }
         else if (key === 'v' && k.hasClip) { e.preventDefault(); k.paste(); }
@@ -523,8 +529,24 @@ function Editor({ versionId }: { versionId: string }) {
     draggable: false, deletable: false, connectable: false, focusable: false, className: 'sl-note-wrap',
   }) as unknown as FlowNode;
   const laneNodes = useMemo((): FlowNode[] => {
+    const rectOf = (id: string): Rect | null => {
+      if (view === 'lanes') {
+        const p = lanes.nodes.get(id);
+        const at = dragPos?.id === id ? dragPos : p;
+        return p && at ? { x: at.x, y: at.y, w: p.w, h: p.h } : null;
+      }
+      const n = nodes.find((x) => x.id === id);
+      return n ? { x: n.position.x, y: n.position.y, w: n.measured?.width ?? n.width ?? 160, h: n.measured?.height ?? n.height ?? 50 } : null;
+    };
+    const frames = Object.entries(groups).flatMap(([gid, g]) => {
+      const f = frameAround(g.nodes.map(rectOf).filter((r): r is Rect => !!r));
+      if (!f) return [];
+      return [{ id: `${GROUP_PREFIX}${gid}`, type: 'frame', position: { x: f.x, y: f.y }, width: f.w, height: f.h,
+        data: { name: g.name, color: g.color ?? 'blue', selected: selected?.kind === 'group' && selected.id === gid },
+        draggable: false, selectable: false, deletable: false, connectable: false, focusable: false, zIndex: -1, className: 'wf-group-wrap' } as unknown as FlowNode];
+    });
     // Notes are drawn in the lanes view, where each lane keeps a column for them.
-    if (view !== 'lanes') return shownNodes;
+    if (view !== 'lanes') return [...frames, ...shownNodes];
     const bg = lanes.lanes.map((l) => ({
       id: `${LANE_PREFIX}${l.key}`, type: 'lane', position: { x: l.x, y: 0 }, width: l.width, height: lanes.height,
       data: { name: teamName(l.key), empty: l.key === NO_TEAM }, draggable: false, selectable: false, deletable: false,
@@ -539,8 +561,8 @@ function Editor({ versionId }: { versionId: string }) {
         data: shapeData(n.data.node, body.graph.edges, answers, fields, tr) as unknown as FlowNode['data'] };
     });
     const extra = [...lanes.notes].map(([id, p]) => noteNode(id, p.x, p.y));
-    return [...bg, ...shapes, ...extra];
-  }, [view, shownNodes, lanes, dragPos, teams, answers, fields, noteKey, tr('th', 'en')]);
+    return [...bg, ...frames, ...shapes, ...extra];
+  }, [view, shownNodes, nodes, groups, selected, lanes, dragPos, teams, answers, fields, noteKey, tr('th', 'en')]);
   const laneEdges = useMemo((): FlowEdge[] => {
     if (view !== 'lanes') return shownEdges;
     return shownEdges.map((e) => {
@@ -712,7 +734,30 @@ function Editor({ versionId }: { versionId: string }) {
     setHitIdx(i);
     goTo(hits[i]!);
   };
-  keys.current = { undo, redo, editable: !!editable, copy, cut, paste, duplicate, selectAll, selectNone, nudge,
+  /** Puts the selected steps in a new group (leaving any group they were in) and opens it to be named. */
+  const groupChosen = () => {
+    const ids = chosen.map((n) => n.id);
+    if (!ids.length) return;
+    const key = uniqueId('grp', Object.keys(groups));
+    setGroups((g) => groupSteps(g, ids, `${tr('กลุ่ม', 'Group')} ${Object.keys(g).length + 1}`, key));
+    setSelected({ kind: 'group', id: key });
+    setDirty(true);
+  };
+  const patchGroup = (gid: string, patch: Partial<{ name: string; color: GroupColor }>) => {
+    setGroups((g) => (g[gid] ? { ...g, [gid]: { ...g[gid]!, ...patch } } : g));
+    setDirty(true);
+  };
+  const ungroup = (gid: string) => {
+    setGroups((g) => Object.fromEntries(Object.entries(g).filter(([k]) => k !== gid)));
+    setSelected(null);
+    setDirty(true);
+  };
+  const selectMembers = (gid: string) => {
+    const ids = new Set(groups[gid]?.nodes ?? []);
+    setNodes((ns) => ns.map((n) => (n.selected !== ids.has(n.id) ? { ...n, selected: ids.has(n.id) } : n)));
+    setSelected(null);
+  };
+  keys.current = { undo, redo, editable: !!editable, group: groupChosen, copy, cut, paste, duplicate, selectAll, selectNone, nudge,
     focusSearch: () => { searchBox.current?.focus(); searchBox.current?.select(); },
     hasSelection: chosen.length > 0, hasClip: !!clip.current || !!loadClip(), canNudge: view === 'free' };
 
@@ -757,6 +802,7 @@ function Editor({ versionId }: { versionId: string }) {
       const { [from]: key, ...rest } = sc;
       return { ...rest, [to]: key! };
     });
+    setGroups((g) => renameMember(g, from, to));
     setNotes((nt) => {
       if (!(from in nt)) return nt;
       const { [from]: text, ...rest } = nt;
@@ -830,7 +876,8 @@ function Editor({ versionId }: { versionId: string }) {
             onEdgesChange={(c) => { setEdges((es) => c.applyTo(es) as FlowEdge[]); if (editable && changesContent(c.toArray())) setDirty(true); }}
             onConnect={editable ? onConnect : undefined}
             onNodeClick={(_, n) => {
-              if (n.id.startsWith(NOTE_PREFIX)) setSelected({ kind: 'node', id: n.id.slice(NOTE_PREFIX.length) });
+              if (n.id.startsWith(GROUP_PREFIX)) setSelected({ kind: 'group', id: n.id.slice(GROUP_PREFIX.length) });
+              else if (n.id.startsWith(NOTE_PREFIX)) setSelected({ kind: 'node', id: n.id.slice(NOTE_PREFIX.length) });
               else if (!isDecor(n.id)) setSelected({ kind: 'node', id: n.id });
             }}
             onEdgeClick={(_, e) => setSelected({ kind: 'edge', id: e.id })}
@@ -874,18 +921,22 @@ function Editor({ versionId }: { versionId: string }) {
         <ProblemList problems={problems} onFocus={focusProblem} />
         </div>
         <aside className="inspector">
-          {chosen.length > 1 && (
-            <MultiPanel count={chosen.length} disabled={!editable} free={view === 'free'} onCopy={copy} onDuplicate={duplicate} onDelete={removeChosen} onAlign={alignChosen} onDistribute={distributeChosen} />
+          {chosen.length > 1 && selected?.kind !== 'group' && (
+            <MultiPanel count={chosen.length} disabled={!editable} free={view === 'free'} onCopy={copy} onDuplicate={duplicate} onDelete={removeChosen} onAlign={alignChosen} onDistribute={distributeChosen} onGroup={groupChosen} />
           )}
           {chosen.length <= 1 && selNode && (
             <NodeInspector key={selNode.id} onDuplicate={duplicate} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
               note={notes[selNode.id] ?? ''} onNote={(t) => { setNotes((nt) => ({ ...nt, [selNode.id]: t })); setDirty(true); }}
               screen={screens[selNode.id] ?? ''} screenOptions={screenOptions} workflowOptions={workflowOptions} selfKey={v.key} teams={teams} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
           )}
+          {selected?.kind === 'group' && groups[selected.id] && (
+            <GroupInspector key={selected.id} group={groups[selected.id]!} disabled={!editable} onChange={(p) => patchGroup(selected.id, p)}
+              onSelect={() => selectMembers(selected.id)} onUngroup={() => ungroup(selected.id)} />
+          )}
           {chosen.length <= 1 && selEdge && <EdgeInspector key={selEdge.id} edge={selEdge.data?.edge ?? { id: selEdge.id, from: selEdge.source, to: selEdge.target }} disabled={!editable} onChange={patchEdge} fields={sources as FieldInfo[]} />}
           {!selected && chosen.length === 0 && clip.current && editable && <p><button onClick={paste}>{tr(`วาง ${clip.current.nodes.length} ขั้นตอนที่คัดลอกไว้`, `Paste ${clip.current.nodes.length} copied step(s)`)}</button></p>}
           {!selected && chosen.length === 0 && <p className="muted">{tr('เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ', 'Select a node or edge to edit its properties · drag from a handle to draw an edge · press Delete to remove')}</p>}
-          {!selected && chosen.length === 0 && editable && <p className="muted small">{tr('เลือกหลายขั้นตอน: กด Shift หรือ Ctrl ค้างแล้วคลิก หรือกด Shift ค้างแล้วลากเป็นกรอบ · Ctrl+A เลือกทั้งหมด · Ctrl+C / X / V คัดลอก ตัด วาง · Ctrl+D ทำซ้ำ · ลูกศรเลื่อนขั้นตอน (แบบอิสระ, Shift = เร็วขึ้น) · Esc ยกเลิกการเลือก', 'Select several steps: hold Shift or Ctrl and click, or hold Shift and drag a box · Ctrl+A select all · Ctrl+C / X / V copy, cut, paste · Ctrl+D duplicate · arrow keys move steps (independent layout; Shift = faster) · Esc clears the selection')}</p>}
+          {!selected && chosen.length === 0 && editable && <p className="muted small">{tr('เลือกหลายขั้นตอน: กด Shift หรือ Ctrl ค้างแล้วคลิก หรือกด Shift ค้างแล้วลากเป็นกรอบ · Ctrl+A เลือกทั้งหมด · Ctrl+C / X / V คัดลอก ตัด วาง · Ctrl+D ทำซ้ำ · Ctrl+G จัดกลุ่ม · ลูกศรเลื่อนขั้นตอน (แบบอิสระ, Shift = เร็วขึ้น) · Esc ยกเลิกการเลือก', 'Select several steps: hold Shift or Ctrl and click, or hold Shift and drag a box · Ctrl+A select all · Ctrl+C / X / V copy, cut, paste · Ctrl+D duplicate · Ctrl+G group · arrow keys move steps (independent layout; Shift = faster) · Esc clears the selection')}</p>}
           {!selected && view === 'lanes' && <p className="muted">{tr('แบบช่องทีม: แต่ละช่องคือทีมที่รับผิดชอบ ระบบจัดวางให้อัตโนมัติ · ลาก "งานของคน" ไปช่องอื่นเพื่อเปลี่ยนทีม · เปลี่ยนทีมที่ยังไม่มีช่องได้จากช่อง "ทีม" เมื่อเลือกขั้นตอน', 'Team-lane layout: each lane is a responsible team and the system arranges the steps automatically · drag a human task to another lane to change its team · to use a team with no lane, set the “Team” field when a step is selected')}</p>}
           {!selected && <ProjectionPicker projection={projection} sources={sources} disabled={!editable} onChange={(p) => { setProjection(p); setDirty(true); }} />}
         </aside>
@@ -1099,15 +1150,41 @@ function NodeInspector({ onDuplicate, node, disabled, onChange, onRename, note, 
   );
 }
 
+const GROUP_COLOR_NAMES: Record<GroupColor, [string, string]> = { blue: ['ฟ้า', 'Blue'], green: ['เขียว', 'Green'], amber: ['เหลือง', 'Amber'], rose: ['ชมพู', 'Pink'], gray: ['เทา', 'Grey'] };
+
+/** A group's name and colour, and the way to select its steps or take the frame away. */
+function GroupInspector({ group, disabled, onChange, onSelect, onUngroup }: {
+  group: Groups[string]; disabled: boolean; onChange: (p: Partial<{ name: string; color: GroupColor }>) => void; onSelect: () => void; onUngroup: () => void;
+}) {
+  const tr = useT();
+  return (
+    <div>
+      <h4>{tr('กลุ่ม', 'Group')}: {group.name}</h4>
+      <Field label={tr('ชื่อกลุ่ม', 'Group name')}><input disabled={disabled} value={group.name} onChange={(e) => onChange({ name: e.target.value })} /></Field>
+      <Field label={tr('สี', 'Colour')}>
+        <select disabled={disabled} value={group.color ?? 'blue'} onChange={(e) => onChange({ color: e.target.value as GroupColor })}>
+          {GROUP_COLORS.map((c) => <option key={c} value={c}>{tr(...GROUP_COLOR_NAMES[c])}</option>)}
+        </select>
+      </Field>
+      <p className="muted small">{tr(`มี ${group.nodes.length} ขั้นตอน`, `${group.nodes.length} step(s)`)}</p>
+      <div className="row">
+        <button onClick={onSelect}>{tr('เลือกขั้นตอนในกลุ่ม', 'Select its steps')}</button>
+        <button disabled={disabled} onClick={onUngroup}>{tr('เลิกจัดกลุ่ม', 'Ungroup')}</button>
+      </div>
+      <p className="muted small">{tr('กลุ่มเป็นเพียงกรอบบนแผนภาพ ไม่มีผลกับการทำงานของ Workflow · เลือกขั้นตอนในกลุ่มแล้วลากเพื่อย้ายทั้งกลุ่ม (แบบอิสระ)', 'A group is only a frame on the diagram and does not affect how the workflow runs · select its steps and drag to move the whole group (independent layout)')}</p>
+    </div>
+  );
+}
+
 /** Shown instead of the step inspector while several steps are selected. */
 const ALIGN: Array<[AlignMode, string, string, string]> = [
   ['left', '⇤', 'ชิดซ้าย', 'Align left'], ['center', '↔', 'กึ่งกลางแนวตั้ง', 'Align centres'], ['right', '⇥', 'ชิดขวา', 'Align right'],
   ['top', '⤒', 'ชิดบน', 'Align top'], ['middle', '↕', 'กึ่งกลางแนวนอน', 'Align middles'], ['bottom', '⤓', 'ชิดล่าง', 'Align bottom'],
 ];
 
-function MultiPanel({ count, disabled, free, onCopy, onDuplicate, onDelete, onAlign, onDistribute }: {
+function MultiPanel({ count, disabled, free, onCopy, onDuplicate, onDelete, onAlign, onDistribute, onGroup }: {
   count: number; disabled: boolean; free: boolean; onCopy: () => void; onDuplicate: () => void; onDelete: () => void;
-  onAlign: (m: AlignMode) => void; onDistribute: (a: Axis) => void;
+  onAlign: (m: AlignMode) => void; onDistribute: (a: Axis) => void; onGroup: () => void;
 }) {
   const tr = useT();
   return (
@@ -1117,6 +1194,7 @@ function MultiPanel({ count, disabled, free, onCopy, onDuplicate, onDelete, onAl
         <button disabled={disabled} onClick={onCopy} title="Ctrl+C">{tr('คัดลอก', 'Copy')}</button>
         <button disabled={disabled} onClick={onDuplicate} title="Ctrl+D">{tr('ทำซ้ำ', 'Duplicate')}</button>
         <button disabled={disabled} onClick={onDelete} title="Delete">{tr('ลบ', 'Delete')}</button>
+        <button disabled={disabled} onClick={onGroup} title="Ctrl+G">{tr('จัดกลุ่ม', 'Group')}</button>
       </div>
       {free ? (
         <>

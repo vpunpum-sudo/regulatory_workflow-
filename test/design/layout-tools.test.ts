@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { align, distribute, type Box } from '../../web/src/align.js';
 import { searchSteps } from '../../web/src/search.js';
+import { frameAround, groupSteps, pruneGroups, renameMember } from '../../web/src/groups.js';
 
 const boxes: Box[] = [
   { id: 'a', x: 0, y: 0, w: 100, h: 40 },
@@ -40,4 +41,23 @@ test('search finds steps by id, name, team, handler or note, all words together'
   assert.deepEqual(searchSteps(nodes, {}, 'crm'), ['push']);
   assert.deepEqual(searchSteps(nodes, { start: 'ยื่นคำขอ' }, 'คำขอ'), ['start']);
   assert.deepEqual(searchSteps(nodes, {}, '  '), []);
+});
+
+
+test('groups: a step is in one group at a time, empty groups go, renames follow', () => {
+  let g = groupSteps({}, ['a', 'b', 'c'], 'Intake', 'grp_1');
+  g = groupSteps(g, ['c', 'd'], 'Review', 'grp_2');
+  assert.deepEqual(g.grp_1!.nodes, ['a', 'b']);
+  assert.deepEqual(g.grp_2!.nodes, ['c', 'd']);
+  assert.notEqual(g.grp_1!.color, g.grp_2!.color);
+  assert.deepEqual(Object.keys(groupSteps(g, ['a', 'b'], 'All', 'grp_3')), ['grp_2', 'grp_3'], 'grp_1 lost all its steps');
+  assert.deepEqual(pruneGroups(g, new Set(['a', 'c'])), { grp_1: { ...g.grp_1, nodes: ['a'] }, grp_2: { ...g.grp_2, nodes: ['c'] } });
+  assert.deepEqual(pruneGroups(g, new Set(['zzz'])), {});
+  assert.deepEqual(renameMember(g, 'c', 'c2').grp_2!.nodes, ['c2', 'd']);
+  assert.deepEqual(pruneGroups(undefined, new Set()), {});
+});
+
+test('a group frame surrounds its steps with room for the name', () => {
+  assert.equal(frameAround([]), null);
+  assert.deepEqual(frameAround([{ x: 100, y: 100, w: 50, h: 20 }, { x: 300, y: 200, w: 40, h: 40 }]), { x: 76, y: 46, w: 288, h: 218 });
 });
