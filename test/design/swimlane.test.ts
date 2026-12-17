@@ -78,6 +78,22 @@ test('swimlane: arrows go down within a lane, across between lanes, and loops le
   assert.deepEqual(sides(p('decide'), p('b_plan'), true), { source: 'l', target: 'r' });
 });
 
+test('swimlane: a path never leaves sideways along a row where another step is in the way', () => {
+  const fan: WorkflowGraph = {
+    nodes: [{ id: 'start', type: 'start' }, { id: 'p', type: 'parallel' }, { id: 't1', type: 'task', assignee: 't' }, { id: 't2', type: 'task', assignee: 't' },
+      { id: 't3', type: 'task', assignee: 't' }, { id: 'j', type: 'join' }, { id: 'end', type: 'end' }],
+    edges: [{ id: 'a', from: 'start', to: 'p' }, { id: 'b', from: 'p', to: 't1' }, { id: 'c', from: 'p', to: 't2' }, { id: 'd', from: 'p', to: 't3' },
+      { id: 'e', from: 't1', to: 'j' }, { id: 'f', from: 't2', to: 'j' }, { id: 'g', from: 't3', to: 'j' }, { id: 'h', from: 'j', to: 'end' }],
+  };
+  const l = layoutSwimlanes(fan.nodes, fan.edges);
+  const all = [...l.nodes.values()];
+  const p = (id: string) => l.nodes.get(id)!;
+  assert.deepEqual(sides(p('t2'), p('j'), false, all), { source: 'b', target: 'r' });
+  assert.deepEqual(sides(p('t3'), p('j'), false, all), { source: 'b', target: 'r' });
+  // The fan-out itself has nothing in the way, so it still leaves by the side.
+  assert.deepEqual(sides(p('p'), p('t3'), false, all), { source: 'r', target: 't' });
+});
+
 test('swimlane: a decision with one condition and a default reads Yes / No', () => {
   const yn = yesNo(graph.edges, new Set(['decide']));
   assert.equal(yn.get('e5'), 'yes');

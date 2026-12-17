@@ -58,7 +58,7 @@ export function FlowProgress({ flow, counts, times, height = 420, onStep, picked
     const a = layout.nodes.get(e.from);
     const b = layout.nodes.get(e.to);
     if (!a || !b) return null;
-    const s = sides(a, b, layout.back.has(e.id));
+    const s = sides(a, b, layout.back.has(e.id), layout.nodes.values());
     const yn = answers.get(e.id);
     const cls = [yn ? `sl-${yn}` : '', e.return ? 'sl-return' : '', taken.has(e.id) ? 'sl-taken' : ''].filter(Boolean).join(' ');
     return { id: e.id, source: e.from, target: e.to, type: 'smoothstep', sourceHandle: s.source, targetHandle: s.target,

@@ -168,8 +168,23 @@ export function laneAt(lanes: Lane[], x: number): Lane | undefined {
 
 export type Side = 't' | 'r' | 'b' | 'l';
 
-/** The sides a path leaves and enters by, so arrows read top to bottom and across lanes. */
-export function sides(from: Placed, to: Placed, back: boolean): { source: Side; target: Side } {
+/** True when a step other than the two ends sits in the horizontal strip a path would run along. */
+function blocked(from: Placed, to: Placed, others: Iterable<Placed>): boolean {
+  const cy = from.y + from.h / 2;
+  const x0 = Math.min(from.x + from.w / 2, to.x + to.w / 2);
+  const x1 = Math.max(from.x + from.w / 2, to.x + to.w / 2);
+  for (const o of others) {
+    if (o === from || o === to) continue;
+    if (o.x < x1 && o.x + o.w > x0 && o.y < cy + 4 && o.y + o.h > cy - 4) return true;
+  }
+  return false;
+}
+
+/**
+ * The sides a path leaves and enters by, so arrows read top to bottom and across lanes. Pass every placed
+ * step as `all`, so a path never leaves sideways along a row where another step is in the way.
+ */
+export function sides(from: Placed, to: Placed, back: boolean, all: Iterable<Placed> = []): { source: Side; target: Side } {
   const fromCx = from.x + from.w / 2;
   const toCx = to.x + to.w / 2;
   if (back) {
@@ -178,6 +193,9 @@ export function sides(from: Placed, to: Placed, back: boolean): { source: Side; 
   }
   if (from.rank === to.rank) return toCx < fromCx ? { source: 'l', target: 'r' } : { source: 'r', target: 'l' };
   if (Math.abs(fromCx - toCx) < 1) return { source: 'b', target: 't' };
+  // Leaving by the side would run through a step on the same row: go down first, then come in from the
+  // side of the target, which keeps the path clear of the row above it.
+  if (to.rank > from.rank && blocked(from, to, all)) return { source: 'b', target: toCx < fromCx ? 'r' : 'l' };
   return { source: toCx < fromCx ? 'l' : 'r', target: 't' };
 }
 

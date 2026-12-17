@@ -569,7 +569,7 @@ function Editor({ versionId }: { versionId: string }) {
       const a = lanes.nodes.get(e.source);
       const b = lanes.nodes.get(e.target);
       if (!a || !b) return e;
-      const s = sides(a, b, lanes.back.has(e.id));
+      const s = sides(a, b, lanes.back.has(e.id), lanes.nodes.values());
       const yn = answers.get(e.id);
       const ret = e.data?.edge.return;
       const cls = [e.className, yn ? `sl-${yn}` : '', ret ? 'sl-return' : ''].filter(Boolean).join(' ');
