@@ -183,8 +183,9 @@ button.link-plain { background: none; border: none; padding: 0; color: inherit; 
 
 /* Shape palette on the left of the workflow diagram. */
 .wf-palette { width: 132px; flex: none; padding: 10px 8px; background: #fff; border-right: 1px solid #e2e5e9; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.react-flow__node.wf-node.selected { box-shadow: 0 0 0 2px #1f5fbf; }
 .wf-palette-title { font-weight: 600; font-size: 13px; color: #3d4650; padding: 0 2px 2px; }
-.wf-palette button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; font-size: 12px; cursor: grab; text-align: center; }
+.wf-palette button { flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; font-size: 12px; cursor: grab; text-align: center; }
 .wf-palette button:hover { border-color: #2f6f73; background: #f2f9f9; }
 .wf-palette button:active { cursor: grabbing; }
 .pal-icon { width: 36px; height: 24px; }

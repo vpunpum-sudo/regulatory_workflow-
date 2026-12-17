@@ -14,6 +14,7 @@ import { conditionText, type FieldInfo } from '../conditions';
 import { NOTE, NO_TEAM, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, yesNo } from '../swimlane';
 import { UndoHistory } from '../history';
 import { diagramPicture, printPicture } from '../diagram-export';
+import { copySelection, loadClip, pasteClip, saveClip, type Clip } from '../clipboard';
 import { DRAG_TYPE, ShapePalette } from './ShapePalette';
 import { SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
 
@@ -417,16 +418,27 @@ function Editor({ versionId }: { versionId: string }) {
     restore(history.current.undo());
   };
   const redo = () => restore(history.current.redo());
-  const keys = useRef({ undo, redo, editable: false });
-  keys.current = { undo, redo, editable: !!editable };
+  const keys = useRef<Record<string, any>>({ editable: false });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!keys.current.editable || !(e.ctrlKey || e.metaKey)) return;
+      const k = keys.current;
+      if (!k.editable) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.closest('input, textarea, select, [contenteditable="true"]'))) return;
-      const k = e.key.toLowerCase();
-      if (k === 'z' && !e.shiftKey) { e.preventDefault(); keys.current.undo(); }
-      else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); keys.current.redo(); }
+      const key = e.key.toLowerCase();
+      if (e.ctrlKey || e.metaKey) {
+        if (key === 'z' && !e.shiftKey) { e.preventDefault(); k.undo(); }
+        else if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); k.redo(); }
+        else if (key === 'a') { e.preventDefault(); k.selectAll(); }
+        else if (key === 'd') { e.preventDefault(); k.duplicate(); }
+        // Copy and cut leave the browser's own behaviour alone when no step is selected.
+        else if ((key === 'c' || key === 'x') && k.hasSelection) { e.preventDefault(); if (key === 'c') k.copy(); else k.cut(); }
+        else if (key === 'v' && k.hasClip) { e.preventDefault(); k.paste(); }
+      } else if (e.key.startsWith('Arrow') && k.hasSelection && k.canNudge) {
+        e.preventDefault();
+        const d = e.shiftKey ? 50 : 10;
+        k.nudge(e.key === 'ArrowLeft' ? -d : e.key === 'ArrowRight' ? d : 0, e.key === 'ArrowUp' ? -d : e.key === 'ArrowDown' ? d : 0);
+      } else if (e.key === 'Escape' && k.hasSelection) k.selectNone();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -620,6 +632,52 @@ function Editor({ versionId }: { versionId: string }) {
     setDirty(true);
     requestAnimationFrame(() => requestAnimationFrame(() => { flow?.fitView({ duration: 300, padding: 0.06 }); }));
   };
+  // ---- Selecting, copying and moving several steps at once.
+  const chosen = useMemo(() => nodes.filter((n) => n.selected && !isDecor(n.id)), [nodes]);
+  const clip = useRef<Clip | null>(loadClip());
+  const pastes = useRef(0);
+  const [, setClipTick] = useState(0);
+  const copy = (): boolean => {
+    const c = copySelection(nodes, edges, new Set(chosen.map((n) => n.id)), notes, screens);
+    if (!c.nodes.length) { setMsg({ text: tr('คัดลอกขั้นตอน "เริ่ม" ไม่ได้ เพราะแต่ละ Workflow มีจุดเริ่มได้จุดเดียว', 'The “Start” step cannot be copied: a workflow has only one start'), error: true }); return false; }
+    clip.current = c; pastes.current = 0; saveClip(c); setClipTick((t) => t + 1);
+    setMsg({ text: tr(`คัดลอก ${c.nodes.length} ขั้นตอนแล้ว วางได้ด้วย Ctrl+V`, `Copied ${c.nodes.length} step(s); paste with Ctrl+V`) });
+    return true;
+  };
+  /** Adds the clip's steps (new ids, shifted so they do not sit on the originals) and selects them. */
+  const place = (c: Clip, shift: number) => {
+    const p = pasteClip(c, nodes.map((n) => n.id), edges.map((e) => e.id), { x: shift, y: shift });
+    if (!p.nodes.length) return;
+    setNodes((ns) => [...ns.map((n) => (n.selected ? { ...n, selected: false } : n)), ...p.nodes]);
+    setEdges((es) => [...es.map((e) => (e.selected ? { ...e, selected: false } : e)), ...p.edges]);
+    setNotes((nt) => ({ ...nt, ...p.notes }));
+    setScreens((sc) => ({ ...sc, ...p.screens }));
+    setSelected(p.nodes.length === 1 ? { kind: 'node', id: p.nodes[0]!.id } : null);
+    setDirty(true);
+    setMsg({ text: tr(`วาง ${p.nodes.length} ขั้นตอนแล้ว (ยังไม่บันทึก)`, `Pasted ${p.nodes.length} step(s) (not saved yet)`) });
+  };
+  const paste = () => { const c = clip.current ?? loadClip(); if (c) place(c, 40 * ++pastes.current); };
+  /** A copy of the selection, one step to the side, without touching what was copied before. */
+  const duplicate = () => {
+    const c = copySelection(nodes, edges, new Set(chosen.map((n) => n.id)), notes, screens);
+    if (c.nodes.length) place(c, 40);
+    else if (chosen.length) setMsg({ text: tr('คัดลอกขั้นตอน "เริ่ม" ไม่ได้ เพราะแต่ละ Workflow มีจุดเริ่มได้จุดเดียว', 'The “Start” step cannot be copied: a workflow has only one start'), error: true });
+  };
+  const removeChosen = () => {
+    const ids = chosen.filter((n) => n.data.node.type !== 'start').map((n) => ({ id: n.id }));
+    if (ids.length) void flow?.deleteElements({ nodes: ids });
+  };
+  const cut = () => { if (copy()) removeChosen(); };
+  const selectAll = () => { setSelected(null); setNodes((ns) => ns.map((n) => (isDecor(n.id) ? n : { ...n, selected: true }))); };
+  const selectNone = () => { setSelected(null); setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n))); setEdges((es) => es.map((e) => (e.selected ? { ...e, selected: false } : e))); };
+  /** Free view only: in team lanes the system places the steps. */
+  const nudge = (dx: number, dy: number) => {
+    setNodes((ns) => ns.map((n) => (n.selected && !isDecor(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)));
+    setDirty(true);
+  };
+  keys.current = { undo, redo, editable: !!editable, copy, cut, paste, duplicate, selectAll, selectNone, nudge,
+    hasSelection: chosen.length > 0, hasClip: !!clip.current || !!loadClip(), canNudge: view === 'free' };
+
   const onConnect = useCallback((c: Connection) => {
     setEdges((es) => addEdge({ ...c, id: uniqueId('e', es.map((e) => e.id)), markerEnd: EDGE_MARKER, data: { edge: { id: '', from: c.source, to: c.target } } }, es) as FlowEdge[]);
     setDirty(true);
@@ -742,6 +800,7 @@ function Editor({ versionId }: { versionId: string }) {
             nodesConnectable={editable}
             elementsSelectable
             deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
+            multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
             fitView
             fitViewOptions={{ padding: 0.06 }}
             minZoom={0.2}
@@ -754,13 +813,18 @@ function Editor({ versionId }: { versionId: string }) {
         <ProblemList problems={problems} onFocus={focusProblem} />
         </div>
         <aside className="inspector">
-          {selNode && (
-            <NodeInspector key={selNode.id} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
+          {chosen.length > 1 && (
+            <MultiPanel count={chosen.length} disabled={!editable} onCopy={copy} onDuplicate={duplicate} onDelete={removeChosen} />
+          )}
+          {chosen.length <= 1 && selNode && (
+            <NodeInspector key={selNode.id} onDuplicate={duplicate} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
               note={notes[selNode.id] ?? ''} onNote={(t) => { setNotes((nt) => ({ ...nt, [selNode.id]: t })); setDirty(true); }}
               screen={screens[selNode.id] ?? ''} screenOptions={screenOptions} workflowOptions={workflowOptions} selfKey={v.key} teams={teams} onBindScreen={bindScreen} sources={sources} dictionary={dictionary} />
           )}
-          {selEdge && <EdgeInspector key={selEdge.id} edge={selEdge.data?.edge ?? { id: selEdge.id, from: selEdge.source, to: selEdge.target }} disabled={!editable} onChange={patchEdge} fields={sources as FieldInfo[]} />}
-          {!selected && <p className="muted">{tr('เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ', 'Select a node or edge to edit its properties · drag from a handle to draw an edge · press Delete to remove')}</p>}
+          {chosen.length <= 1 && selEdge && <EdgeInspector key={selEdge.id} edge={selEdge.data?.edge ?? { id: selEdge.id, from: selEdge.source, to: selEdge.target }} disabled={!editable} onChange={patchEdge} fields={sources as FieldInfo[]} />}
+          {!selected && chosen.length === 0 && clip.current && editable && <p><button onClick={paste}>{tr(`วาง ${clip.current.nodes.length} ขั้นตอนที่คัดลอกไว้`, `Paste ${clip.current.nodes.length} copied step(s)`)}</button></p>}
+          {!selected && chosen.length === 0 && <p className="muted">{tr('เลือก Node หรือเส้นเพื่อแก้คุณสมบัติ · ลากจากจุดเชื่อมเพื่อสร้างเส้น · กด Delete เพื่อลบ', 'Select a node or edge to edit its properties · drag from a handle to draw an edge · press Delete to remove')}</p>}
+          {!selected && chosen.length === 0 && editable && <p className="muted small">{tr('เลือกหลายขั้นตอน: กด Shift หรือ Ctrl ค้างแล้วคลิก หรือกด Shift ค้างแล้วลากเป็นกรอบ · Ctrl+A เลือกทั้งหมด · Ctrl+C / X / V คัดลอก ตัด วาง · Ctrl+D ทำซ้ำ · ลูกศรเลื่อนขั้นตอน (แบบอิสระ, Shift = เร็วขึ้น) · Esc ยกเลิกการเลือก', 'Select several steps: hold Shift or Ctrl and click, or hold Shift and drag a box · Ctrl+A select all · Ctrl+C / X / V copy, cut, paste · Ctrl+D duplicate · arrow keys move steps (independent layout; Shift = faster) · Esc clears the selection')}</p>}
           {!selected && view === 'lanes' && <p className="muted">{tr('แบบช่องทีม: แต่ละช่องคือทีมที่รับผิดชอบ ระบบจัดวางให้อัตโนมัติ · ลาก "งานของคน" ไปช่องอื่นเพื่อเปลี่ยนทีม · เปลี่ยนทีมที่ยังไม่มีช่องได้จากช่อง "ทีม" เมื่อเลือกขั้นตอน', 'Team-lane layout: each lane is a responsible team and the system arranges the steps automatically · drag a human task to another lane to change its team · to use a team with no lane, set the “Team” field when a step is selected')}</p>}
           {!selected && <ProjectionPicker projection={projection} sources={sources} disabled={!editable} onChange={(p) => { setProjection(p); setDirty(true); }} />}
         </aside>
@@ -846,8 +910,8 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function NodeInspector({ node, disabled, onChange, onRename, note, onNote, screen, screenOptions, workflowOptions, selfKey, teams, onBindScreen, sources, dictionary }: {
-  node: WorkflowNode; disabled: boolean; onChange: (p: Record<string, unknown>) => void; onRename: (id: string) => void;
+function NodeInspector({ onDuplicate, node, disabled, onChange, onRename, note, onNote, screen, screenOptions, workflowOptions, selfKey, teams, onBindScreen, sources, dictionary }: {
+  onDuplicate: () => void; node: WorkflowNode; disabled: boolean; onChange: (p: Record<string, unknown>) => void; onRename: (id: string) => void;
   note: string; onNote: (text: string) => void;
   screen: string; screenOptions: ScreenOption[] | null; workflowOptions: WorkflowOption[] | null; selfKey: string; teams: Team[] | null; onBindScreen: (key: string) => void; sources: Source[]; dictionary: DictEntry[];
 }) {
@@ -866,6 +930,7 @@ function NodeInspector({ node, disabled, onChange, onRename, note, onNote, scree
     <div>
       <h4>{nodeLabel(node)}</h4>
       <p className="muted">{tr('ชนิด', 'Type')}: {kindOf(node)}</p>
+      {!disabled && node.type !== 'start' && <p><button onClick={onDuplicate} title={tr('ทำซ้ำขั้นตอนนี้ (Ctrl+D)', 'Duplicate this step (Ctrl+D)')}>{tr('ทำซ้ำขั้นตอนนี้', 'Duplicate step')}</button></p>}
       <Field label={tr('รหัสขั้นตอน (id)', 'Step key (id)')}>
         <input disabled={disabled} value={idDraft} onChange={(e) => setIdDraft(e.target.value)} onBlur={() => onRename(idDraft.trim())}
           onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
@@ -969,6 +1034,22 @@ function NodeInspector({ node, disabled, onChange, onRename, note, onNote, scree
         </>
       )}
       {node.type === 'end' && text('outcome', tr('ผลลัพธ์', 'Outcome'))}
+    </div>
+  );
+}
+
+/** Shown instead of the step inspector while several steps are selected. */
+function MultiPanel({ count, disabled, onCopy, onDuplicate, onDelete }: { count: number; disabled: boolean; onCopy: () => void; onDuplicate: () => void; onDelete: () => void }) {
+  const tr = useT();
+  return (
+    <div>
+      <h4>{tr(`เลือกอยู่ ${count} ขั้นตอน`, `${count} steps selected`)}</h4>
+      <div className="row">
+        <button disabled={disabled} onClick={onCopy} title="Ctrl+C">{tr('คัดลอก', 'Copy')}</button>
+        <button disabled={disabled} onClick={onDuplicate} title="Ctrl+D">{tr('ทำซ้ำ', 'Duplicate')}</button>
+        <button disabled={disabled} onClick={onDelete} title="Delete">{tr('ลบ', 'Delete')}</button>
+      </div>
+      <p className="muted small">{tr('ลากขั้นตอนใดขั้นตอนหนึ่งเพื่อย้ายทั้งกลุ่ม (แบบอิสระ) · เส้นที่เชื่อมเฉพาะขั้นตอนที่เลือกจะถูกคัดลอกไปด้วย', 'Drag any selected step to move the whole group (independent layout) · paths that join only selected steps are copied with them')}</p>
     </div>
   );
 }
