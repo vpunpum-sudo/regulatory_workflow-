@@ -61,6 +61,18 @@ function LaneNode({ data }: NodeProps) {
   );
 }
 
+export interface GroupData extends Record<string, unknown> { name: string; color: string; selected?: boolean }
+
+/** A named frame behind a set of steps. Only its title bar takes clicks, so the steps and paths under it stay usable. */
+function GroupNode({ data }: NodeProps) {
+  const d = data as GroupData;
+  return (
+    <div className={`wf-group wf-group-${d.color}${d.selected ? ' sel' : ''}`}>
+      <div className="wf-group-head" title={d.name}>{d.name}</div>
+    </div>
+  );
+}
+
 export interface NoteData extends Record<string, unknown> { text: string }
 
 /** A note beside a step, as on paper flowcharts. Clicking it selects the step. */
@@ -68,4 +80,4 @@ function NoteNode({ data }: NodeProps) {
   return <div className="sl-note">{(data as NoteData).text}</div>;
 }
 
-export const SWIMLANE_NODE_TYPES: NodeTypes = { shape: ShapeNode, lane: LaneNode, note: NoteNode };
+export const SWIMLANE_NODE_TYPES: NodeTypes = { shape: ShapeNode, lane: LaneNode, note: NoteNode, frame: GroupNode };

@@ -252,3 +252,10 @@ tr.archived td { opacity: 0.6; }
 .react-flow__node.search-hit.wf-node { box-shadow: 0 0 0 3px #f5a524; }
 .react-flow__node.sl-node.search-hit .sl-box, .react-flow__node.sl-node.search-hit .sl-oval { box-shadow: 0 0 0 3px #f5a524; }
 .react-flow__node.sl-node.search-hit .sl-diamond polygon { stroke: #f5a524; stroke-width: 3.5; }
+
+/* Groups: a tinted frame with a title bar behind its steps. */
+.react-flow__node-frame { pointer-events: none !important; }
+.wf-group { width: 100%; height: 100%; box-sizing: border-box; border: 2px dashed var(--g, #7fa7cc); border-radius: 10px; background: color-mix(in srgb, var(--g, #7fa7cc) 12%, transparent); }
+.wf-group-head { pointer-events: auto; cursor: pointer; display: inline-block; max-width: 100%; box-sizing: border-box; padding: 4px 10px; font-size: 13px; font-weight: 600; color: #1f2a33; background: color-mix(in srgb, var(--g, #7fa7cc) 35%, #fff); border-radius: 8px 0 8px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-group.sel { border-style: solid; box-shadow: 0 0 0 2px #1f5fbf; }
+.wf-group-blue { --g: #5b9bd5; } .wf-group-green { --g: #5fb878; } .wf-group-amber { --g: #e0a030; } .wf-group-rose { --g: #d9739b; } .wf-group-gray { --g: #8a949e; }
