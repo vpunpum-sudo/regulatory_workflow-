@@ -709,6 +709,7 @@ function Editor({ versionId }: { versionId: string }) {
             nodes={laneNodes}
             edges={laneEdges}
             nodeTypes={SWIMLANE_NODE_TYPES}
+            proOptions={{ hideAttribution: true }}
             connectionMode={view === 'lanes' ? ConnectionMode.Loose : ConnectionMode.Strict}
             onInit={setFlow}
             onNodesChange={(c) => {
