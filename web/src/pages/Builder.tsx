@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, ConnectionMode, Controls, MiniMap, NodeChangeset, Position, ReactFlow, addEdge, type Connection, type ReactFlowInstance } from '@xyflow/react';
+import { Background, ConnectionMode, Controls, MiniMap, NodeChangeset, Panel, Position, ReactFlow, addEdge, type Connection, type ReactFlowInstance } from '@xyflow/react';
 import { useT } from '../locale';
 import { api, ApiError } from '../api';
 import { EDGE_MARKER, PALETTE, edgeLabel, fromFlow, kindOf, newStep, nodeLabel, relabel, toFlow, uniqueId, type FlowEdge, type FlowNode, type StepKind, type WorkflowBody } from '../graph';
@@ -14,12 +14,17 @@ import { conditionText, type FieldInfo } from '../conditions';
 import { NOTE, NO_TEAM, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, yesNo } from '../swimlane';
 import { UndoHistory } from '../history';
 import { diagramPicture, printPicture } from '../diagram-export';
+import { align, distribute, type AlignMode, type Axis } from '../align';
+import { searchSteps } from '../search';
 import { copySelection, loadClip, pasteClip, saveClip, type Clip } from '../clipboard';
 import { DRAG_TYPE, ShapePalette } from './ShapePalette';
 import { SWIMLANE_NODE_TYPES, type ShapeData } from './SwimlaneNodes';
 
 type View = 'lanes' | 'free';
 const VIEW_KEY = 'builder.view';
+const SNAP_KEY = 'builder.snap';
+/** Size of one grid square in the independent layout (also the background dots). */
+const GRID = 20;
 const LANE_PREFIX = '__lane:';
 const NOTE_PREFIX = '__note:';
 /** Lanes and notes are drawn on the diagram but are not steps (step ids start with a-z). */
@@ -316,6 +321,11 @@ function Editor({ versionId }: { versionId: string }) {
   // How the diagram is drawn: team lanes with flowchart shapes (default), or free placement as before.
   const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'free' ? 'free' : 'lanes'));
   const setView = (to: View) => { localStorage.setItem(VIEW_KEY, to); setViewState(to); setSelected(null); };
+  const [snap, setSnapState] = useState(() => localStorage.getItem(SNAP_KEY) === 'on');
+  const setSnap = (on: boolean) => { localStorage.setItem(SNAP_KEY, on ? 'on' : 'off'); setSnapState(on); };
+  const [query, setQuery] = useState('');
+  const [hitIdx, setHitIdx] = useState(0);
+  const searchBox = useRef<HTMLInputElement>(null);
   const [dragPos, setDragPos] = useState<{ id: string; x: number; y: number } | null>(null);
   const [me, setMe] = useState<string>('');
   const [screens, setScreens] = useState<Record<string, string>>({});
@@ -422,6 +432,8 @@ function Editor({ versionId }: { versionId: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = keys.current;
+      // Search works on a read-only draft too.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); k.focusSearch?.(); return; }
       if (!k.editable) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.closest('input, textarea, select, [contenteditable="true"]'))) return;
@@ -490,7 +502,12 @@ function Editor({ versionId }: { versionId: string }) {
   const fields = useMemo(() => new Map<string, FieldInfo>(sources.map((x) => [x.path, x as FieldInfo])), [sources]);
   const badNodes = useMemo(() => new Set((problems ?? []).flatMap((p) => (p.nodeId ? [p.nodeId] : []))), [problems]);
   const badEdges = useMemo(() => new Set((problems ?? []).flatMap((p) => (p.edgeId ? [p.edgeId] : []))), [problems]);
-  const shownNodes = useMemo(() => nodes.map((n) => (badNodes.has(n.id) ? { ...n, className: `${n.className ?? ''} has-problem` } : n)), [nodes, badNodes]);
+  const hits = useMemo(() => searchSteps(body.graph.nodes, body.notes ?? {}, query), [checkKey, JSON.stringify(notes), query]);
+  const hitSet = useMemo(() => new Set(hits), [hits]);
+  const shownNodes = useMemo(() => nodes.map((n) => {
+    const cls = `${n.className ?? ''}${badNodes.has(n.id) ? ' has-problem' : ''}${hitSet.has(n.id) ? ' search-hit' : ''}`;
+    return cls === (n.className ?? '') ? n : { ...n, className: cls };
+  }), [nodes, badNodes, hitSet]);
   const shownEdges = useMemo(() => edges.map((e) => ({
     ...e,
     label: e.data ? edgeLabel(e.data.edge, fields, tr) : e.label,
@@ -517,7 +534,7 @@ function Editor({ versionId }: { versionId: string }) {
       const p = lanes.nodes.get(n.id);
       if (!p) return n;
       const at = dragPos?.id === n.id ? dragPos : p;
-      const problem = n.className?.includes('has-problem') ? ' has-problem' : '';
+      const problem = (n.className?.includes('has-problem') ? ' has-problem' : '') + (n.className?.includes('search-hit') ? ' search-hit' : '');
       return { ...n, type: 'shape', position: { x: at.x, y: at.y }, width: p.w, height: p.h, className: `sl-node${problem}`,
         data: shapeData(n.data.node, body.graph.edges, answers, fields, tr) as unknown as FlowNode['data'] };
     });
@@ -675,7 +692,28 @@ function Editor({ versionId }: { versionId: string }) {
     setNodes((ns) => ns.map((n) => (n.selected && !isDecor(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)));
     setDirty(true);
   };
+  const boxes = () => chosen.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, w: n.measured?.width ?? n.width ?? 160, h: n.measured?.height ?? n.height ?? 50 }));
+  const moveTo = (moves: Map<string, { x: number; y: number }>) => {
+    if (!moves.size) return;
+    setNodes((ns) => ns.map((n) => (moves.has(n.id) ? { ...n, position: moves.get(n.id)! } : n)));
+    setDirty(true);
+  };
+  const alignChosen = (mode: AlignMode) => moveTo(align(boxes(), mode));
+  const distributeChosen = (axis: Axis) => moveTo(distribute(boxes(), axis));
+  /** Brings a found step into view and selects it. */
+  const goTo = (id: string) => {
+    setNodes((ns) => ns.map((n) => (n.selected !== (n.id === id) ? { ...n, selected: n.id === id } : n)));
+    setSelected({ kind: 'node', id });
+    flow?.fitView({ nodes: [{ id }], duration: 300, maxZoom: 1.2 });
+  };
+  const nextHit = (back = false) => {
+    if (!hits.length) return;
+    const i = (hitIdx + (back ? hits.length - 1 : 1)) % hits.length;
+    setHitIdx(i);
+    goTo(hits[i]!);
+  };
   keys.current = { undo, redo, editable: !!editable, copy, cut, paste, duplicate, selectAll, selectNone, nudge,
+    focusSearch: () => { searchBox.current?.focus(); searchBox.current?.select(); },
     hasSelection: chosen.length > 0, hasClip: !!clip.current || !!loadClip(), canNudge: view === 'free' };
 
   const onConnect = useCallback((c: Connection) => {
@@ -755,6 +793,7 @@ function Editor({ versionId }: { versionId: string }) {
         </span>
         {editable && <button onClick={undo} disabled={!history.current.canUndo && bodyJson === history.current.state} title={tr('ย้อนกลับ (Ctrl+Z)', 'Undo (Ctrl+Z)')}>{tr('↶ ย้อนกลับ', '↶ Undo')}</button>}
         {editable && <button onClick={redo} disabled={!history.current.canRedo} title={tr('ทำซ้ำ (Ctrl+Shift+Z)', 'Redo (Ctrl+Shift+Z)')}>{tr('↷ ทำซ้ำ', '↷ Redo')}</button>}
+        {view === 'free' && <button aria-pressed={snap} onClick={() => setSnap(!snap)} title={tr('ขั้นตอนที่ลากจะชิดเส้นตาราง', 'Steps you drag snap to the grid')}>{tr('ชิดตาราง', 'Snap to grid')}</button>}
         {editable && view === 'free' && <button onClick={autoLayout}>{tr('จัดวางอัตโนมัติ', 'Auto layout')}</button>}
         <span className="spacer" />
         {editable && <button onClick={save} disabled={!dirty}>{tr('บันทึก', 'Save')}{dirty ? ' *' : ''}</button>}
@@ -800,11 +839,33 @@ function Editor({ versionId }: { versionId: string }) {
             elementsSelectable
             deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
             multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
+            snapToGrid={view === 'free' && snap}
+            snapGrid={[GRID, GRID]}
             fitView
             fitViewOptions={{ padding: 0.06 }}
             minZoom={0.2}
           >
-            <Background />
+            <Background gap={GRID} />
+            <Panel position="top-left" className="wf-search">
+              <input ref={searchBox} type="search" aria-label={tr('ค้นหาขั้นตอน', 'Find a step')} placeholder={tr('ค้นหาขั้นตอน (Ctrl+K)', 'Find a step (Ctrl+K)')} value={query}
+                onChange={(e) => { setQuery(e.target.value); setHitIdx(-1); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { e.preventDefault(); nextHit(e.shiftKey); }
+                  else if (e.key === 'Escape') { setQuery(''); (e.target as HTMLInputElement).blur(); }
+                }} />
+              {query.trim() && (
+                <div className="wf-search-results" role="status">
+                  {hits.length === 0 && <span className="muted small">{tr('ไม่พบขั้นตอน', 'No step found')}</span>}
+                  {hits.length > 0 && <span className="muted small">{tr(`พบ ${hits.length} ขั้นตอน · Enter = ถัดไป`, `${hits.length} found · Enter = next`)}</span>}
+                  <ul>
+                    {hits.slice(0, 8).map((id) => {
+                      const n = nodes.find((x) => x.id === id);
+                      return n && <li key={id}><button className="link-plain" onClick={() => { setHitIdx(hits.indexOf(id)); goTo(id); }}>{n.data.label}</button></li>;
+                    })}
+                  </ul>
+                </div>
+              )}
+            </Panel>
             <Controls />
             <MiniMap pannable zoomable nodeClassName={(n) => (n.type === 'lane' ? 'mm-lane' : n.type === 'note' ? 'mm-note' : '')} />
           </ReactFlow>
@@ -813,7 +874,7 @@ function Editor({ versionId }: { versionId: string }) {
         </div>
         <aside className="inspector">
           {chosen.length > 1 && (
-            <MultiPanel count={chosen.length} disabled={!editable} onCopy={copy} onDuplicate={duplicate} onDelete={removeChosen} />
+            <MultiPanel count={chosen.length} disabled={!editable} free={view === 'free'} onCopy={copy} onDuplicate={duplicate} onDelete={removeChosen} onAlign={alignChosen} onDistribute={distributeChosen} />
           )}
           {chosen.length <= 1 && selNode && (
             <NodeInspector key={selNode.id} onDuplicate={duplicate} node={selNode.data.node} disabled={!editable} onChange={patchNode} onRename={renameNode}
@@ -1038,7 +1099,15 @@ function NodeInspector({ onDuplicate, node, disabled, onChange, onRename, note, 
 }
 
 /** Shown instead of the step inspector while several steps are selected. */
-function MultiPanel({ count, disabled, onCopy, onDuplicate, onDelete }: { count: number; disabled: boolean; onCopy: () => void; onDuplicate: () => void; onDelete: () => void }) {
+const ALIGN: Array<[AlignMode, string, string, string]> = [
+  ['left', '⇤', 'ชิดซ้าย', 'Align left'], ['center', '↔', 'กึ่งกลางแนวตั้ง', 'Align centres'], ['right', '⇥', 'ชิดขวา', 'Align right'],
+  ['top', '⤒', 'ชิดบน', 'Align top'], ['middle', '↕', 'กึ่งกลางแนวนอน', 'Align middles'], ['bottom', '⤓', 'ชิดล่าง', 'Align bottom'],
+];
+
+function MultiPanel({ count, disabled, free, onCopy, onDuplicate, onDelete, onAlign, onDistribute }: {
+  count: number; disabled: boolean; free: boolean; onCopy: () => void; onDuplicate: () => void; onDelete: () => void;
+  onAlign: (m: AlignMode) => void; onDistribute: (a: Axis) => void;
+}) {
   const tr = useT();
   return (
     <div>
@@ -1048,6 +1117,18 @@ function MultiPanel({ count, disabled, onCopy, onDuplicate, onDelete }: { count:
         <button disabled={disabled} onClick={onDuplicate} title="Ctrl+D">{tr('ทำซ้ำ', 'Duplicate')}</button>
         <button disabled={disabled} onClick={onDelete} title="Delete">{tr('ลบ', 'Delete')}</button>
       </div>
+      {free ? (
+        <>
+          <h5>{tr('จัดแนว', 'Align')}</h5>
+          <div className="row">
+            {ALIGN.map(([mode, icon, th, en]) => <button key={mode} disabled={disabled} aria-label={tr(th, en)} title={tr(th, en)} onClick={() => onAlign(mode)}>{icon}</button>)}
+          </div>
+          <div className="row">
+            <button disabled={disabled || count < 3} onClick={() => onDistribute('x')}>{tr('กระจายแนวนอน', 'Distribute horizontally')}</button>
+            <button disabled={disabled || count < 3} onClick={() => onDistribute('y')}>{tr('กระจายแนวตั้ง', 'Distribute vertically')}</button>
+          </div>
+        </>
+      ) : <p className="muted small">{tr('จัดแนวและกระจายระยะใช้ได้ในแบบ "อิสระ" เท่านั้น เพราะแบบช่องทีมระบบจัดวางให้', 'Align and distribute work in the “Independent” layout only; team lanes are arranged by the system')}</p>}
       <p className="muted small">{tr('ลากขั้นตอนใดขั้นตอนหนึ่งเพื่อย้ายทั้งกลุ่ม (แบบอิสระ) · เส้นที่เชื่อมเฉพาะขั้นตอนที่เลือกจะถูกคัดลอกไปด้วย', 'Drag any selected step to move the whole group (independent layout) · paths that join only selected steps are copied with them')}</p>
     </div>
   );
