@@ -84,3 +84,14 @@ td button, .row button { white-space: nowrap; }
 .modal-x { border: 0; background: transparent; font-size: 22px; line-height: 1; cursor: pointer; color: var(--ink-2); padding: 0 4px; }
 .modal-body { padding: 12px 16px 16px; overflow: auto; }
 .modal .start-list li { padding: 8px 0; }
+
+/* Inbox: select-many toolbar and out-of-office strip. */
+.inbox .list li { position: relative; }
+.inbox .list li .pick { position: absolute; top: 14px; inset-inline-end: 14px; width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.inbox .list li { padding-inline-end: 44px; }
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 18px; background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+.bulk-bar .bulk-all { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.bulk-bar .bulk-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.ooo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 18px; border-bottom: 1px solid var(--line); }
+.ooo-form { display: grid; gap: 10px; min-width: min(420px, 80vw); }
+.ooo-form label { display: grid; gap: 4px; }

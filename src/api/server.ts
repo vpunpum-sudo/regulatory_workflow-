@@ -12,7 +12,8 @@ import { ForbiddenError, Policy, selfApprovalAllowed, setSelfApprovalAllowed } f
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected } from '../ui/task-screens.js';
 import { offeredFields } from '../ui/designer.js';
-import type { TaskInbox } from '../work/inbox.js';
+import type { BulkAction, TaskInbox } from '../work/inbox.js';
+import type { OutOfOfficeService } from '../work/out-of-office.js';
 import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/artifacts.js';
 import { describeDiff, diffGraphs } from '../ai/changeset.js';
 import { MAX_UPLOAD_BYTES, ScanUnavailable, type FileService } from '../files/service.js';
@@ -48,6 +49,8 @@ export interface ApiDeps {
    */
   requireAllowlist?: boolean;
   inbox: TaskInbox;
+  /** Out of office (hand-over of held work while a user is away); without it the /api/out-of-office routes answer 404. */
+  outOfOffice?: OutOfOfficeService;
   backend: ExecutionBackend;
   artifacts?: ArtifactService;
   /** File attachments (doc.file); without it the file routes answer 404. */
@@ -128,6 +131,7 @@ export function createApi(deps: ApiDeps): ApiServer {
   const cache = new Map<string, { p: Principal; until: number }>();
   const ttl = deps.principalTtlMs ?? 60_000;
 
+  const ooo = () => { if (!deps.outOfOffice) throw new NotFoundError('out of office is not enabled'); return deps.outOfOffice; };
   const routes: Array<[string, RegExp, Handler, boolean, boolean, string]> = [];
   /** raw: the body is passed as bytes. open: no user sign-in (the handler must authenticate the caller itself). */
   const route = (method: string, path: string, h: Handler, raw = false, open = false) =>
@@ -248,6 +252,13 @@ export function createApi(deps: ApiDeps): ApiServer {
   route('GET', '/api/tasks', async ({ p, query }) => (query.get('view') === 'team' ? deps.inbox.team(p) : deps.inbox.mine(p)));
   route('GET', '/api/tasks/:id/screen', async ({ p, params }) => deps.inbox.open(p, params.id!));
   route('GET', '/api/tasks/:id/flow', async ({ p, params }) => deps.inbox.flow(p, params.id!));
+  // Select-many in the task queue: the same checks as the single-task routes, answered per task.
+  route('POST', '/api/tasks/bulk', async ({ p, body }) => deps.inbox.bulk(p, str(body, 'action') as BulkAction, strArray(body, 'taskIds'),
+    { username: opt(body, 'username') ?? undefined, team: opt(body, 'team') ?? undefined, reason: opt(body, 'reason') ?? undefined }));
+  route('GET', '/api/out-of-office', async ({ p, query }) => ({ mine: await ooo().get(p, query.get('user') ?? undefined), team: await ooo().team(p) }));
+  route('PUT', '/api/out-of-office', async ({ p, body }) => ooo().set(p, {
+    startsAt: str(body, 'startsAt'), endsAt: str(body, 'endsAt'), delegate: opt(body, 'delegate'), note: opt(body, 'note'), username: opt(body, 'user') ?? undefined }));
+  route('DELETE', '/api/out-of-office', async ({ p, query }) => (await ooo().cancel(p, query.get('user') ?? undefined), { ok: true }));
   route('POST', '/api/tasks/:id/claim', async ({ p, params }) => (await deps.inbox.claim(p, params.id!), { ok: true }));
   route('POST', '/api/tasks/:id/release', async ({ p, params }) => (await deps.inbox.release(p, params.id!), { ok: true }));
   route('POST', '/api/tasks/:id/delegate', async ({ p, params, body }) => (await deps.inbox.delegate(p, params.id!, str(body, 'username')), { ok: true }));

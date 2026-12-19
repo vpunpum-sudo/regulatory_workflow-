@@ -1,7 +1,7 @@
 import { withTransaction, type Db } from '../db/pool.js';
 import { ConflictError, NotFoundError, ValidationError } from '../engine/errors.js';
 import type { Principal } from '../iam/directory.js';
-import { Policy, decide, type Action } from '../iam/policy.js';
+import { ForbiddenError, Policy, decide, type Action } from '../iam/policy.js';
 import type { ExecutionBackend } from '../runtime/backend.js';
 import { SubmissionRejected, type TaskScreenService } from '../ui/task-screens.js';
 import { getPath } from '../ui/screen.js';
@@ -10,6 +10,10 @@ import type { WorkflowGraph } from '../runtime/types.js';
 import type { ScreenProjection } from '../ui/types.js';
 
 const MAX_DRAFT_BYTES = 256 * 1024;
+const MAX_BULK = 100;
+export const BULK_ACTIONS = ['claim', 'release', 'delegate', 'reroute'] as const;
+export type BulkAction = (typeof BULK_ACTIONS)[number];
+export interface BulkResult { taskId: string; ok: boolean; error?: string }
 
 /**
  * Task inbox (FR-TASK): my tasks, team queue, claim / release, delegate within the team,
@@ -170,6 +174,9 @@ export class TaskInbox {
 
   async claim(p: Principal, taskId: string): Promise<void> {
     const t = await this.authorize(p, 'task.claim', taskId);
+    // Work handed over while the user is away would only bounce back, so say so instead of accepting it.
+    const away = await this.db.query('SELECT 1 FROM work.out_of_office WHERE user_id = $1 AND starts_at <= now() AND ends_at > now()', [p.userId]);
+    if (away.rowCount) throw new ConflictError('you are marked out of office; cancel the absence before accepting work');
     const r = await this.db.query(
       `INSERT INTO work.claims (task_id, user_id) VALUES ($1, $2)
        ON CONFLICT (task_id) DO UPDATE SET claimed_at = work.claims.claimed_at WHERE work.claims.user_id = EXCLUDED.user_id`,
@@ -202,6 +209,34 @@ export class TaskInbox {
       [taskId, target.rows[0]!.id, p.userId]);
     await this.db.query('DELETE FROM work.task_drafts WHERE task_id = $1', [taskId]);
     await this.audit(p, 'task.delegate', taskId, { to: toUsername });
+  }
+
+  /**
+   * Apply one action to several tasks (task queue, select-many). Each task goes through the same
+   * single-task method, so the same permission checks and audit rows apply; one task failing does not
+   * stop the rest, and the answer says which succeeded.
+   */
+  async bulk(p: Principal, action: BulkAction, taskIds: string[], opts: { username?: string; team?: string; reason?: string } = {}): Promise<BulkResult[]> {
+    const ids = [...new Set(taskIds)];
+    if (!ids.length) throw new ValidationError('select at least one task');
+    if (ids.length > MAX_BULK) throw new ValidationError(`at most ${MAX_BULK} tasks at a time`);
+    if (!BULK_ACTIONS.includes(action)) throw new ValidationError(`unknown action "${action}"`);
+    if (action === 'delegate' && !opts.username?.trim()) throw new ValidationError('a username is required');
+    if (action === 'reroute' && (!opts.team?.trim() || !opts.reason?.trim())) throw new ValidationError('a team and a reason are required');
+    const results: BulkResult[] = [];
+    for (const taskId of ids) {
+      try {
+        if (action === 'claim') await this.claim(p, taskId);
+        else if (action === 'release') await this.release(p, taskId);
+        else if (action === 'delegate') await this.delegate(p, taskId, opts.username!.trim());
+        else await this.reroute(p, taskId, opts.team!.trim(), opts.reason!);
+        results.push({ taskId, ok: true });
+      } catch (err) {
+        if (!(err instanceof ForbiddenError || err instanceof ConflictError || err instanceof NotFoundError || err instanceof ValidationError)) throw err;
+        results.push({ taskId, ok: false, error: err.message });
+      }
+    }
+    return results;
   }
 
   /** Administrators move a task to another team's queue (any claim is dropped). */

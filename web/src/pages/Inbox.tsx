@@ -56,24 +56,100 @@ function FlowThumb({ item, en }: { item: Item; en: boolean }) {
   );
 }
 
+interface Ooo { username: string; startsAt: string; endsAt: string; delegate: string | null; note: string | null; active: boolean }
+/** datetime-local value (local time) for a Date. */
+const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+
+/** Record a period away and who covers: work I hold is handed over automatically while it runs. */
+function OutOfOfficeDialog({ en, current, onClose, onChanged }: { en: boolean; current: Ooo | null; onClose: () => void; onChanged: () => void }) {
+  const now = new Date();
+  const [from, setFrom] = useState(localInput(current ? new Date(current.startsAt) : now));
+  const [to, setTo] = useState(localInput(current ? new Date(current.endsAt) : new Date(now.getTime() + 24 * 3_600_000)));
+  const [delegate, setDelegate] = useState(current?.delegate ?? '');
+  const [note, setNote] = useState(current?.note ?? '');
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    try {
+      setErr(null);
+      await api('PUT', '/api/out-of-office', { startsAt: new Date(from).toISOString(), endsAt: new Date(to).toISOString(), delegate: delegate.trim() || null, note: note.trim() || null });
+      onChanged(); onClose();
+    } catch (e) { setErr((e as Error).message); }
+  };
+  const cancel = async () => {
+    try { await api('DELETE', '/api/out-of-office'); onChanged(); onClose(); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <Modal title={en ? 'Out of office' : 'แจ้งลา / ไม่อยู่'} onClose={onClose}>
+      <div className="ooo-form">
+        <p className="muted small">{en
+          ? 'While you are away, work you hold is handed to the colleague you name (same team), or returned to the team queue if you name no one.'
+          : 'ระหว่างที่คุณไม่อยู่ งานที่คุณรับไว้จะถูกส่งต่อให้เพื่อนร่วมทีมที่ระบุ หรือคืนเข้าคิวของทีมหากไม่ระบุ'}</p>
+        <label>{en ? 'From' : 'ตั้งแต่'}<input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label>{en ? 'Until' : 'ถึง'}<input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <label>{en ? 'Hand over to (username, optional)' : 'ส่งต่องานให้ (username, ไม่บังคับ)'}<input value={delegate} onChange={(e) => setDelegate(e.target.value)} placeholder={en ? 'e.g. somchai' : 'เช่น somchai'} /></label>
+        <label>{en ? 'Note (optional)' : 'หมายเหตุ (ไม่บังคับ)'}<input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></label>
+        {err && <p className="error small">{err}</p>}
+        <div className="row">
+          <button className="primary" onClick={save} disabled={!from || !to}>{en ? 'Save' : 'บันทึก'}</button>
+          {current && <button className="danger" onClick={cancel}>{en ? 'Cancel absence' : 'ยกเลิกการลา'}</button>}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function Inbox() {
   const [view, setView] = useState<'mine' | 'team'>('team');
   const [items, setItems] = useState<Item[]>([]);
   const [me, setMe] = useState('');
   const [open, setOpen] = useState<Item | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [oooOpen, setOooOpen] = useState(false);
+  const [ooo, setOoo] = useState<{ mine: Ooo | null; team: Ooo[] }>({ mine: null, team: [] });
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+  const loadOoo = () => api<{ mine: Ooo | null; team: Ooo[] }>('GET', '/api/out-of-office').then(setOoo).catch(() => undefined);
   // The open item follows the latest list, so claiming or releasing is reflected at once (buttons, delete state).
   const current = open ? (items.find((i) => i.taskId === open.taskId) ?? open) : null;
   const load = async () => {
     const [list, who] = await Promise.all([api<Item[]>('GET', `/api/tasks${view === 'team' ? '?view=team' : ''}`), api('GET', '/api/me')]);
     setItems(list);
+    setPicked((cur) => new Set([...cur].filter((id) => list.some((i) => i.taskId === id))));
+    setIsAdmin(Array.isArray(who.roles) && who.roles.includes('platform_admin'));
     setMe(who.userId ?? who.username);
   };
-  useEffect(() => { loadExtensions().then(load).catch((e) => setMsg(e.message)); }, [view]);
-  useLive(load, true, ['work']);
+  useEffect(() => { loadExtensions().then(load).catch((e) => setMsg(e.message)); setPicked(new Set()); setBulkMsg(null); }, [view]);
+  useEffect(() => { loadOoo(); }, []);
+  useLive(() => { load(); loadOoo(); }, true, ['work']);
 
   const act = async (fn: () => Promise<unknown>) => {
     try { setMsg(null); await fn(); await load(); } catch (e) { setMsg((e as Error).message); }
+  };
+  const togglePick = (id: string) => setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allPicked = items.length > 0 && items.every((i) => picked.has(i.taskId));
+  const bulk = async (action: 'claim' | 'release' | 'delegate' | 'reroute', extra: Record<string, string> = {}) => {
+    try {
+      setMsg(null); setBulkMsg(null);
+      const res = await api<Array<{ taskId: string; ok: boolean; error?: string }>>('POST', '/api/tasks/bulk', { action, taskIds: [...picked], ...extra });
+      const failed = res.filter((r) => !r.ok);
+      const name = (id: string) => { const t = items.find((i) => i.taskId === id); return t ? (t.label ?? t.nodeId) : id; };
+      setBulkMsg(en
+        ? `${res.length - failed.length} of ${res.length} done${failed.length ? `. Not done: ${failed.map((f) => `${name(f.taskId)} (${f.error})`).join('; ')}` : ''}`
+        : `สำเร็จ ${res.length - failed.length} จาก ${res.length} รายการ${failed.length ? ` · ไม่สำเร็จ: ${failed.map((f) => `${name(f.taskId)} (${f.error})`).join('; ')}` : ''}`);
+      setPicked(new Set(failed.map((f) => f.taskId)));
+      await load();
+    } catch (e) { setMsg((e as Error).message); }
+  };
+  const bulkAsk = (action: 'delegate' | 'reroute') => {
+    if (action === 'delegate') {
+      const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)');
+      if (u) void bulk('delegate', { username: u });
+    } else {
+      const team = window.prompt(en ? 'Move to team (key)' : 'ย้ายไปทีม (key)');
+      const reason = team ? window.prompt(en ? 'Reason (required)' : 'เหตุผล (จำเป็นต้องระบุ)') : null;
+      if (team && reason) void bulk('reroute', { team, reason });
+    }
   };
   const [teams, setTeams] = useState<string[]>([]);
   const [startable, setStartable] = useState<{ key: string; name: string; release: number; startTeams: string[] }[] | null>(null);
@@ -144,11 +220,40 @@ export function Inbox() {
             </div>
           </Modal>
         )}
+        <div className="ooo-bar">
+          <button type="button" onClick={() => setOooOpen(true)}>{ooo.mine ? (en ? 'Out of office: edit' : 'แก้ไขการลา') : (en ? 'Out of office…' : 'แจ้งลา / ไม่อยู่…')}</button>
+          {ooo.mine && (
+            <span className={ooo.mine.active ? 'warn-text small' : 'muted small'}>
+              {ooo.mine.active ? (en ? 'You are away' : 'คุณกำลังลา') : (en ? 'Away from' : 'จะลาตั้งแต่')} {fmt(ooo.mine.active ? ooo.mine.endsAt : ooo.mine.startsAt, en)}
+              {ooo.mine.active ? (en ? ' (until)' : ' (ถึง)') : ''} · {ooo.mine.delegate ? (en ? `covered by ${ooo.mine.delegate}` : `ส่งงานให้ ${ooo.mine.delegate}`) : (en ? 'work returns to the queue' : 'งานคืนเข้าคิว')}
+            </span>
+          )}
+          {ooo.team.filter((o) => o.username !== ooo.mine?.username).length > 0 && (
+            <span className="muted small">{en ? 'Away in my team: ' : 'เพื่อนร่วมทีมที่ลา: '}{ooo.team.filter((o) => o.username !== ooo.mine?.username).map((o) => `${o.username} (${fmt(o.endsAt, en)})`).join(', ')}</span>
+          )}
+        </div>
+        {oooOpen && <OutOfOfficeDialog en={en} current={ooo.mine} onClose={() => setOooOpen(false)} onChanged={() => { loadOoo(); load(); }} />}
+        {items.length > 0 && (
+          <div className="bulk-bar" role="toolbar" aria-label={en ? 'Bulk actions' : 'จัดการหลายรายการ'}>
+            <label className="bulk-all"><input type="checkbox" checked={allPicked} onChange={() => setPicked(allPicked ? new Set() : new Set(items.map((i) => i.taskId)))} /> {en ? 'Select all' : 'เลือกทั้งหมด'}</label>
+            <span className="muted small">{picked.size > 0 ? (en ? `${picked.size} selected` : `เลือกแล้ว ${picked.size}`) : (en ? 'Tick items to act on several at once' : 'ติ๊กเลือกหลายรายการเพื่อจัดการพร้อมกัน')}</span>
+            {picked.size > 0 && (
+              <span className="bulk-actions">
+                <button onClick={() => bulk('claim')}>{en ? 'Accept' : 'รับงาน'}</button>
+                <button onClick={() => bulk('release')}>{en ? 'Return to queue' : 'คืนเข้าคิว'}</button>
+                <button onClick={() => bulkAsk('delegate')}>{en ? 'Delegate' : 'ส่งต่อ'}</button>
+                {isAdmin && <button onClick={() => bulkAsk('reroute')}>{en ? 'Move to team' : 'ย้ายทีม'}</button>}
+              </span>
+            )}
+          </div>
+        )}
+        {bulkMsg && <p className="muted small pad" role="status">{bulkMsg}</p>}
         {msg && <p className="error">{msg}</p>}
         {items.length === 0 && <p className="muted pad">{en ? 'No work items' : 'ไม่มีงาน'}</p>}
         <ul>
           {items.map((t) => (
             <li key={t.taskId} className={`${open?.taskId === t.taskId ? 'sel' : ''} ${t.slaState === 'breached' ? 'late' : ''}`} onClick={() => setOpen(t)}>
+              <input type="checkbox" className="pick" aria-label={en ? 'Select' : 'เลือก'} checked={picked.has(t.taskId)} onClick={(e) => e.stopPropagation()} onChange={() => togglePick(t.taskId)} />
               <strong>{t.label ?? t.nodeId}</strong> <span className="muted">· {t.team}</span>
               <div className="muted small"><code>{t.workflowKey}</code> · {t.nodeId}</div>
               <div className="muted small">{en ? 'Due' : 'กำหนด'} {fmt(t.dueAt, en)} {t.slaState === 'breached' && <b className="late">{en ? 'SLA breached' : 'เกิน SLA'}</b>}{t.slaState === 'warning' && <b className="warn-text">{en ? 'Due soon' : 'ใกล้ครบกำหนด'}</b>} {t.claimedBy ? (en ? '· accepted' : '· รับงานแล้ว') : (en ? '· not accepted yet' : '· ยังไม่มีผู้รับ')}</div>

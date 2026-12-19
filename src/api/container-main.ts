@@ -28,6 +28,7 @@ import { IntegrationGateway } from '../integration/gateway.js';
 import { configFromEnv } from '../ai/config.js';
 import { AuditSealer } from '../audit/service.js';
 import { Escalator } from '../work/escalation.js';
+import { OutOfOfficeService } from '../work/out-of-office.js';
 import { PgExecutionBackend, PgExecutionWorker } from '../runtime/pg-backend.js';
 import { WorkerRunner } from '../runtime/worker-runner.js';
 import { ApiMetrics, startObservability } from '../obs/metrics.js';
@@ -102,6 +103,7 @@ const runners = {
   engine: new WorkerRunner(new PgExecutionWorker(db, backend, {}, { id: `container-${process.pid}`, integration: gateway }), { idleMs: Number(process.env.WORKER_IDLE_MS ?? 500), onError: logError('engine') }),
   scheduler: new WorkerRunner(new Scheduler(db, backend, gateway), { idleMs: 5_000, onError: logError('scheduler') }),
   escalator: new WorkerRunner(new Escalator(db), { idleMs: 2_000, onError: logError('escalator') }),
+  outOfOffice: new WorkerRunner(new OutOfOfficeService(db), { idleMs: 5_000, onError: logError('out-of-office') }),
   sealer: new WorkerRunner(new AuditSealer(db), { idleMs: 2_000, onError: logError('audit-sealer') }),
 };
 Object.values(runners).forEach((r) => r.start());
