@@ -13,6 +13,7 @@ import { ComponentService } from '../design/components.js';
 import { MigrationService } from '../design/migration.js';
 import { DataService } from '../data/service.js';
 import { FileService } from '../files/service.js';
+import { scanPolicyFromEnv, type ScanPolicy } from '../files/scanner.js';
 import type { ObjectStore } from '../files/s3.js';
 import type { TokenVerifier } from '../iam/oidc.js';
 import { IntegrationGateway } from '../integration/gateway.js';
@@ -39,6 +40,8 @@ export function composeApi(db: Db, o: {
   /** Settings page defaults (the AI_* variables). With it the admin can change provider, model and budgets at run time; `provider` is then ignored. */
   aiDefaults?: AiConfig; aiConfigService?: AiConfigService;
   rateLimit?: ApiDeps['rateLimit'];
+  /** Virus scan of uploads; default from the VIRUS_SCAN* variables (off when unset). */
+  scan?: ScanPolicy;
 }): Composition {
   const backend = new PgExecutionBackend(db);
   const registry = new ComponentRegistry();
@@ -65,7 +68,7 @@ export function composeApi(db: Db, o: {
   return {
     components,
     deps: {
-      db, backend, inbox, files: new FileService(db, o.store, inbox), artifacts, data, integration,
+      db, backend, inbox, files: new FileService(db, o.store, inbox, o.scan ?? scanPolicyFromEnv()), artifacts, data, integration,
       webhooks: new InboundWebhooks(db, backend, gateway), migrations: new MigrationService(db, backend),
       simulation, assistant, aiAdmin: aiCfg ? new AiAdmin(db, aiCfg, o.aiDefaults ?? configFromEnv()) : undefined, components, ops: new OpsService(db, backend, data), audit: new AuditService(db), realtime: new RealtimeHub(db, (e) => console.error(JSON.stringify({ level: 'warn', msg: `realtime: ${(e as Error).message}` }))),
       verifier: o.verifier, rateLimit: o.rateLimit,

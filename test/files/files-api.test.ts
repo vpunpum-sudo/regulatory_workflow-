@@ -9,6 +9,7 @@ import type { Db } from '../../src/db/pool.js';
 import { ArtifactService, type ScreenBody } from '../../src/design/artifacts.js';
 import { FileService, cleanName, sniff } from '../../src/files/service.js';
 import { MemoryStore, S3Store } from '../../src/files/s3.js';
+import { ScanUnavailableError, type ScanPolicy, type ScanResult } from '../../src/files/scanner.js';
 import { Directory } from '../../src/iam/directory.js';
 import { OidcVerifier } from '../../src/iam/oidc.js';
 import { PgExecutionBackend } from '../../src/runtime/pg-backend.js';
@@ -23,6 +24,8 @@ let server: Server;
 let base: string;
 let token: (user: string) => Promise<string>;
 const store = new MemoryStore();
+// Virus scan policy the server reads on every upload; a test swaps the scanner in and out.
+const scanPolicy: ScanPolicy = { scanner: null, onError: 'reject' };
 const users: Record<string, { groups: string[]; roles: string[] }> = {
   alice: { groups: ['/org/team_a'], roles: ['task_worker'] },
   anna: { groups: ['/org/team_a'], roles: ['task_worker'] },
@@ -109,7 +112,7 @@ before(async () => {
   await artifacts.review(erin, await artifacts.submit(dana, vwf.id, 'v1'), 'approve');
   const inbox = new TaskInbox(db, backend, new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id)));
   server = createApi({
-    db, backend, inbox, files: new FileService(db, store, inbox),
+    db, backend, inbox, files: new FileService(db, store, inbox, scanPolicy),
     verifier: new OidcVerifier({ issuer: ISSUER, audience: 'workflow-api', keys: createLocalJWKSet({ keys: [jwk] }) }),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -265,4 +268,37 @@ test('S3Store round trip against the Dev/Test object store (SeaweedFS)', async (
   assert.ok(PDF.equals(await s3.get('t/ไฟล์ ทดสอบ.pdf')));
   await s3.delete('t/ไฟล์ ทดสอบ.pdf');
   await assert.rejects(s3.get('t/ไฟล์ ทดสอบ.pdf'), /404/);
+});
+
+test('virus scan: infected files are blocked before storage, outages follow the policy, all audited', async () => {
+  await call('alice', 'POST', '/api/workflows/docs_flow/instances', { input: {} });
+  const t = (await call('alice', 'GET', '/api/tasks?view=team')).body.filter((x: any) => x.nodeId === 'a_req').at(-1);
+  let verdict: ScanResult | 'down' = { status: 'clean' };
+  scanPolicy.scanner = { engine: 'fake', scan: async () => { if (verdict === 'down') throw new ScanUnavailableError('virus scanner: connection refused'); return verdict; } };
+  try {
+    const ok = await upload('alice', t.taskId, 'a_req.docs', 'ok.pdf', PDF);
+    assert.equal(ok.status, 200);
+    assert.equal((await db.query('SELECT scan_status FROM files.objects WHERE id = $1', [ok.body.id])).rows[0].scan_status, 'clean');
+
+    verdict = { status: 'infected', signature: 'Eicar-Test-Signature' };
+    const bad = await upload('alice', t.taskId, 'a_req.docs', 'bad.pdf', Buffer.concat([PDF, Buffer.from('x')]));
+    assert.equal(bad.status, 422);
+    assert.match(bad.body.message, /malware/);
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM files.objects WHERE name = 'bad.pdf'`)).rows[0].n, 0, 'nothing stored');
+    const blocked = (await db.query(`SELECT data FROM audit.log WHERE action = 'file.scan_blocked' ORDER BY id DESC LIMIT 1`)).rows[0].data;
+    assert.equal(blocked.signature, 'Eicar-Test-Signature');
+    assert.equal(blocked.name, 'bad.pdf');
+
+    verdict = 'down';
+    assert.equal((await upload('alice', t.taskId, 'a_req.docs', 'down.pdf', PDF)).status, 503, 'fail-safe: no verdict, no file');
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM files.objects WHERE name = 'down.pdf'`)).rows[0].n, 0);
+    scanPolicy.onError = 'allow';
+    const open = await upload('alice', t.taskId, 'a_req.docs', 'down.pdf', PDF);
+    assert.equal(open.status, 200, 'operator chose to accept unscanned files');
+    assert.equal((await db.query('SELECT scan_status FROM files.objects WHERE id = $1', [open.body.id])).rows[0].scan_status, 'unscanned');
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM audit.log WHERE action = 'file.scan_error'`)).rows[0].n, 2);
+  } finally {
+    scanPolicy.scanner = null;
+    scanPolicy.onError = 'reject';
+  }
 });
