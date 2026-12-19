@@ -25,3 +25,26 @@ test('with N API instances each gets 1/N of every limit (rounded up, at least 1)
   assert.deepEqual(perInstanceLimits({ perUser: 600 }, 0), { perUser: 600, authFailuresPerIp: undefined, openPerIp: undefined });
   assert.deepEqual(perInstanceLimits({ perUser: 600 }, Number.NaN), { perUser: 600, authFailuresPerIp: undefined, openPerIp: undefined });
 });
+
+import { SharedRateLimiter } from '../../src/api/rate-limit.js';
+test('shared limiter: counts across instances through the database, falls back to memory when it fails', async () => {
+  const rows = new Map<string, number>();
+  const fakeDb = { query: async (sql: string, args: string[]) => {
+    const k = args.join('|');
+    if (sql.startsWith('INSERT')) { rows.set(k, (rows.get(k) ?? 0) + 1); return { rows: [{ n: rows.get(k) }] }; }
+    if (sql.startsWith('SELECT')) return { rows: rows.has(k) ? [{ n: rows.get(k) }] : [] };
+    return { rows: [] };
+  } } as never;
+  const a = new SharedRateLimiter(fakeDb, 's', 3);
+  const b = new SharedRateLimiter(fakeDb, 's', 3); // another instance, same database
+  assert.equal(await a.take('1.1.1.1'), true);
+  assert.equal(await b.take('1.1.1.1'), true);
+  assert.equal(await a.take('1.1.1.1'), true);
+  assert.equal(await b.blocked('1.1.1.1'), true, 'the second instance sees the first one\'s failures');
+  assert.equal(await b.take('1.1.1.1'), false);
+  assert.equal(await b.blocked('9.9.9.9'), false);
+  const broken = new SharedRateLimiter({ query: async () => { throw new Error('down'); } } as never, 's', 2);
+  assert.equal(await broken.take('x'), true);
+  assert.equal(await broken.take('x'), true);
+  assert.equal(await broken.take('x'), false, 'memory fallback still limits');
+});

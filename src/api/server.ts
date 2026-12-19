@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { RateLimiter, SharedRateLimiter } from './rate-limit.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Db } from '../db/pool.js';
 import type { ApiMetrics } from '../obs/metrics.js';
@@ -133,8 +134,9 @@ export function createApi(deps: ApiDeps): ApiServer {
     routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), h, raw, open, path]);
   const limits = {
     perUser: new RateLimiter(deps.rateLimit?.perUser ?? 600),
-    authFailures: new RateLimiter(deps.rateLimit?.authFailuresPerIp ?? 30),
-    open: new RateLimiter(deps.rateLimit?.openPerIp ?? 300),
+    // Per address and low traffic: counted in the database so a restart or a second instance cannot reset them.
+    authFailures: new SharedRateLimiter(deps.db, 'auth-failures', deps.rateLimit?.authFailuresPerIp ?? 30),
+    open: new SharedRateLimiter(deps.db, 'open', deps.rateLimit?.openPerIp ?? 300),
   };
 
   // Teams that can be chosen for new work; deactivated teams are listed only on /api/admin/teams.
@@ -645,7 +647,7 @@ export function createApi(deps: ApiDeps): ApiServer {
       }
     });
     try {
-      if (limits.authFailures.blocked(ip)) return send(res, 429, { error: 'rate_limited', message: 'too many failed sign-ins' }, { 'retry-after': '60' });
+      if (await limits.authFailures.blocked(ip, typeof req.headers.authorization === 'string')) return send(res, 429, { error: 'rate_limited', message: 'too many failed sign-ins' }, { 'retry-after': '60' });
       const url = new URL(req.url ?? '/', 'http://localhost');
       let handler: Handler | undefined;
       let raw = false;
@@ -666,7 +668,7 @@ export function createApi(deps: ApiDeps): ApiServer {
         }
       }
       if (!handler) return send(res, pathKnown ? 405 : 404, { error: pathKnown ? 'method not allowed' : 'not found' });
-      if (open && !limits.open.take(ip)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
+      if (open && !(await limits.open.take(ip))) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
       const p = open ? (undefined as unknown as Principal) : await principal(req);
       if (!open) seen.user = p.userId;
       if (!open && !limits.perUser.take(p.userId)) return send(res, 429, { error: 'rate_limited', message: 'too many requests' }, { 'retry-after': '60' });
@@ -692,7 +694,7 @@ export function createApi(deps: ApiDeps): ApiServer {
                     : [500, 'internal'];
       if (status === 500) console.error(err);
       // A presented credential that fails counts against the address (guessing); a missing one does not.
-      if (status === 401 && req.headers.authorization) limits.authFailures.take(ip);
+      if (status === 401 && req.headers.authorization) await limits.authFailures.take(ip);
       send(res, status, {
         error: code,
         message: status === 500 ? 'internal error' : (err as Error).message,
@@ -713,31 +715,6 @@ export function perInstanceLimits(limits: NonNullable<ApiDeps['rateLimit']>, ins
   const n = Number.isInteger(instances) && instances >= 1 ? instances : 1;
   const share = (v: number | undefined) => (v === undefined ? undefined : Math.max(1, Math.ceil(v / n)));
   return { perUser: share(limits.perUser), authFailuresPerIp: share(limits.authFailuresPerIp), openPerIp: share(limits.openPerIp) };
-}
-
-/** Fixed one-minute window per key; small and in memory (one API process per node in Dev/Test). */
-class RateLimiter {
-  private readonly windows = new Map<string, { start: number; n: number }>();
-  constructor(private readonly perMinute: number) {}
-  private window(key: string) {
-    const now = Date.now();
-    let w = this.windows.get(key);
-    if (!w || now - w.start >= 60_000) {
-      if (this.windows.size > 50_000) this.windows.clear();
-      w = { start: now, n: 0 };
-      this.windows.set(key, w);
-    }
-    return w;
-  }
-  /** Count one request; false when the key is over its limit. */
-  take(key: string): boolean {
-    const w = this.window(key);
-    w.n += 1;
-    return w.n <= this.perMinute;
-  }
-  blocked(key: string): boolean {
-    return this.window(key).n >= this.perMinute;
-  }
 }
 
 /** Response headers on every answer (ASVS V14.4). The API serves JSON and files only, never pages. */

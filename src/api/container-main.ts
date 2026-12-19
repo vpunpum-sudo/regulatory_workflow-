@@ -69,13 +69,21 @@ const { deps, components } = composeApi(db, {
   // AI_* variables are the defaults; the admin's AI agent settings page overrides them at run time.
   aiDefaults: configFromEnv(),
   verifier,
-  // Counters are per process; with several API instances (RATE_LIMIT_INSTANCES) each gets its share of the limit.
-  rateLimit: perInstanceLimits({ perUser: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 600), authFailuresPerIp: 30, openPerIp: 300 }, Number(process.env.RATE_LIMIT_INSTANCES ?? 1)),
+  // The per-user counter is per process; with several API instances (RATE_LIMIT_INSTANCES) each gets its share of the limit.
+  // Failed sign-ins and open routes per address are counted in the database (src/api/rate-limit.ts), so they are shared and kept.
+  rateLimit: {
+    ...perInstanceLimits({ perUser: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 600) }, Number(process.env.RATE_LIMIT_INSTANCES ?? 1)),
+    authFailuresPerIp: 30, openPerIp: 300,
+  },
 });
 await components.load();
 
 await deps.realtime?.start(); // push to open browsers; pages poll while it is down
 const metrics = new ApiMetrics();
+// Only a request that carries PROXY_SECRET (set by our Cloudflare Worker) may name its visitor's address; X-Forwarded-For and
+// CF-Connecting-IP sent by anyone else are never read. Without the secret all visitors share the proxy's address.
+if (!process.env.PROXY_SECRET) log({ level: 'warn', msg: 'PROXY_SECRET is not set: per-address rate limits cannot tell visitors apart (see docs/phase6/17-rate-limits.md)' });
+else if (process.env.PROXY_SECRET.length < 16) log({ level: 'warn', msg: 'PROXY_SECRET is shorter than 16 characters; use openssl rand -base64 32' });
 const server = createApi({
   ...deps, metrics, accessLog: true,
   trustedProxySecret: process.env.PROXY_SECRET || undefined,
