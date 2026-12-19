@@ -122,3 +122,25 @@ test('the administrator turns self-approval on and off, and it is audited', asyn
   const { rows } = await db.query(`SELECT data FROM audit.log WHERE action = 'iam.settings.update'`);
   assert.deepEqual(rows.map((r) => r.data), [{ allowSelfApproval: false }]);
 });
+
+test('an allowed e-mail has a user before first sign-in, with teams set in advance, and the first sign-in binds to it', async () => {
+  const add = await call('boss@example.test', 'POST', '/api/admin/access', { email: 'Newbie@Example.test' });
+  assert.equal(add.status, 200);
+  const row = ((await call('boss@example.test', 'GET', '/api/admin/access')).body as Array<any>).find((r) => r.email === 'newbie@example.test');
+  assert.ok(row.userId, 'user row exists before any sign-in');
+  assert.equal(row.lastLogin, null);
+  assert.equal((await call('boss@example.test', 'PUT', `/api/admin/users/${row.userId}/teams`, { teams: ['team_x'] })).status, 200);
+  // Team notifications can already reach them.
+  const members = await db.query(
+    `SELECT u.email FROM iam.teams t JOIN iam.team_members m ON m.team_id = t.id JOIN iam.users u ON u.id = m.user_id
+      WHERE t.key = 'team_x' AND u.active AND u.email = 'newbie@example.test'`);
+  assert.equal(members.rowCount, 1);
+  // Allowing again does not create a second row.
+  await call('boss@example.test', 'POST', '/api/admin/access', { email: 'newbie@example.test' });
+  assert.equal((await db.query(`SELECT 1 FROM iam.users WHERE lower(email) = 'newbie@example.test'`)).rowCount, 1);
+  const me = (await call('newbie@example.test', 'GET', '/api/me')).body;
+  assert.equal(me.userId, row.userId, 'same user, subject now the IdP subject');
+  assert.deepEqual(me.teams, ['team_x']);
+  const { rows } = await db.query(`SELECT subject FROM iam.users WHERE id = $1`, [row.userId]);
+  assert.equal(rows[0].subject, 'sub-newbie@example.test');
+});

@@ -56,6 +56,13 @@ export class Directory {
    */
   async signIn(claims: IdentityClaims): Promise<{ principal: Principal; unknownTeams: string[] }> {
     const result = await withTransaction(this.db, async (tx) => {
+      // A user the administrator allowed before their first sign-in is bound to the real IdP subject here.
+      if (claims.email) {
+        await tx.query(
+          `UPDATE iam.users SET subject = $1 WHERE subject = $2
+              AND NOT EXISTS (SELECT 1 FROM iam.users WHERE subject = $1)`,
+          [claims.subject, `pending:${claims.email.toLowerCase()}`]);
+      }
       const { rows } = await tx.query<{ id: string; active: boolean }>(
         `INSERT INTO iam.users (subject, username, email, display_name, last_login_at)
          VALUES ($1, $2, $3, $4, now())
