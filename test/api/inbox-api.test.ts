@@ -12,6 +12,7 @@ import { PgExecutionBackend } from '../../src/runtime/pg-backend.js';
 import { ComponentRegistry } from '../../src/ui/registry.js';
 import { TaskScreenService } from '../../src/ui/task-screens.js';
 import { TaskInbox } from '../../src/work/inbox.js';
+import { OutOfOfficeService } from '../../src/work/out-of-office.js';
 import { freshDb } from '../helpers.js';
 import { designScreen, engineeringGraph, requestScreen, sampleRequest } from '../ui/fixtures.js';
 
@@ -68,7 +69,7 @@ before(async () => {
 
   const screens = new TaskScreenService(backend, registry, (id) => artifacts.screensForDefinition(id));
   server = createApi({
-    db, backend, inbox: new TaskInbox(db, backend, screens),
+    db, backend, inbox: new TaskInbox(db, backend, screens), outOfOffice: new OutOfOfficeService(db),
     verifier: new OidcVerifier({ issuer: ISSUER, audience: 'workflow-api', keys: createLocalJWKSet({ keys: [jwk] }) }),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -237,4 +238,31 @@ test('delete own work item: creator only, in own box, before forwarding, with a 
   assert.equal(next.deleteBlock, 'not_creator');
   assert.equal((await call('bob', 'POST', `/api/tasks/${next.taskId}/delete`, { reason: 'x' })).status, 409);
   assert.equal((await call('alice', 'POST', `/api/tasks/${next.taskId}/delete`, { reason: 'x' })).status, 403, 'alice cannot even see the next team task');
+});
+
+test('bulk actions and out of office through the API', async () => {
+  const mk = async () => {
+    const r = await call('alice', 'POST', '/api/workflows/engineering/instances', { input: {} });
+    return (await call('alice', 'GET', '/api/tasks?view=team')).body.find((x: any) => x.instanceId === r.body.instanceId).taskId as string;
+  };
+  const ids = [await mk(), await mk()];
+  assert.equal((await call(null, 'POST', '/api/tasks/bulk', { action: 'release', taskIds: ids })).status, 401);
+  assert.equal((await call('alice', 'POST', '/api/tasks/bulk', { action: 'release', taskIds: [] })).status, 422);
+  const rel = await call('alice', 'POST', '/api/tasks/bulk', { action: 'release', taskIds: ids });
+  assert.deepEqual(rel.body.map((x: any) => x.ok), [true, true]);
+  assert.deepEqual((await call('bob', 'POST', '/api/tasks/bulk', { action: 'claim', taskIds: ids })).body.map((x: any) => x.ok), [false, false], 'other team: refused per task');
+  assert.deepEqual((await call('alice', 'POST', '/api/tasks/bulk', { action: 'claim', taskIds: ids })).body.map((x: any) => x.ok), [true, true]);
+  assert.deepEqual((await call('alice', 'POST', '/api/tasks/bulk', { action: 'reroute', taskIds: ids, team: 'team_b', reason: 'r' })).body.map((x: any) => x.ok), [false, false], 'workers cannot re-route');
+  assert.deepEqual((await call('boss', 'POST', '/api/tasks/bulk', { action: 'reroute', taskIds: ids, team: 'team_b', reason: 'r' })).body.map((x: any) => x.ok), [true, true]);
+
+  const soon = new Date(Date.now() + 3_600_000).toISOString();
+  const later = new Date(Date.now() + 5 * 3_600_000).toISOString();
+  assert.equal((await call('bob', 'PUT', '/api/out-of-office', { startsAt: soon, endsAt: later, delegate: 'bea' })).status, 200);
+  const got = (await call('bea', 'GET', '/api/out-of-office')).body;
+  assert.equal(got.mine, null);
+  assert.deepEqual(got.team.map((x: any) => [x.username, x.delegate]), [['bob', 'bea']], 'a teammate sees who is away');
+  assert.equal((await call('carol', 'GET', '/api/out-of-office')).body.team.length, 0);
+  assert.equal((await call('bea', 'PUT', '/api/out-of-office', { startsAt: soon, endsAt: later, user: 'bob' })).status, 403, 'only administrators set it for others');
+  assert.equal((await call('bob', 'DELETE', '/api/out-of-office')).status, 200);
+  assert.equal((await call('bob', 'DELETE', '/api/out-of-office')).status, 404);
 });

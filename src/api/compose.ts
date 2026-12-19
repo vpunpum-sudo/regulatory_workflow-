@@ -27,6 +27,7 @@ import { Simulator } from '../sim/simulator.js';
 import { ComponentRegistry } from '../ui/registry.js';
 import { TaskScreenService } from '../ui/task-screens.js';
 import { TaskInbox } from '../work/inbox.js';
+import { OutOfOfficeService } from '../work/out-of-office.js';
 import { RealtimeHub } from './realtime.js';
 import type { ApiDeps } from './server.js';
 
@@ -68,7 +69,7 @@ export function composeApi(db: Db, o: {
   return {
     components,
     deps: {
-      db, backend, inbox, files: new FileService(db, o.store, inbox, o.scan ?? scanPolicyFromEnv()), artifacts, data, integration,
+      db, backend, inbox, outOfOffice: new OutOfOfficeService(db), files: new FileService(db, o.store, inbox, o.scan ?? scanPolicyFromEnv()), artifacts, data, integration,
       webhooks: new InboundWebhooks(db, backend, gateway), migrations: new MigrationService(db, backend),
       simulation, assistant, aiAdmin: aiCfg ? new AiAdmin(db, aiCfg, o.aiDefaults ?? configFromEnv()) : undefined, components, ops: new OpsService(db, backend, data), audit: new AuditService(db), realtime: new RealtimeHub(db, (e) => console.error(JSON.stringify({ level: 'warn', msg: `realtime: ${(e as Error).message}` }))),
       verifier: o.verifier, rateLimit: o.rateLimit,

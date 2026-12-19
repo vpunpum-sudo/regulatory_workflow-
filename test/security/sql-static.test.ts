@@ -14,7 +14,7 @@ const REVIEWED = new Set([
   'open',                                       // migration: a fixed list of open statuses
   "f.status === 'resolved' ? 'DESC' : ''",      // ops: sort direction from a fixed choice
   "lock ? 'FOR UPDATE OF d' : ''",              // data: optional row lock
-  'ORDER', 'OPEN', 'INCIDENT_SELECT', 'sp',     // fixed SQL fragments defined in the same file
+  'ORDER', 'OPEN', 'INCIDENT_SELECT', 'sp', 'SELECT', // fixed SQL fragments defined in the same file
   'USED_BY',                                    // team-admin: fixed sub-query counting what uses a team
 ]);
 
