@@ -23,6 +23,11 @@ export default {
     // so its per-address rate limits count real visitors. Never forward values a visitor sent themselves.
     headers.delete('x-client-ip');
     headers.delete('x-proxy-secret');
+    // Address headers are only ever set by Cloudflare's edge or by us; none is passed on for the API to guess from.
+    headers.delete('x-forwarded-for');
+    headers.delete('x-real-ip');
+    headers.delete('cf-connecting-ip');
+    headers.delete('true-client-ip');
     const visitor = req.headers.get('cf-connecting-ip');
     if (env.PROXY_SECRET && visitor) { headers.set('x-client-ip', visitor); headers.set('x-proxy-secret', env.PROXY_SECRET); }
     try {
