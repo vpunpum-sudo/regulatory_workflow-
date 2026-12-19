@@ -15,7 +15,7 @@ import { offeredFields } from '../ui/designer.js';
 import type { TaskInbox } from '../work/inbox.js';
 import type { ArtifactService, ArtifactKind, ExportedVersion } from '../design/artifacts.js';
 import { describeDiff, diffGraphs } from '../ai/changeset.js';
-import { MAX_UPLOAD_BYTES, type FileService } from '../files/service.js';
+import { MAX_UPLOAD_BYTES, ScanUnavailable, type FileService } from '../files/service.js';
 import type { IntegrationService } from '../integration/service.js';
 import { SignatureError, type InboundWebhooks } from '../integration/inbound.js';
 import type { MigrationService } from '../design/migration.js';
@@ -691,6 +691,7 @@ export function createApi(deps: ApiDeps): ApiServer {
               : err instanceof ConflictError ? [409, 'conflict']
                 : err instanceof SubmissionRejected ? [422, 'submission_rejected']
                   : err instanceof ValidationError ? [422, 'invalid']
+                    : err instanceof ScanUnavailable ? [503, 'scan_unavailable']
                     : [500, 'internal'];
       if (status === 500) console.error(err);
       // A presented credential that fails counts against the address (guessing); a missing one does not.

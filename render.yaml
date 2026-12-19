@@ -40,4 +40,6 @@ services:
         sync: false
       - key: S3_SECRET_KEY
         sync: false
+      # Virus scan of uploads (optional, off unless set): VIRUS_SCAN=clamd, CLAMD_HOST (a clamd service of its own: ClamAV needs >1 GB, so not this instance),
+      # CLAMD_PORT (3310), CLAMD_TIMEOUT_MS (15000), VIRUS_SCAN_ON_ERROR=reject|allow (reject). See docs/phase6/10-virus-scan.md.
       # INTEGRATION_KEK (optional): only for connectors that keep secrets; `openssl rand -base64 32`, add it in the dashboard.

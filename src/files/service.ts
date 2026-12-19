@@ -7,6 +7,7 @@ import type { Principal } from '../iam/directory.js';
 import type { ScreenProjection } from '../ui/types.js';
 import type { TaskInbox } from '../work/inbox.js';
 import type { ObjectStore } from './s3.js';
+import { NO_SCAN, ScanUnavailableError, type ScanPolicy } from './scanner.js';
 
 /**
  * File attachments (Phase 3, component doc.file). Access always goes through a task:
@@ -51,8 +52,11 @@ function fileFields(projection: ScreenProjection) {
 }
 const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
+/** The virus scanner gave no verdict and unscanned uploads are not allowed: the API answers 503. */
+export class ScanUnavailable extends Error {}
+
 export class FileService {
-  constructor(private readonly db: Db, private readonly store: ObjectStore, private readonly inbox: TaskInbox) {}
+  constructor(private readonly db: Db, private readonly store: ObjectStore, private readonly inbox: TaskInbox, private readonly scan: ScanPolicy = NO_SCAN) {}
 
   /**
    * `replaces`: upload a new version of a file in this field (config.versions). The earlier file is
@@ -82,16 +86,42 @@ export class FileService {
     const accept = Array.isArray(field.config.accept) && field.config.accept.length ? (field.config.accept as string[]) : DEFAULT_ACCEPT;
     if (!type || !accept.includes(type)) throw new ValidationError(`file type not allowed (allowed: ${accept.join(', ')})`);
     const id = randomUUID();
+    const scan = await this.virusScan(p, taskId, fieldPath, name, bytes);
     const key = `${instanceId}/${id}`;
     await this.store.put(key, bytes, type);
     const { rows } = await this.db.query(
-      `INSERT INTO files.objects (id, instance_id, task_id, field_path, name, content_type, size_bytes, sha256, storage_key, uploaded_by, replaces_id, version_no)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+      `INSERT INTO files.objects (id, instance_id, task_id, field_path, name, content_type, size_bytes, sha256, storage_key, uploaded_by, replaces_id, version_no, scan_status, scanned_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
       [id, instanceId, taskId, fieldPath, cleanName(name), type, bytes.length, createHash('sha256').update(bytes).digest('hex'), key, p.userId,
-        previous?.id ?? null, previous ? previous.version + 1 : 1],
+        previous?.id ?? null, previous ? previous.version + 1 : 1, scan.status, scan.status === 'clean' ? new Date() : null],
     );
-    await this.audit(p, 'file.upload', id, { taskId, fieldPath, size: bytes.length, type, ...(previous ? { replaces: previous.id, version: previous.version + 1 } : {}) });
+    await this.audit(p, 'file.upload', id, { taskId, fieldPath, size: bytes.length, type, scan: scan.status, ...(scan.engine ? { scanEngine: scan.engine } : {}), ...(previous ? { replaces: previous.id, version: previous.version + 1 } : {}) });
     return toMeta(rows[0]);
+  }
+
+  /**
+   * Scans before anything is stored. Infected: rejected (nothing stored) and audited. No verdict: rejected
+   * unless the operator allowed unscanned uploads; either way it is audited. Scanner off: not audited.
+   */
+  private async virusScan(p: Principal, taskId: string, fieldPath: string, name: string, bytes: Buffer): Promise<{ status: 'clean' | 'unscanned'; engine?: string }> {
+    const scanner = this.scan.scanner;
+    if (!scanner) return { status: 'unscanned' };
+    const info = { taskId, fieldPath, name: cleanName(name), size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), scanEngine: scanner.engine };
+    try {
+      const r = await scanner.scan(bytes);
+      if (r.status === 'infected') {
+        await this.audit(p, 'file.scan_blocked', 'none', { ...info, signature: r.signature });
+        throw new ValidationError('the file was blocked: a virus scan found malware in it');
+      }
+      return { status: 'clean', engine: scanner.engine };
+    } catch (err) {
+      if (!(err instanceof ScanUnavailableError)) throw err;
+      const allow = this.scan.onError === 'allow';
+      console.error(JSON.stringify({ level: 'error', msg: err.message, allowed: allow }));
+      await this.audit(p, 'file.scan_error', 'none', { ...info, error: err.message, allowed: allow });
+      if (!allow) throw new ScanUnavailable('the file could not be checked for viruses right now; try again later');
+      return { status: 'unscanned', engine: scanner.engine };
+    }
   }
 
   /** Files the user may see on this task: those in visible doc.file fields, plus own pending uploads. */
