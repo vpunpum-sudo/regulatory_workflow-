@@ -119,8 +119,8 @@ try {
       if (props.screen) await page.getByLabel('หน้าจอของขั้นตอน').selectOption(props.screen);
     };
     const connect = async (from: string, to: string) => {
-      const s = await node(from).locator('.react-flow__handle.source').boundingBox();
-      const t = await node(to).locator('.react-flow__handle.target').boundingBox();
+      const s = await node(from).locator('.react-flow__handle[data-handleid="r"]').boundingBox();
+      const t = await node(to).locator('.react-flow__handle[data-handleid="l"]').boundingBox();
       await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
       await page.mouse.down();
       await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 10 });
