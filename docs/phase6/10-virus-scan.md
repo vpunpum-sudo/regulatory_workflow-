@@ -20,7 +20,7 @@ API รันบน Render (Docker, แผน free, RAM 512 MB) และบน 
 - **พบมัลแวร์**: ปฏิเสธ (HTTP 422) ไม่เก็บไฟล์เลย (จึงไม่มีไฟล์ติดเชื้อให้ดาวน์โหลดได้) บันทึก `audit.log` action `file.scan_blocked` พร้อมชื่อลายเซ็น ชื่อไฟล์ SHA-256 และผู้อัปโหลด
 - **สแกนไม่ได้** (clamd ล่ม/หมดเวลา/ตอบผิดปกติ): ค่าเริ่มต้นปฏิเสธ (HTTP 503 `scan_unavailable`) บันทึก `file.scan_error`; ถ้าตั้ง `allow` จะรับไฟล์และบันทึกเป็น `unscanned`
 - **สะอาด**: เก็บตามปกติ `files.objects.scan_status = 'clean'`, `scanned_at`, และ `file.upload` มี `scan`/`scanEngine`
-- Migration `031_file_scan.sql` เพิ่มคอลัมน์ `scan_status`, `scanned_at` (ไฟล์เดิมเป็น `unscanned`)
+- Migration `033_file_scan.sql` เพิ่มคอลัมน์ `scan_status`, `scanned_at` (ไฟล์เดิมเป็น `unscanned`)
 
 ## ทดสอบ
 `test/files/scanner.test.ts` (clamd จำลองผ่าน TCP, ไฟล์ใหญ่แบ่งเป็นชิ้น, ล่ม/เงียบ/ตอบผิด, ตัวแปรสภาพแวดล้อม) และ `test/files/files-api.test.ts` (ไฟล์ติดเชื้อถูกบล็อกและไม่ถูกเก็บ, นโยบายเมื่อสแกนไม่ได้, Audit)
