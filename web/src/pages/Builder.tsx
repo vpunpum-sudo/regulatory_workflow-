@@ -11,7 +11,7 @@ import { AiPanel } from './AiPanel';
 import { describeProblems, type Problem } from '../problems';
 import { ConditionEditor } from './ConditionEditor';
 import { conditionText, type FieldInfo } from '../conditions';
-import { NOTE, NO_TEAM, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, spreadPaths, yesNo } from '../swimlane';
+import { NOTE, NO_TEAM, SIZE, laneAt, layeredPositions, layoutSwimlanes, shapeOf, sides, spreadPaths, yesNo } from '../swimlane';
 import { UndoHistory } from '../history';
 import { diagramPicture, printPicture } from '../diagram-export';
 import { align, distribute, type AlignMode, type Axis } from '../align';
@@ -546,7 +546,16 @@ function Editor({ versionId }: { versionId: string }) {
         draggable: false, selectable: false, deletable: false, connectable: false, focusable: false, zIndex: -1, className: 'wf-group-wrap' } as unknown as FlowNode];
     });
     // Notes are drawn in the lanes view, where each lane keeps a column for them.
-    if (view !== 'lanes') return [...frames, ...shownNodes];
+    // Free placement draws the same flowchart shapes as the palette; only the position is the user's own.
+    if (view !== 'lanes') {
+      const drawn = shownNodes.map((n) => {
+        const size = SIZE[shapeOf(n.data.node.type)];
+        const problem = (n.className?.includes('has-problem') ? ' has-problem' : '') + (n.className?.includes('search-hit') ? ' search-hit' : '');
+        return { ...n, type: 'shape', width: size.w, height: size.h, className: `sl-node${problem}`,
+          data: shapeData(n.data.node, body.graph.edges, answers, fields, tr) as unknown as FlowNode['data'] };
+      });
+      return [...frames, ...drawn];
+    }
     const bg = lanes.lanes.map((l) => ({
       id: `${LANE_PREFIX}${l.key}`, type: 'lane', position: { x: l.x, y: 0 }, width: l.width, height: lanes.height,
       data: { name: teamName(l.key), empty: l.key === NO_TEAM }, draggable: false, selectable: false, deletable: false,
@@ -564,7 +573,7 @@ function Editor({ versionId }: { versionId: string }) {
     return [...bg, ...frames, ...shapes, ...extra];
   }, [view, shownNodes, nodes, groups, selected, lanes, dragPos, teams, answers, fields, noteKey, tr('th', 'en')]);
   const laneEdges = useMemo((): FlowEdge[] => {
-    if (view !== 'lanes') return shownEdges;
+    if (view !== 'lanes') return shownEdges.map((e) => ({ ...e, sourceHandle: e.sourceHandle ?? 'r', targetHandle: e.targetHandle ?? 'l' }) as FlowEdge);
     const all = [...lanes.nodes.values()];
     const routed = shownEdges.flatMap((e) => {
       const a = lanes.nodes.get(e.source);
@@ -870,7 +879,7 @@ function Editor({ versionId }: { versionId: string }) {
             nodeTypes={SWIMLANE_NODE_TYPES}
             edgeTypes={SWIMLANE_EDGE_TYPES}
             proOptions={{ hideAttribution: true }}
-            connectionMode={view === 'lanes' ? ConnectionMode.Loose : ConnectionMode.Strict}
+            connectionMode={ConnectionMode.Loose}
             onInit={setFlow}
             onNodesChange={(c) => {
               // In lanes the layout is worked out, so moves are not kept; lanes themselves never change.
