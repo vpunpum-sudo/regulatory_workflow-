@@ -1,4 +1,4 @@
-import { withTransaction, type Db } from '../db/pool.js';
+import { withTransaction, type Db, type Tx } from '../db/pool.js';
 import { ConflictError, ValidationError } from '../engine/errors.js';
 import { ROLES, type Role } from './directory.js';
 
@@ -26,6 +26,21 @@ export const normalizeEmail = (v: string): string => {
   if (e.length > 254 || !EMAIL.test(e)) throw new ValidationError('e-mail is not valid');
   return e;
 };
+
+/** Placeholder subject of a user created before their first sign-in; replaced by the IdP's "sub" at that sign-in. */
+export const pendingSubject = (email: string): string => `pending:${email.toLowerCase()}`;
+
+/**
+ * Makes sure an allowed e-mail has a user row, so teams and roles can be set and team notifications
+ * reach the person before they ever sign in. A person who already has a user row is left alone.
+ */
+export async function ensurePendingUser(tx: Tx | Db, email: string): Promise<void> {
+  const e = email.toLowerCase();
+  await tx.query(
+    `INSERT INTO iam.users (subject, username, email)
+     SELECT $1, $2, $2 WHERE NOT EXISTS (SELECT 1 FROM iam.users WHERE lower(email) = $2)
+     ON CONFLICT (subject) DO NOTHING`, [pendingSubject(e), e]);
+}
 
 export class AccessAdmin {
   private readonly bootstrap: ReadonlySet<string>;
@@ -59,6 +74,7 @@ export class AccessAdmin {
         `INSERT INTO iam.allowed_users (email, note, added_by) VALUES ($1, $2, $3)
          ON CONFLICT (email) DO UPDATE SET note = EXCLUDED.note`, [e, note, actorId]);
       await tx.query('UPDATE iam.users SET active = true WHERE lower(email) = $1', [e]);
+      await ensurePendingUser(tx, e);
     });
     return e;
   }
