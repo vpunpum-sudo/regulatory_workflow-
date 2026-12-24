@@ -146,7 +146,7 @@ try {
     const { ctx, page } = await signIn('alice');
     const item = page.locator('.list li').filter({ hasText: WF }).filter({ hasText: 'm_request' });
     await item.first().click();
-    await page.getByRole('button', { name: 'รับงาน' }).click();
+    await page.getByRole('button', { name: 'รับงาน' }).click({ timeout: 4000 }).catch(() => undefined); // already held items show no Accept button
     await page.waitForTimeout(300);
     await item.first().click();
     await page.locator('[name="m_request.phone"]').fill('  081-234-5678 ');

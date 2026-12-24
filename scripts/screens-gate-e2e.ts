@@ -220,7 +220,7 @@ try {
   const open = async (page: any, nodeId: string) => {
     await page.goto(`${WEB}/#/inbox`);
     await item(page, nodeId).first().click();
-    await page.getByRole('button', { name: 'รับงาน' }).click();
+    await page.getByRole('button', { name: 'รับงาน' }).click({ timeout: 4000 }).catch(() => undefined); // already held items show no Accept button
     await page.waitForTimeout(300);
     await item(page, nodeId).first().click();
   };

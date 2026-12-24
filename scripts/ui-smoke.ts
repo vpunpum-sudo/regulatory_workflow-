@@ -81,7 +81,7 @@ try {
   {
     const { ctx, page } = await signIn('bob');
     await page.getByText('b_design').first().click();
-    await page.getByRole('button', { name: 'รับงาน' }).click();
+    await page.getByRole('button', { name: 'รับงาน' }).click({ timeout: 4000 }).catch(() => undefined); // already held items show no Accept button
     await page.waitForTimeout(300);
     await page.getByText('b_design').first().click();
     await page.fill('input[name="b_design.route_length_m"]', '420');
