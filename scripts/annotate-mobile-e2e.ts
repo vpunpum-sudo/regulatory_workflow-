@@ -93,7 +93,7 @@ try {
   { const nw = page.getByRole('button', { name: '+ สร้างงานใหม่' }); if ((await nw.getAttribute('aria-expanded')) !== 'true') await nw.click(); }
   await page.getByRole('button', { name: `+ ${NAME}` }).click();
   await item(WF, 'a_request').first().click();
-  await page.getByRole('button', { name: 'รับงาน' }).click();
+  await page.getByRole('button', { name: 'รับงาน' }).click({ timeout: 4000 }).catch(() => undefined); // already held items show no Accept button
   await page.waitForTimeout(300);
   if (await item(WF, 'a_request').first().isVisible()) throw new Error('on a phone the open task replaces the list');
   await page.locator('[name="a_request.subject"]').fill('ขอซื้อเครื่องวัดระยะ');
@@ -127,7 +127,7 @@ try {
   // ------------------------------------------------ AT-35: bob draws on the PDF
   ctx = await signIn('bob', desktop);
   await item(WF, 'b_review').first().click();
-  await page.getByRole('button', { name: 'รับงาน' }).click();
+  await page.getByRole('button', { name: 'รับงาน' }).click({ timeout: 4000 }).catch(() => undefined); // already held items show no Accept button
   await page.waitForTimeout(300);
   await item(WF, 'b_review').first().click();
   await page.locator('.wf-files button.wf-link', { hasText: 'quote.pdf' }).click();

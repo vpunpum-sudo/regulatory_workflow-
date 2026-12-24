@@ -122,7 +122,7 @@ async function signIn(username: string, path = '#/inbox') {
 const item = (page: any, nodeId: string) => page.locator('.list li').filter({ hasText: WF }).filter({ hasText: nodeId });
 async function openTask(page: any, nodeId: string) {
   await item(page, nodeId).first().click();
-  await page.getByRole('button', { name: 'รับงาน' }).click();
+  await page.getByRole('button', { name: 'รับงาน' }).click({ timeout: 4000 }).catch(() => undefined); // already held items show no Accept button
   await page.waitForTimeout(300);
   await item(page, nodeId).first().click();
 }

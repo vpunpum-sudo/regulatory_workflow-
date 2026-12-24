@@ -218,7 +218,7 @@ try {
   const b = await signIn('bob', '#/inbox');
   const it = b.page.locator('.list li').filter({ hasText: WF_E });
   await it.first().click();
-  await b.page.getByRole('button', { name: 'รับงาน' }).click();
+  await b.page.getByRole('button', { name: 'รับงาน' }).click({ timeout: 4000 }).catch(() => undefined); // already held items show no Accept button
   await b.page.waitForTimeout(300);
   await it.first().click();
   await b.page.locator('[name="estimate.route_m"]').fill('1250');

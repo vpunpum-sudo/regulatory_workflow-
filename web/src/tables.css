@@ -95,3 +95,9 @@ td button, .row button { white-space: nowrap; }
 .ooo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 18px; border-bottom: 1px solid var(--line); }
 .ooo-form { display: grid; gap: 10px; min-width: min(420px, 80vw); }
 .ooo-form label { display: grid; gap: 4px; }
+
+.owner-filter { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 18px; border-bottom: 1px solid var(--line); }
+.owner-filter button { border-radius: 999px; padding: 3px 12px; }
+.owner-filter button.active { border-color: #1f5fbf; font-weight: 600; background: var(--surface); }
+.task-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.task-actions-title { margin-right: 4px; text-transform: uppercase; letter-spacing: .04em; }
