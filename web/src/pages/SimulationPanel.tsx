@@ -1,4 +1,5 @@
 import { useT } from '../locale';
+import { Flash } from '../flash';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 
@@ -128,7 +129,7 @@ export function SimulationPanel({ versionId, workflow, canEdit, dirty }: { versi
               </tbody></table>
             </div>
           )}
-          {msg && <p className={msg.error ? 'error' : 'ok'}>{msg.text}</p>}
+          <Flash msg={msg} />
           {suite && (
             <div aria-label={tr('ผลทั้งชุด', 'Suite result')}>
               <h4 className={suite.passed === suite.total ? 'ok' : 'error'}>{tr(`ผ่าน ${suite.passed}/${suite.total} กรณี`, `${suite.passed}/${suite.total} cases passed`)}</h4>

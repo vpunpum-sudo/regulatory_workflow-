@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { confirmDialog } from '../confirm';
 import { Skeleton } from '../skeleton';
 import { toast } from '../toast';
 import { api } from '../api';
@@ -111,7 +112,7 @@ export function AiAgentAdmin() {
         </label>
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || !view.apiKey.canStore || newKey.trim().length < 20}>{t('บันทึกคีย์', 'Save key')}</button>
-          {view.apiKey.source === 'saved' && <button type="button" disabled={busy} onClick={() => { if (window.confirm(view.apiKey.environmentSet ? t('ลบคีย์ที่บันทึกไว้ และกลับไปใช้คีย์จาก Environment?', 'Remove the saved key and go back to the environment key?') : t('ลบคีย์ที่บันทึกไว้? จะไม่มีคีย์เหลือ และโมเดลจริงใช้ไม่ได้', 'Remove the saved key? No key will be left and the real model stops working.'))) void run(t('ลบคีย์แล้ว', 'Key removed'), () => api('DELETE', '/api/admin/ai/key')); }}>{t('ลบคีย์ที่บันทึก', 'Remove saved key')}</button>}
+          {view.apiKey.source === 'saved' && <button type="button" disabled={busy} onClick={async () => { if (await confirmDialog(view.apiKey.environmentSet ? t('ลบคีย์ที่บันทึกไว้ และกลับไปใช้คีย์จาก Environment?', 'Remove the saved key and go back to the environment key?') : t('ลบคีย์ที่บันทึกไว้? จะไม่มีคีย์เหลือ และโมเดลจริงใช้ไม่ได้', 'Remove the saved key? No key will be left and the real model stops working.'))) void run(t('ลบคีย์แล้ว', 'Key removed'), () => api('DELETE', '/api/admin/ai/key')); }}>{t('ลบคีย์ที่บันทึก', 'Remove saved key')}</button>}
         </div>
       </form>
 
@@ -146,7 +147,7 @@ export function AiAgentAdmin() {
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || noKey || (going && !confirm)}>{t('บันทึก', 'Save')}</button>
           <button type="button" disabled={busy} onClick={() => fill(view)}>{t('คืนค่าที่แก้', 'Discard edits')}</button>
-          {view.source === 'saved' && <button type="button" disabled={busy} onClick={() => { if (window.confirm(t('ลบค่าที่ตั้งไว้และกลับไปใช้ค่าจาก Environment?', 'Remove the saved settings and go back to the environment defaults?'))) void run(t('กลับไปใช้ค่าจาก Environment แล้ว', 'Back to the environment defaults'), () => api('DELETE', '/api/admin/ai')); }}>{t('กลับไปใช้ค่าจาก Environment', 'Reset to environment defaults')}</button>}
+          {view.source === 'saved' && <button type="button" disabled={busy} onClick={async () => { if (await confirmDialog(t('ลบค่าที่ตั้งไว้และกลับไปใช้ค่าจาก Environment?', 'Remove the saved settings and go back to the environment defaults?'))) void run(t('กลับไปใช้ค่าจาก Environment แล้ว', 'Back to the environment defaults'), () => api('DELETE', '/api/admin/ai')); }}>{t('กลับไปใช้ค่าจาก Environment', 'Reset to environment defaults')}</button>}
         </div>
       </form>
 

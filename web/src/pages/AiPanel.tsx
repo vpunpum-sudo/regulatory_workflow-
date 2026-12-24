@@ -1,4 +1,5 @@
 import { useT } from '../locale';
+import { Flash } from '../flash';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { ImpactView, type Impact } from './Reviews';
@@ -83,7 +84,7 @@ export function AiPanel({ versionId, kind, editable, dirty, onApplied }: {
           <button className="primary" onClick={ask} disabled={busy || !request.trim()}>{busy ? tr('กำลังถาม AI…', 'Asking the AI…') : tr('ขอข้อเสนอจาก AI', 'Ask the AI for a suggestion')}</button>
         </div>
       )}
-      {msg && <p className={msg.error ? 'error' : 'ok'}>{msg.text}</p>}
+      <Flash msg={msg} />
       {rows.map((p, i) => (
         <article key={p.id} className={`ai-proposal ${p.status}`} aria-label={tr(`ข้อเสนอ AI: ${p.request}`, `AI suggestion: ${p.request}`)}>
           <header>

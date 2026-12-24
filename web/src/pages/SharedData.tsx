@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Flash } from '../flash';
+import { confirmDialog } from '../confirm';
 import { api } from '../api';
 import { useT } from '../locale';
 import { FieldHistory } from './FieldHistory';
@@ -58,17 +60,17 @@ export function SharedData() {
     setOpen(dsForm.key);
   });
 
-  const archiveDataset = (d: Dataset) => {
+  const archiveDataset = async (d: Dataset) => {
     const msg = d.archived
       ? tr(`กู้คืนชุดข้อมูล “${d.name}” (${d.key})?`, `Restore dataset “${d.name}” (${d.key})?`)
       : tr(`เก็บถาวรชุดข้อมูล “${d.name}” (${d.key})? หน้าจอที่ใช้อยู่ยังแสดงรายการได้ แต่เลือกชุดนี้ใน Designer และเพิ่มรายการใหม่ไม่ได้ กู้คืนได้ภายหลัง`,
           `Archive dataset “${d.name}” (${d.key})? Screens that already use it keep working, but it can no longer be picked in the Designer or get new entries. You can restore it later.`);
-    if (!window.confirm(msg)) return;
+    if (!(await confirmDialog(msg))) return;
     void run(d.archived ? tr(`กู้คืน ${d.key} แล้ว`, `Restored ${d.key}`) : tr(`เก็บถาวร ${d.key} แล้ว`, `Archived ${d.key}`), () => api('PUT', `/api/data/datasets/${d.key}/archive`, { archived: !d.archived }));
   };
-  const deleteDataset = (d: Dataset) => {
-    if (!window.confirm(tr(`ลบชุดข้อมูล “${d.name}” (${d.key}) พร้อมรายการทั้งหมดและประวัติ? ลบแล้วกู้คืนไม่ได้ (ถ้ามีหน้าจอใช้อยู่ ระบบจะไม่ให้ลบ ให้เก็บถาวรแทน)`,
-      `Delete dataset “${d.name}” (${d.key}) with all its entries and history? This cannot be undone. If a screen uses it, deleting is refused: archive it instead.`))) return;
+  const deleteDataset = async (d: Dataset) => {
+    if (!(await confirmDialog(tr(`ลบชุดข้อมูล “${d.name}” (${d.key}) พร้อมรายการทั้งหมดและประวัติ? ลบแล้วกู้คืนไม่ได้ (ถ้ามีหน้าจอใช้อยู่ ระบบจะไม่ให้ลบ ให้เก็บถาวรแทน)`,
+      `Delete dataset “${d.name}” (${d.key}) with all its entries and history? This cannot be undone. If a screen uses it, deleting is refused: archive it instead.`)))) return;
     void run(tr(`ลบชุดข้อมูล ${d.key} แล้ว`, `Deleted dataset ${d.key}`), async () => {
       await api('DELETE', `/api/data/datasets/${d.key}`);
       if (open === d.key) setOpen(null);
@@ -79,7 +81,7 @@ export function SharedData() {
     <section className="pad shared-data">
       <h2>{tr('ข้อมูลกลาง', 'Shared data')}</h2>
       <p className="muted">{tr('พจนานุกรมข้อมูล (Data Dictionary) และข้อมูลอ้างอิง (Reference Data) ที่ใช้ร่วมกันทุก Workflow · แก้ไขได้เฉพาะทีมเจ้าของ', 'The data dictionary and reference data shared by every workflow. Only the owner team can edit.')}</p>
-      {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
+      <Flash msg={msg} bar />
 
       <h3>{tr('พจนานุกรมข้อมูล', 'Data dictionary')}</h3>
       <table>
@@ -164,8 +166,8 @@ function Records({ ds, onMsg }: { ds: Dataset; onMsg: (m: { text: string; error?
     } catch (e) { onMsg({ text: (e as Error).message, error: true }); }
   };
   const remove = async (code: string) => {
-    if (!window.confirm(tr(`ลบรายการ ${code} ออกจากชุด “${ds.name}” ทุกฉบับรวมประวัติ? ลบแล้วกู้คืนไม่ได้ (ถ้าแค่ไม่ต้องการให้เลือกอีก ให้ใช้ “เลิกใช้ตั้งแต่” แทน เพื่อเก็บประวัติ)`,
-      `Delete entry ${code} from “${ds.name}”, including all its versions? This cannot be undone. To only stop offering it, use “Retire from” instead and keep the history.`))) return;
+    if (!(await confirmDialog(tr(`ลบรายการ ${code} ออกจากชุด “${ds.name}” ทุกฉบับรวมประวัติ? ลบแล้วกู้คืนไม่ได้ (ถ้าแค่ไม่ต้องการให้เลือกอีก ให้ใช้ “เลิกใช้ตั้งแต่” แทน เพื่อเก็บประวัติ)`,
+      `Delete entry ${code} from “${ds.name}”, including all its versions? This cannot be undone. To only stop offering it, use “Retire from” instead and keep the history.`)))) return;
     try {
       await api('DELETE', `/api/data/datasets/${ds.key}/records/${encodeURIComponent(code)}`);
       onMsg({ text: tr(`ลบรายการ ${code} แล้ว`, `Deleted entry ${code}`) });

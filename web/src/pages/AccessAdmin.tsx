@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { confirmDialog } from '../confirm';
 import { toast } from '../toast';
 import { useLive } from '../live';
 import { api } from '../api';
@@ -101,7 +102,7 @@ export function AccessAdmin() {
               </td>
               <td>
                 {r.allowed && !r.bootstrap && r.email && (
-                  <button onClick={() => { if (window.confirm(t(`เพิกถอนสิทธิ์ของ ${r.email}?`, `Revoke access for ${r.email}?`))) void run(t(`เพิกถอน ${r.email} แล้ว`, `Revoked ${r.email}`), () => api('DELETE', `/api/admin/access/${encodeURIComponent(r.email!)}`)); }}>{t('เพิกถอน', 'Revoke')}</button>
+                  <button onClick={async () => { if (await confirmDialog(t(`เพิกถอนสิทธิ์ของ ${r.email}?`, `Revoke access for ${r.email}?`))) void run(t(`เพิกถอน ${r.email} แล้ว`, `Revoked ${r.email}`), () => api('DELETE', `/api/admin/access/${encodeURIComponent(r.email!)}`)); }}>{t('เพิกถอน', 'Revoke')}</button>
                 )}
               </td>
             </tr>

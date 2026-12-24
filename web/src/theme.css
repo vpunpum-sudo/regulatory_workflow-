@@ -266,3 +266,13 @@ details[open] > :not(summary) { animation: rise .22s var(--ease) both; }
   .spin { animation-duration: 2s !important; animation-iteration-count: infinite !important; }
   .skeleton { animation: none; }
 }
+
+/* Confirm dialog (replaces the browser's confirm box) */
+.dialog-backdrop { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px; background: rgba(10, 12, 10, .5); animation: fade .16s var(--ease) both; }
+.dialog { width: min(440px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 22px 22px 18px; box-shadow: 0 20px 60px rgba(0, 0, 0, .3); animation: pop .2s var(--ease) both; }
+.dialog-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--warn-soft); color: var(--warn); margin-bottom: 12px; }
+.dialog-icon svg { width: 20px; height: 20px; }
+.dialog p { margin: 0 0 18px; line-height: 1.6; overflow-wrap: anywhere; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+@keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }

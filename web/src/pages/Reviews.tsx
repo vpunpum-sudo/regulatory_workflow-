@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Flash } from '../flash';
 import { useLive } from '../live';
 import { api } from '../api';
 import { useT } from '../locale';
@@ -143,7 +144,7 @@ export function Reviews() {
   return (
     <section className="pad">
       <h2>{t('คำขอเปลี่ยนแปลงที่รออนุมัติ', 'Change requests awaiting approval')}</h2>
-      {msg && <p className={msg.error ? 'error' : 'ok'}>{msg.text}</p>}
+      <Flash msg={msg} />
       {rows.length === 0 && <p className="muted">{t('ไม่มีคำขอที่รออยู่', 'No pending requests')}</p>}
       {rows.map((c) => (
         <article key={c.id} className="card">
@@ -194,7 +195,7 @@ function ComponentReviews() {
   return (
     <section aria-label={t('Component ที่รออนุมัติ', 'Components awaiting approval')}>
       <h2>{t('Component ที่รออนุมัติ', 'Components awaiting approval')}</h2>
-      {msg && <p className={msg.error ? 'error' : 'ok'}>{msg.text}</p>}
+      <Flash msg={msg} />
       {pending.map((r) => (
         <article key={r.id} className="card">
           <h3>{r.manifest.name.th} <code>{r.key}</code> {r.version}</h3>

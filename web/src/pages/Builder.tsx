@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Skeleton } from '../skeleton';
+import { Flash } from '../flash';
+import { confirmDialog } from '../confirm';
 import { Background, ConnectionMode, Controls, MiniMap, NodeChangeset, Panel, Position, ReactFlow, addEdge, type Connection, type ReactFlowInstance } from '@xyflow/react';
 import { useT } from '../locale';
 import { api, ApiError } from '../api';
@@ -204,17 +207,17 @@ function ArtifactList() {
   const act = async (done: string, fn: () => Promise<unknown>) => {
     try { await fn(); setMsg(null); setNote(done); await load(); } catch (e) { setNote(null); setMsg((e as Error).message); }
   };
-  const archive = (r: ArtifactRow, archived: boolean) => {
+  const archive = async (r: ArtifactRow, archived: boolean) => {
     const q = archived
       ? tr(`เก็บ ${kindName(r)} “${r.name}” (${r.key}) ถาวร? จะไม่แสดงตอนเริ่มงานใหม่และแก้ไขไม่ได้ แต่งานที่กำลังทำอยู่ยังทำต่อได้ตามฉบับที่ใช้งาน และกู้คืนได้ภายหลัง`,
             `Archive ${kindName(r)} “${r.name}” (${r.key})? It will not be offered for new work and cannot be edited. Work in progress continues on its live version, and you can restore it later.`)
       : null;
-    if (q && !window.confirm(q)) return;
+    if (q && !(await confirmDialog(q))) return;
     void act(archived ? tr(`เก็บ ${r.key} แล้ว`, `Archived ${r.key}`) : tr(`กู้คืน ${r.key} แล้ว`, `Restored ${r.key}`),
       () => api('PATCH', `/api/artifacts/${r.kind}/${r.key}`, { archived }));
   };
-  const remove = (r: ArtifactRow) => {
-    if (!window.confirm(tr(`ลบ ${kindName(r)} “${r.name}” (${r.key}) ทั้งฉบับร่าง? ลบแล้วกู้คืนไม่ได้`, `Delete ${kindName(r)} “${r.name}” (${r.key}) and its drafts? This cannot be undone.`))) return;
+  const remove = async (r: ArtifactRow) => {
+    if (!(await confirmDialog(tr(`ลบ ${kindName(r)} “${r.name}” (${r.key}) ทั้งฉบับร่าง? ลบแล้วกู้คืนไม่ได้`, `Delete ${kindName(r)} “${r.name}” (${r.key}) and its drafts? This cannot be undone.`)))) return;
     void act(tr(`ลบ ${r.key} แล้ว`, `Deleted ${r.key}`), () => api('DELETE', `/api/artifacts/${r.kind}/${r.key}`));
   };
   const workflowNodes = useMemo(() => [...new Set(rows.filter((r) => r.kind === 'workflow').flatMap((r) => r.taskNodes ?? []))].sort(), [rows]);
@@ -837,7 +840,7 @@ function Editor({ versionId }: { versionId: string }) {
     setDirty(true);
   };
 
-  if (!v) return <p className="pad">{msg?.text ?? tr('กำลังโหลด…', 'Loading…')}</p>;
+  if (!v) return (msg ? <p className="error pad" role="alert">{msg.text}</p> : <Skeleton label={tr('กำลังโหลด…', 'Loading…')} />);
   if (v.kind !== 'workflow') {
     return <ScreenDesigner versionId={versionId} />;
   }
@@ -866,7 +869,7 @@ function Editor({ versionId }: { versionId: string }) {
         <button onClick={() => exportPicture('pdf')} title={tr('เปิดหน้าพิมพ์ แล้วเลือกบันทึกเป็น PDF', 'Open the print page, then choose to save as PDF')}>{tr('พิมพ์ / PDF', 'Print / PDF')}</button>
         <button onClick={exportFile} title={tr('ไฟล์ Workflow สำหรับนำเข้าระบบอื่น', 'Workflow file to import into another system')}>{tr('ส่งออกไฟล์', 'Export file')}</button>
       </div>
-      {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
+      <Flash msg={msg} bar />
       <div className="canvas-area">
         {editable && <ShapePalette onAdd={(t) => addNode(t)} />}
         <div className="canvas-col">

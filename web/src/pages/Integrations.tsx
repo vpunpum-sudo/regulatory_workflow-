@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Flash } from '../flash';
 import { api } from '../api';
 import { useT } from '../locale';
 
@@ -119,7 +120,7 @@ export function Integrations() {
     <section className="pad integrations">
       <h2>{tr('การเชื่อมต่อระบบภายนอก', 'External connections')}</h2>
       <p className="muted">{tr('Dev/Test: เรียกได้เฉพาะ Mock (Fixture) หรือ Test API ในเครื่อง และเฉพาะ Host ที่อยู่ในรายการอนุญาต · ค่า Secret ไม่แสดงกลับและไม่ถูกบันทึกใน Log', 'Dev/Test: only a mock (fixture) or a local test API can be called, and only hosts on the allow-list. Secret values are never shown again or written to logs.')}</p>
-      {msg && <p className={msg.error ? 'error bar' : 'ok bar'} style={{ whiteSpace: 'pre-wrap' }}>{msg.text}</p>}
+      <Flash msg={msg} bar style={{ whiteSpace: 'pre-wrap' }} />
 
       <h3>Connector</h3>
       <table aria-label={tr('รายการ Connector', 'Connectors')}>
