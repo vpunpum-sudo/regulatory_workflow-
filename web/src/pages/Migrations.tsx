@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Flash } from '../flash';
 import { api } from '../api';
 import { useT } from '../locale';
 
@@ -65,7 +66,7 @@ export function Migrations({ me, canApprove, canEdit }: { me: string; canApprove
     <section className="pad">
       <h2>{t('ย้ายงานที่ค้างไปเวอร์ชันใหม่', 'Move open work to a new release')}</h2>
       <p className="muted">{t('งานที่เริ่มแล้วจะทำต่อบนเวอร์ชันเดิมเสมอ หน้านี้ใช้ย้ายงานไปเวอร์ชันใหม่ทีละรายการ: เขียนแผน → จำลองผล → ผู้อื่นอนุมัติ → ย้ายทีละงาน', 'Work that has started always continues on its original release. Use this page to move work to a new release one item at a time: write a plan → simulate → someone else approves → move each item.')}</p>
-      {msg && <p className={msg.error ? 'error' : 'ok'}>{msg.text}</p>}
+      <Flash msg={msg} />
 
       <table aria-label={t('แผนการย้ายงาน', 'Migration plans')}>
         <thead><tr><th>Workflow</th><th>{t('จาก → ไป', 'From → to')}</th><th>Node Map</th><th>{t('หมายเหตุ', 'Note')}</th><th>{t('สถานะ', 'Status')}</th><th>{t('ย้ายแล้ว', 'Moved')}</th><th /></tr></thead>

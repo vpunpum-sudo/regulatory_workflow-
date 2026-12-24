@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Flash } from '../flash';
 import { useLive } from '../live';
 import { api } from '../api';
 import { FlowProgress, type FlowView, type StepCounts, type StepTimes } from './FlowProgress';
@@ -269,7 +270,7 @@ export function Operations() {
   return (
     <section className="pad">
       <h2>{tr('ติดตามงานและจัดการข้อขัดข้อง', 'Track work and handle incidents')}</h2>
-      {msg && <p className={msg.error ? 'error' : 'ok'}>{msg.text}</p>}
+      <Flash msg={msg} />
 
       {dash && (
         <section aria-label={tr('ภาพรวม', 'Overview')} className="ops-grid">

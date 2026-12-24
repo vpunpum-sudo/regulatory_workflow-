@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Skeleton } from '../skeleton';
+import { Flash } from '../flash';
 import { AiPanel } from './AiPanel';
 import { ConditionEditor } from './ConditionEditor';
 import type { FieldInfo } from '../conditions';
@@ -156,7 +158,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
     await load();
   });
 
-  if (!v || !body) return <p className="pad">{msg?.text ?? tr('กำลังโหลด…', 'Loading…')}</p>;
+  if (!v || !body) return (msg ? <p className="error pad" role="alert">{msg.text}</p> : <Skeleton label={tr('กำลังโหลด…', 'Loading…')} />);
 
   const addComponent = (key: string, name: string) => {
     const f = newField(body, key, name, ownerRoles.length ? [...new Set(ownerRoles)] : []);
@@ -202,7 +204,7 @@ export function ScreenDesigner({ versionId }: { versionId: string }) {
         <button aria-pressed={aiOpen} onClick={() => setAiOpen(!aiOpen)}>{tr('ผู้ช่วย AI', 'AI assistant')}</button>
         {editable && <button className="primary" onClick={submit}>{tr('ส่งขออนุมัติ', 'Submit for approval')}</button>}
       </div>
-      {msg && <p className={msg.error ? 'error bar' : 'ok bar'}>{msg.text}</p>}
+      <Flash msg={msg} bar />
       <div className="designer-area">
         <aside className="palette">
           <h4>Component</h4>

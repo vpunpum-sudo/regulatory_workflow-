@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { confirmDialog } from '../confirm';
+import { Skeleton } from '../skeleton';
+import { toast } from '../toast';
 import { api } from '../api';
 import { dateLocale, useLocale, useT } from '../locale';
 import '../aiadmin.css';
@@ -29,7 +32,6 @@ export function AiAgentAdmin() {
   const [form, setForm] = useState({ provider: 'off' as Provider, model: '', monthly: '', perUser: '' });
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
   const [test, setTest] = useState<Test | null>(null);
   const [busy, setBusy] = useState(false);
   const [newKey, setNewKey] = useState('');
@@ -41,11 +43,11 @@ export function AiAgentAdmin() {
   useEffect(() => void load(), []);
   const run = async (what: string, fn: () => Promise<View | Test | unknown>) => {
     setBusy(true);
-    try { const r = await fn(); setSaved(what); setError(null); if (r && typeof r === 'object' && 'config' in r) { setView(r as View); fill(r as View); setConfirm(false); } } catch (e) { setError((e as Error).message); setSaved(null); }
+    try { const r = await fn(); toast(what); setError(null); if (r && typeof r === 'object' && 'config' in r) { setView(r as View); fill(r as View); setConfirm(false); } } catch (e) { setError((e as Error).message);  }
     setBusy(false);
   };
 
-  if (!view) return error ? <p className="error pad" role="alert">{error}</p> : <p className="pad">{t('กำลังโหลด…', 'Loading…')}</p>;
+  if (!view) return error ? <p className="error pad" role="alert">{error}</p> : <Skeleton label={t('กำลังโหลด…', 'Loading…')} />;
 
   const going = form.provider === 'anthropic' && view.config.provider !== 'anthropic';
   const noKey = form.provider === 'anthropic' && !view.apiKeyConfigured;
@@ -68,7 +70,6 @@ export function AiAgentAdmin() {
           'The AI only drafts workflow changes; it never saves or publishes on its own, and a person must apply them and pass the normal approval. Changes here take effect at once, with no restart, and every change is written to the audit log.')}
       </p>
       {error && <p className="error" role="alert">{error}</p>}
-      {saved && <p className="ok" role="status">{saved}</p>}
 
       <div className="grid">
         <div className="card">
@@ -111,7 +112,7 @@ export function AiAgentAdmin() {
         </label>
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || !view.apiKey.canStore || newKey.trim().length < 20}>{t('บันทึกคีย์', 'Save key')}</button>
-          {view.apiKey.source === 'saved' && <button type="button" disabled={busy} onClick={() => { if (window.confirm(view.apiKey.environmentSet ? t('ลบคีย์ที่บันทึกไว้ และกลับไปใช้คีย์จาก Environment?', 'Remove the saved key and go back to the environment key?') : t('ลบคีย์ที่บันทึกไว้? จะไม่มีคีย์เหลือ และโมเดลจริงใช้ไม่ได้', 'Remove the saved key? No key will be left and the real model stops working.'))) void run(t('ลบคีย์แล้ว', 'Key removed'), () => api('DELETE', '/api/admin/ai/key')); }}>{t('ลบคีย์ที่บันทึก', 'Remove saved key')}</button>}
+          {view.apiKey.source === 'saved' && <button type="button" disabled={busy} onClick={async () => { if (await confirmDialog(view.apiKey.environmentSet ? t('ลบคีย์ที่บันทึกไว้ และกลับไปใช้คีย์จาก Environment?', 'Remove the saved key and go back to the environment key?') : t('ลบคีย์ที่บันทึกไว้? จะไม่มีคีย์เหลือ และโมเดลจริงใช้ไม่ได้', 'Remove the saved key? No key will be left and the real model stops working.'))) void run(t('ลบคีย์แล้ว', 'Key removed'), () => api('DELETE', '/api/admin/ai/key')); }}>{t('ลบคีย์ที่บันทึก', 'Remove saved key')}</button>}
         </div>
       </form>
 
@@ -146,7 +147,7 @@ export function AiAgentAdmin() {
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || noKey || (going && !confirm)}>{t('บันทึก', 'Save')}</button>
           <button type="button" disabled={busy} onClick={() => fill(view)}>{t('คืนค่าที่แก้', 'Discard edits')}</button>
-          {view.source === 'saved' && <button type="button" disabled={busy} onClick={() => { if (window.confirm(t('ลบค่าที่ตั้งไว้และกลับไปใช้ค่าจาก Environment?', 'Remove the saved settings and go back to the environment defaults?'))) void run(t('กลับไปใช้ค่าจาก Environment แล้ว', 'Back to the environment defaults'), () => api('DELETE', '/api/admin/ai')); }}>{t('กลับไปใช้ค่าจาก Environment', 'Reset to environment defaults')}</button>}
+          {view.source === 'saved' && <button type="button" disabled={busy} onClick={async () => { if (await confirmDialog(t('ลบค่าที่ตั้งไว้และกลับไปใช้ค่าจาก Environment?', 'Remove the saved settings and go back to the environment defaults?'))) void run(t('กลับไปใช้ค่าจาก Environment แล้ว', 'Back to the environment defaults'), () => api('DELETE', '/api/admin/ai')); }}>{t('กลับไปใช้ค่าจาก Environment', 'Reset to environment defaults')}</button>}
         </div>
       </form>
 

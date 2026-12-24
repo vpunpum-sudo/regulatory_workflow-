@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Toaster } from './toast';
+import { ConfirmHost } from './confirm';
 import { useLive } from './live';
 import {
   Activity, ArrowRightLeft, Bot, LayoutDashboard, LayoutGrid, X, ClipboardCheck, Database, Inbox, LogOut, PanelLeftClose, PanelLeftOpen,
@@ -177,6 +179,8 @@ export function Shell(props: {
         </header>
         {props.children}
       </div>
+      <ConfirmHost />
+      <Toaster closeLabel={en ? 'Dismiss' : 'ปิด'} />
       <nav className="bottom-bar" aria-label={T.bottom}>
         {primary.map(({ page, label, icon: Icon, count }) => (
           <a key={page} href={`#/${page}`} className={props.page === page ? 'active' : ''} aria-current={props.page === page ? 'page' : undefined}>

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { confirmDialog } from '../confirm';
+import { toast } from '../toast';
 import { useLive } from '../live';
 import { api } from '../api';
 import { useT } from '../locale';
@@ -26,7 +28,6 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
   const [unit, setUnit] = useState({ key: '', name: '' });
   const [editing, setEditing] = useState<{ key: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
 
   const load = async () => {
     try {
@@ -39,7 +40,7 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
   useEffect(() => void load(), [refresh]);
   useLive(load, true, ['teams']);
   const run = async (what: string, fn: () => Promise<unknown>) => {
-    try { await fn(); setSaved(what); setError(null); await load(); onChanged?.(); } catch (e) { setError((e as Error).message); setSaved(null); }
+    try { await fn(); toast(what); setError(null); await load(); onChanged?.(); } catch (e) { setError((e as Error).message);  }
   };
 
   return (
@@ -50,7 +51,6 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
           'Teams decide who receives the work at each workflow step. A team key cannot change after it is created. A team that has members or is used by a workflow cannot be deleted; deactivate it instead (existing members and open work continue, but the team cannot be chosen for new work).')}
       </p>
       {error && <p className="error" role="alert">{error}</p>}
-      {saved && <p className="ok" role="status">{saved}</p>}
 
       <details className="card" open={units.length === 0}>
         <summary>{units.length === 0 ? t('เริ่มจากเพิ่มหน่วยงานก่อน (Add an org unit first)', 'Add an org unit first') : `${t('หน่วยงาน (Org units)', 'Org units')}: ${units.map((u) => u.name).join(', ')}`}</summary>
@@ -93,10 +93,10 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
               <td><div className="row">
                 {editing?.key !== tm.key && <button onClick={() => setEditing({ key: tm.key, name: tm.name })}>{t('เปลี่ยนชื่อ', 'Rename')}</button>}
                 {tm.active
-                  ? <button onClick={() => { if (window.confirm(t(`ปิดใช้งานทีม ${tm.name}? สมาชิกและงานเดิมยังอยู่ แต่เลือกทีมนี้ให้งานใหม่ไม่ได้`, `Deactivate team ${tm.name}? Members and open work stay, but the team cannot be chosen for new work.`))) void run(t(`ปิดใช้งานทีม ${tm.name} แล้ว`, `Deactivated team ${tm.name}`), () => api('PATCH', `/api/admin/teams/${tm.key}`, { active: false })); }}>{t('ปิดใช้งาน', 'Deactivate')}</button>
+                  ? <button onClick={async () => { if (await confirmDialog(t(`ปิดใช้งานทีม ${tm.name}? สมาชิกและงานเดิมยังอยู่ แต่เลือกทีมนี้ให้งานใหม่ไม่ได้`, `Deactivate team ${tm.name}? Members and open work stay, but the team cannot be chosen for new work.`))) void run(t(`ปิดใช้งานทีม ${tm.name} แล้ว`, `Deactivated team ${tm.name}`), () => api('PATCH', `/api/admin/teams/${tm.key}`, { active: false })); }}>{t('ปิดใช้งาน', 'Deactivate')}</button>
                   : <button onClick={() => void run(t(`เปิดใช้งานทีม ${tm.name} อีกครั้งแล้ว`, `Reactivated team ${tm.name}`), () => api('PATCH', `/api/admin/teams/${tm.key}`, { active: true }))}>{t('เปิดใช้งานอีกครั้ง', 'Reactivate')}</button>}
                 {tm.members === 0 && tm.workflows === 0 ? (
-                  <button onClick={() => { if (window.confirm(t(`ลบทีม ${tm.name} (${tm.key})? ลบแล้วกู้คืนไม่ได้`, `Delete team ${tm.name} (${tm.key})? This cannot be undone.`))) void run(t(`ลบทีม ${tm.name} แล้ว`, `Deleted team ${tm.name}`), () => api('DELETE', `/api/admin/teams/${tm.key}`)); }}>{t('ลบ', 'Delete')}</button>
+                  <button onClick={async () => { if (await confirmDialog(t(`ลบทีม ${tm.name} (${tm.key})? ลบแล้วกู้คืนไม่ได้`, `Delete team ${tm.name} (${tm.key})? This cannot be undone.`))) void run(t(`ลบทีม ${tm.name} แล้ว`, `Deleted team ${tm.name}`), () => api('DELETE', `/api/admin/teams/${tm.key}`)); }}>{t('ลบ', 'Delete')}</button>
                 ) : (
                   <button disabled title={t(
                     `ลบไม่ได้: ทีมนี้มีสมาชิก ${tm.members} คน และถูกใช้ใน ${tm.workflows} Workflow/หน้าจอ — ย้ายสมาชิกออกและเลิกใช้ในงานออกแบบก่อน หรือใช้ "ปิดใช้งาน" แทน`,

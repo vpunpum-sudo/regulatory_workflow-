@@ -231,3 +231,98 @@ tr.sel, tr.sel:hover { background: var(--accent-soft); }
 
 /* Screen Designer: every column scrolls on its own to the very last item, with room under it (also under a phone's browser bar). */
 .designer .palette, .designer .preview, .designer .inspector { padding-bottom: 56px; overscroll-behavior: contain; }
+
+/* ---- Polish: toasts, skeletons, smoother motion ---- */
+html { scroll-behavior: smooth; }
+.toasts { position: fixed; z-index: 60; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; max-width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 11px 12px 11px 14px; background: var(--primary); color: var(--primary-ink); border-radius: var(--r); box-shadow: 0 8px 28px rgba(0, 0, 0, .22); font-size: 14px; animation: toast-in .24s var(--ease) both; }
+.toast > svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
+:root[data-theme='dark'] .toast > svg { color: var(--ok); }
+.toast.error { background: var(--bad); color: #fff; }
+.toast.error > svg { color: #fff; }
+.toast span { flex: 1; overflow-wrap: anywhere; }
+.toast .toast-x { min-height: 0; padding: 4px; border: 0; background: transparent; color: inherit; opacity: .7; border-radius: 50%; display: grid; place-items: center; }
+.toast .toast-x:hover:not(:disabled) { background: rgba(255, 255, 255, .16); opacity: 1; }
+.toast .toast-x svg { width: 14px; height: 14px; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (max-width: 700px) { .toasts { left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); max-width: none; } }
+
+.skeleton-wrap { display: flex; flex-direction: column; gap: 14px; }
+.skeleton { border-radius: var(--r-sm); background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
+.sk-title { height: 26px; width: 38%; }
+.sk-row { height: 54px; border-radius: var(--r); }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+/* Cards that link somewhere lift slightly; buttons that wait for the server show it */
+button:disabled { cursor: not-allowed; }
+button[aria-busy='true'] { cursor: progress; opacity: .75; }
+.card { transition: box-shadow .2s var(--ease), border-color .2s var(--ease); }
+details > summary { cursor: pointer; transition: color .15s var(--ease); }
+details[open] > :not(summary) { animation: rise .22s var(--ease) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .spin { animation-duration: 2s !important; animation-iteration-count: infinite !important; }
+  .skeleton { animation: none; }
+}
+
+/* Confirm dialog (replaces the browser's confirm box) */
+.dialog-backdrop { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px; background: rgba(10, 12, 10, .5); animation: fade .16s var(--ease) both; }
+.dialog { width: min(440px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 22px 22px 18px; box-shadow: 0 20px 60px rgba(0, 0, 0, .3); animation: pop .2s var(--ease) both; }
+.dialog-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--warn-soft); color: var(--warn); margin-bottom: 12px; }
+.dialog-icon svg { width: 20px; height: 20px; }
+.dialog p { margin: 0 0 18px; line-height: 1.6; overflow-wrap: anywhere; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+@keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---- Visual pass: hierarchy, spacing, empty states, tables, canvas ---- */
+/* the old ".shell header" bar style must not leak into card headers */
+.shell .panel-head { padding: 0; background: none; border: 0; gap: 12px; align-items: center; }
+.panel { padding: 20px 22px 12px; }
+.panel-head h3 { font-size: 17px; }
+.stat-tile { transition: transform .18s var(--ease), box-shadow .18s var(--ease); }
+.stat-tile:hover { transform: translateY(-2px); }
+.empty { background: var(--surface-2); border: 1px dashed var(--line-strong); border-radius: var(--r); padding: 22px 12px; margin: 6px 0 12px; }
+
+.empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; color: var(--ink-3); padding: 72px 24px; }
+.empty-state svg { width: 44px; height: 44px; padding: 11px; box-sizing: border-box; border-radius: 14px; background: var(--surface-2); color: var(--ink-3); border: 1px solid var(--line); }
+.empty-state p { margin: 0; font-size: 15px; }
+.empty-state.small { padding: 44px 16px; }
+.empty-state.small svg { width: 36px; height: 36px; padding: 8px; }
+
+/* Tables: action cells stay real table cells, buttons are compact and aligned */
+td.row { display: table-cell; margin: 0; min-width: 200px; }
+td button, td .file { min-height: 32px; padding: 5px 13px; font-size: 13px; margin: 3px 6px 3px 0; }
+td button.link, td button.link-plain { min-height: 0; padding: 0; margin: 0; }
+td:last-child { padding-right: 18px; }
+th { font-weight: 600; letter-spacing: .01em; text-transform: none; }
+tbody tr:hover > td { background: var(--surface-2); }
+.card table tbody tr:hover > td { background: transparent; }
+form.row, div.row { gap: 10px; }
+h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+
+/* Diagram canvas: controls and mini-map match the rest of the app */
+.react-flow__minimap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow); overflow: hidden; }
+.react-flow__controls { border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow); overflow: hidden; }
+.react-flow__controls-button { background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--line); }
+.react-flow__controls-button:hover { background: var(--surface-2); }
+.react-flow__controls-button svg { fill: currentColor; }
+:root[data-theme='dark'] .react-flow__minimap-mask { fill: rgba(0, 0, 0, .45); }
+.builder .toolbar { gap: 8px; row-gap: 8px; }
+.builder .toolbar button { min-height: 32px; padding: 5px 14px; font-size: 13px; }
+.builder .toolbar strong { font-size: 15px; }
+.task-list li + li { border-top: 1px solid var(--line); }
+.task-list li + li a { border-top: 0; }
+.task-list li a { padding: 13px 12px; margin: 2px -12px; }
+.task-list li:hover, .task-list li:hover + li { border-top-color: transparent; }
+/* Dark mode: the diagram stays a light "paper"; its overlays follow suit so nothing looks cut out */
+:root[data-theme='dark'] .react-flow__minimap { background: #f3f4ef; border-color: var(--line-strong); }
+:root[data-theme='dark'] .react-flow__minimap-mask { fill: rgba(20, 24, 20, .18); }
+:root[data-theme='dark'] .react-flow__panel input { background: #fff; color: #17191c; border-color: #cfd2c8; }
+:root[data-theme='dark'] .react-flow__panel input::placeholder { color: #80868d; }
+.problem-bar.ok { color: var(--ok); }
+@media (max-width: 700px) {
+  .stat-row > :last-child:nth-child(odd) { grid-column: 1 / -1; min-height: 80px; }
+}
