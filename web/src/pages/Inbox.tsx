@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Inbox as InboxIcon } from 'lucide-react';
 import { useLive } from '../live';
 import { api, ApiError, download, upload } from '../api';
 import { Annotator } from '../annotate/Annotator';
@@ -249,7 +250,7 @@ export function Inbox() {
         )}
         {bulkMsg && <p className="muted small pad" role="status">{bulkMsg}</p>}
         {msg && <p className="error">{msg}</p>}
-        {items.length === 0 && <p className="muted pad">{en ? 'No work items' : 'ไม่มีงาน'}</p>}
+        {items.length === 0 && <div className="empty-state small"><InboxIcon aria-hidden="true" /><p>{en ? 'No work items' : 'ไม่มีงาน'}</p></div>}
         <ul>
           {items.map((t) => (
             <li key={t.taskId} className={`${open?.taskId === t.taskId ? 'sel' : ''} ${t.slaState === 'breached' ? 'late' : ''}`} onClick={() => setOpen(t)}>
@@ -264,7 +265,7 @@ export function Inbox() {
       </section>
       <section className="detail">
         {open && <button className="back-to-list" onClick={() => setOpen(null)}>{en ? '← Back to list' : '← กลับไปที่รายการ'}</button>}
-        {current ? <TaskDetail key={current.taskId} item={current} me={me} onDone={() => { setOpen(null); load(); }} act={act} /> : <p className="muted pad">{en ? 'Pick a work item from the list' : 'เลือกงานจากรายการ'}</p>}
+        {current ? <TaskDetail key={current.taskId} item={current} me={me} onDone={() => { setOpen(null); load(); }} act={act} /> : <div className="empty-state"><InboxIcon aria-hidden="true" /><p>{en ? 'Pick a work item from the list' : 'เลือกงานจากรายการ'}</p></div>}
       </section>
       <style>{screenCss}</style>
     </div>
