@@ -57,6 +57,30 @@ function FlowThumb({ item, en }: { item: Item; en: boolean }) {
   );
 }
 
+interface AskField { key: string; label: string; required?: boolean; placeholder?: string }
+/** In-app replacement for window.prompt: a small form in the page's own dialog. */
+function AskDialog({ title, hint, fields, submitLabel, onSubmit, onClose }: { title: string; hint?: string; fields: AskField[]; submitLabel: string; onSubmit: (v: Record<string, string>) => void; onClose: () => void }) {
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [locale] = useLocale();
+  const en = locale === 'en';
+  const ok = fields.every((f) => !f.required || (vals[f.key] ?? '').trim());
+  const go = () => { if (ok) { onSubmit(Object.fromEntries(fields.map((f) => [f.key, (vals[f.key] ?? '').trim()]))); onClose(); } };
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form className="ooo-form" onSubmit={(e) => { e.preventDefault(); go(); }}>
+        {hint && <p className="muted small">{hint}</p>}
+        {fields.map((f, i) => (
+          <label key={f.key}>{f.label}<input autoFocus={i === 0} value={vals[f.key] ?? ''} placeholder={f.placeholder} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })} /></label>
+        ))}
+        <div className="row">
+          <button type="submit" className="primary" disabled={!ok}>{submitLabel}</button>
+          <button type="button" onClick={onClose}>{en ? 'Cancel' : 'ยกเลิก'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 interface Ooo { username: string; startsAt: string; endsAt: string; delegate: string | null; note: string | null; active: boolean }
 /** datetime-local value (local time) for a Date. */
 const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -146,16 +170,8 @@ export function Inbox() {
       await load();
     } catch (e) { setMsg((e as Error).message); }
   };
-  const bulkAsk = (action: 'delegate' | 'reroute') => {
-    if (action === 'delegate') {
-      const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)');
-      if (u) void bulk('delegate', { username: u });
-    } else {
-      const team = window.prompt(en ? 'Move to team (key)' : 'ย้ายไปทีม (key)');
-      const reason = team ? window.prompt(en ? 'Reason (required)' : 'เหตุผล (จำเป็นต้องระบุ)') : null;
-      if (team && reason) void bulk('reroute', { team, reason });
-    }
-  };
+  const [ask, setAsk] = useState<'delegate' | 'reroute' | null>(null);
+  const bulkAsk = (action: 'delegate' | 'reroute') => setAsk(action);
   const [teams, setTeams] = useState<string[]>([]);
   const [startable, setStartable] = useState<{ key: string; name: string; release: number; startTeams: string[] }[] | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -237,11 +253,13 @@ export function Inbox() {
             <span className="muted small">{en ? 'Away in my team: ' : 'เพื่อนร่วมทีมที่ลา: '}{ooo.team.filter((o) => o.username !== ooo.mine?.username).map((o) => `${o.username} (${fmt(o.endsAt, en)})`).join(', ')}</span>
           )}
         </div>
+        {ask === 'delegate' && <AskDialog title={en ? `Forward ${picked.size} selected` : `ส่งต่อ ${picked.size} รายการที่เลือก`} hint={en ? 'Name a colleague in the same team.' : 'ระบุเพื่อนร่วมทีมเดียวกัน'} fields={[{ key: 'username', label: en ? 'Username' : 'ชื่อผู้ใช้ (username)', required: true, placeholder: en ? 'e.g. somchai' : 'เช่น somchai' }]} submitLabel={en ? 'Forward' : 'ส่งต่อ'} onSubmit={(v) => void bulk('delegate', { username: v.username! })} onClose={() => setAsk(null)} />}
+        {ask === 'reroute' && <AskDialog title={en ? `Move ${picked.size} selected to another team` : `ย้ายทีม ${picked.size} รายการที่เลือก`} fields={[{ key: 'team', label: en ? 'Team (key)' : 'ทีม (key)', required: true }, { key: 'reason', label: en ? 'Reason (required)' : 'เหตุผล (จำเป็นต้องระบุ)', required: true }]} submitLabel={en ? 'Move' : 'ย้ายทีม'} onSubmit={(v) => void bulk('reroute', { team: v.team!, reason: v.reason! })} onClose={() => setAsk(null)} />}
         {oooOpen && <OutOfOfficeDialog en={en} current={ooo.mine} onClose={() => setOooOpen(false)} onChanged={() => { loadOoo(); load(); }} />}
         {view === 'team' && items.length > 0 && (
           <div className="owner-filter" role="group" aria-label={en ? 'Filter by owner' : 'กรองตามผู้รับงาน'}>
             {([['all', en ? 'All team work' : 'งานทีมทั้งหมด', items.length], ['mine', en ? 'Mine' : 'งานของฉัน', count('mine')], ['free', en ? 'Not accepted' : 'ยังไม่มีผู้รับ', count('free')], ['others', en ? 'Taken by others' : 'คนอื่นรับแล้ว', count('others')]] as const).map(([k, label, n]) => (
-              <button key={k} type="button" className={owner === k ? 'active' : ''} aria-pressed={owner === k} onClick={() => setOwner(k)}>{label} <span className="muted">({n})</span></button>
+              <button key={k} type="button" className={owner === k ? 'active' : ''} aria-pressed={owner === k} onClick={() => { setOwner(k); setPicked(new Set()); }}>{label} <span className="muted">({n})</span></button>
             ))}
           </div>
         )}
@@ -253,7 +271,7 @@ export function Inbox() {
               <span className="bulk-actions">
                 <button onClick={() => bulk('claim')}>{en ? 'Accept' : 'รับงาน'}</button>
                 <button onClick={() => bulk('release')}>{en ? 'Return to queue' : 'คืนเข้าคิว'}</button>
-                <button onClick={() => bulkAsk('delegate')}>{en ? 'Delegate' : 'ส่งต่อ'}</button>
+                <button onClick={() => bulkAsk('delegate')}>{en ? 'Forward' : 'ส่งต่อ'}</button>
                 {isAdmin && <button onClick={() => bulkAsk('reroute')}>{en ? 'Move to team' : 'ย้ายทีม'}</button>}
               </span>
             )}
@@ -355,6 +373,7 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
     } catch (e) { setMsg((e as Error).message); }
   };
   const mine = item.claimedBy === me;
+  const [forwarding, setForwarding] = useState(false);
   const canDraft = !!screen && screen.fields.some((f) => f.mode === 'edit') && item.claimedBy === me;
 
   return (
@@ -376,11 +395,12 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
         {!mine && item.claimedBy && <>{en ? `Accepted by ${item.claimedByName ?? '—'} on ${fmt(item.claimedAt, en)}` : `${item.claimedByName ?? '—'} รับงานแล้วเมื่อ ${fmt(item.claimedAt, en)}`}</>}
         {!item.claimedBy && <>{en ? 'Waiting in the team queue. Accept it to start working and let the team know it is taken.' : 'งานรออยู่ในคิวของทีม กด "รับงาน" เพื่อตอบรับว่าได้รับงานแล้วและเริ่มดำเนินการ'}</>}
       </div>
+      {forwarding && <AskDialog title={en ? 'Forward this work item' : 'ส่งต่องานนี้'} hint={en ? 'It moves to the colleague you name (same team) and leaves your box.' : 'งานจะย้ายไปที่เพื่อนร่วมทีมที่ระบุ และออกจากกล่องของคุณ'} fields={[{ key: 'username', label: en ? 'Username' : 'ชื่อผู้ใช้ (username)', required: true, placeholder: en ? 'e.g. somchai' : 'เช่น somchai' }]} submitLabel={en ? 'Forward' : 'ส่งต่อ'} onSubmit={(v) => void act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: v.username }))} onClose={() => setForwarding(false)} />}
       <div className="task-actions" role="group" aria-label={en ? 'Work item actions' : 'การจัดการงาน'}>
         <span className="task-actions-title muted small">{en ? 'Actions' : 'จัดการงาน'}</span>
         {!item.claimedBy && <button className="primary" onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/claim`))}>{en ? 'Accept work item' : 'รับงาน'}</button>}
         {item.claimedBy && <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/release`))}>{en ? 'Return to queue' : 'คืนงานเข้าคิว'}</button>}
-        {mine && <button onClick={() => { const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)'); if (u) act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: u })); }}>{en ? 'Delegate' : 'ส่งต่อ'}</button>}
+        {mine && <button onClick={() => setForwarding(true)}>{en ? 'Forward' : 'ส่งต่อ'}</button>}
       </div>
       <div className="row">
         <button className="danger" disabled={item.deleteBlock !== null} title={item.deleteBlock ? blockText[item.deleteBlock] : undefined} onClick={() => setDeleting(!deleting)}>
