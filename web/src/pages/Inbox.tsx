@@ -102,6 +102,7 @@ function OutOfOfficeDialog({ en, current, onClose, onChanged }: { en: boolean; c
 export function Inbox() {
   const [view, setView] = useState<'mine' | 'team'>('team');
   const [items, setItems] = useState<Item[]>([]);
+  const [owner, setOwner] = useState<'all' | 'mine' | 'free' | 'others'>('all');
   const [me, setMe] = useState('');
   const [open, setOpen] = useState<Item | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -128,7 +129,10 @@ export function Inbox() {
     try { setMsg(null); await fn(); await load(); } catch (e) { setMsg((e as Error).message); }
   };
   const togglePick = (id: string) => setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const allPicked = items.length > 0 && items.every((i) => picked.has(i.taskId));
+  const ownerOf = (i: Item) => (i.claimedBy === me ? 'mine' : i.claimedBy ? 'others' : 'free');
+  const shown = owner === 'all' ? items : items.filter((i) => ownerOf(i) === owner);
+  const count = (o: 'mine' | 'free' | 'others') => items.filter((i) => ownerOf(i) === o).length;
+  const allPicked = shown.length > 0 && shown.every((i) => picked.has(i.taskId));
   const bulk = async (action: 'claim' | 'release' | 'delegate' | 'reroute', extra: Record<string, string> = {}) => {
     try {
       setMsg(null); setBulkMsg(null);
@@ -234,9 +238,16 @@ export function Inbox() {
           )}
         </div>
         {oooOpen && <OutOfOfficeDialog en={en} current={ooo.mine} onClose={() => setOooOpen(false)} onChanged={() => { loadOoo(); load(); }} />}
+        {view === 'team' && items.length > 0 && (
+          <div className="owner-filter" role="group" aria-label={en ? 'Filter by owner' : 'กรองตามผู้รับงาน'}>
+            {([['all', en ? 'All team work' : 'งานทีมทั้งหมด', items.length], ['mine', en ? 'Mine' : 'งานของฉัน', count('mine')], ['free', en ? 'Not accepted' : 'ยังไม่มีผู้รับ', count('free')], ['others', en ? 'Taken by others' : 'คนอื่นรับแล้ว', count('others')]] as const).map(([k, label, n]) => (
+              <button key={k} type="button" className={owner === k ? 'active' : ''} aria-pressed={owner === k} onClick={() => setOwner(k)}>{label} <span className="muted">({n})</span></button>
+            ))}
+          </div>
+        )}
         {items.length > 0 && (
           <div className="bulk-bar" role="toolbar" aria-label={en ? 'Bulk actions' : 'จัดการหลายรายการ'}>
-            <label className="bulk-all"><input type="checkbox" checked={allPicked} onChange={() => setPicked(allPicked ? new Set() : new Set(items.map((i) => i.taskId)))} /> {en ? 'Select all' : 'เลือกทั้งหมด'}</label>
+            <label className="bulk-all"><input type="checkbox" checked={allPicked} onChange={() => setPicked(allPicked ? new Set() : new Set(shown.map((i) => i.taskId)))} /> {en ? 'Select all' : 'เลือกทั้งหมด'}</label>
             <span className="muted small">{picked.size > 0 ? (en ? `${picked.size} selected` : `เลือกแล้ว ${picked.size}`) : (en ? 'Tick items to act on several at once' : 'ติ๊กเลือกหลายรายการเพื่อจัดการพร้อมกัน')}</span>
             {picked.size > 0 && (
               <span className="bulk-actions">
@@ -250,9 +261,9 @@ export function Inbox() {
         )}
         {bulkMsg && <p className="muted small pad" role="status">{bulkMsg}</p>}
         {msg && <p className="error">{msg}</p>}
-        {items.length === 0 && <div className="empty-state small"><InboxIcon aria-hidden="true" /><p>{en ? 'No work items' : 'ไม่มีงาน'}</p></div>}
+        {shown.length === 0 && <div className="empty-state small"><InboxIcon aria-hidden="true" /><p>{en ? 'No work items' : 'ไม่มีงาน'}</p></div>}
         <ul>
-          {items.map((t) => (
+          {shown.map((t) => (
             <li key={t.taskId} className={`${open?.taskId === t.taskId ? 'sel' : ''} ${t.slaState === 'breached' ? 'late' : ''}`} onClick={() => setOpen(t)}>
               <input type="checkbox" className="pick" aria-label={en ? 'Select' : 'เลือก'} checked={picked.has(t.taskId)} onClick={(e) => e.stopPropagation()} onChange={() => togglePick(t.taskId)} />
               <strong>{t.label ?? t.nodeId}</strong> <span className="muted">· {t.team}</span>
@@ -365,10 +376,11 @@ function TaskDetail({ item, me, onDone, act }: { item: Item; me: string; onDone:
         {!mine && item.claimedBy && <>{en ? `Accepted by ${item.claimedByName ?? '—'} on ${fmt(item.claimedAt, en)}` : `${item.claimedByName ?? '—'} รับงานแล้วเมื่อ ${fmt(item.claimedAt, en)}`}</>}
         {!item.claimedBy && <>{en ? 'Waiting in the team queue. Accept it to start working and let the team know it is taken.' : 'งานรออยู่ในคิวของทีม กด "รับงาน" เพื่อตอบรับว่าได้รับงานแล้วและเริ่มดำเนินการ'}</>}
       </div>
-      <div className="row">
-        <button className={item.claimedBy ? '' : 'primary'} onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/claim`))}>{en ? 'Accept work item' : 'รับงาน'}</button>
-        <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/release`))}>{en ? 'Return to queue' : 'คืนงานเข้าคิว'}</button>
-        <button onClick={() => { const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)'); if (u) act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: u })); }}>{en ? 'Delegate' : 'ส่งต่อ'}</button>
+      <div className="task-actions" role="group" aria-label={en ? 'Work item actions' : 'การจัดการงาน'}>
+        <span className="task-actions-title muted small">{en ? 'Actions' : 'จัดการงาน'}</span>
+        {!item.claimedBy && <button className="primary" onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/claim`))}>{en ? 'Accept work item' : 'รับงาน'}</button>}
+        {item.claimedBy && <button onClick={() => act(() => api('POST', `/api/tasks/${item.taskId}/release`))}>{en ? 'Return to queue' : 'คืนงานเข้าคิว'}</button>}
+        {mine && <button onClick={() => { const u = window.prompt(en ? 'Delegate to (username in the same team)' : 'ส่งต่อให้ (username ในทีมเดียวกัน)'); if (u) act(() => api('POST', `/api/tasks/${item.taskId}/delegate`, { username: u })); }}>{en ? 'Delegate' : 'ส่งต่อ'}</button>}
       </div>
       <div className="row">
         <button className="danger" disabled={item.deleteBlock !== null} title={item.deleteBlock ? blockText[item.deleteBlock] : undefined} onClick={() => setDeleting(!deleting)}>
