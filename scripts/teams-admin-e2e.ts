@@ -46,6 +46,8 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 2, locale: 'th-TH' });
   const page = await ctx.newPage();
   page.on('dialog', (d: any) => d.accept());
+  // Confirmations are an in-page dialog now (not the browser's confirm box): accept whenever one shows up.
+  await page.addLocatorHandler(page.locator('.dialog'), async () => { await page.locator('.dialog button.primary').click(); });
   await page.goto(WEB);
   await page.getByRole('button', { name: 'เข้าสู่ระบบ' }).click();
   await page.fill('#username', 'admin.dev');
