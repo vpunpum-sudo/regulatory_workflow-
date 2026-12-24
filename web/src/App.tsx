@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Skeleton } from './skeleton';
 import type { User } from 'oidc-client-ts';
 import { api, ApiError } from './api';
 import { currentUser, LANDING, supabaseMode, userManager } from './auth';
@@ -68,7 +69,7 @@ export function App() {
   };
   useEffect(() => { if (user) loadMe(); }, [user]);
 
-  if (user === undefined) return <p className="pad">{locale === 'en' ? 'Loading…' : 'กำลังโหลด…'}</p>;
+  if (user === undefined) return <Skeleton label={locale === 'en' ? 'Loading…' : 'กำลังโหลด…'} />;
   if (user && denied) return <Login locale={locale} onLocale={setLocale} mode="denied" onSignOut={() => userManager.signoutRedirect()} />;
   if (!user && supabaseMode) return <Login locale={locale} onLocale={setLocale} mode="password" onSignedIn={() => window.location.reload()} />;
   if (!user) return <Login locale={locale} onLocale={setLocale} mode="sso" onSso={() => userManager.signinRedirect()} error={error} />;
@@ -113,7 +114,7 @@ export function App() {
           <button onClick={loadMe}>{locale === 'en' ? 'Try again' : 'ลองอีกครั้ง'}</button>
         </p>
       )}
-      <main>
+      <main key={page}>
         {page === 'overview' && <Overview locale={locale} name={me?.username ?? ''} canReview={!!can('change_approver')} canOps={!!can('process_owner')} />}
         {page === 'inbox' && <Inbox />}
         {page === 'builder' && <Builder versionId={hash.split('/')[2]} />}

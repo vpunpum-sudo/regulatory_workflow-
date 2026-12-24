@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toast } from '../toast';
 import { useLive } from '../live';
 import { api } from '../api';
 import { useT } from '../locale';
@@ -26,7 +27,6 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
   const [unit, setUnit] = useState({ key: '', name: '' });
   const [editing, setEditing] = useState<{ key: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
 
   const load = async () => {
     try {
@@ -39,7 +39,7 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
   useEffect(() => void load(), [refresh]);
   useLive(load, true, ['teams']);
   const run = async (what: string, fn: () => Promise<unknown>) => {
-    try { await fn(); setSaved(what); setError(null); await load(); onChanged?.(); } catch (e) { setError((e as Error).message); setSaved(null); }
+    try { await fn(); toast(what); setError(null); await load(); onChanged?.(); } catch (e) { setError((e as Error).message);  }
   };
 
   return (
@@ -50,7 +50,6 @@ export function TeamsAdmin({ onChanged, refresh = 0 }: { onChanged?: () => void;
           'Teams decide who receives the work at each workflow step. A team key cannot change after it is created. A team that has members or is used by a workflow cannot be deleted; deactivate it instead (existing members and open work continue, but the team cannot be chosen for new work).')}
       </p>
       {error && <p className="error" role="alert">{error}</p>}
-      {saved && <p className="ok" role="status">{saved}</p>}
 
       <details className="card" open={units.length === 0}>
         <summary>{units.length === 0 ? t('เริ่มจากเพิ่มหน่วยงานก่อน (Add an org unit first)', 'Add an org unit first') : `${t('หน่วยงาน (Org units)', 'Org units')}: ${units.map((u) => u.name).join(', ')}`}</summary>

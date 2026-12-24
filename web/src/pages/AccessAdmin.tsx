@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toast } from '../toast';
 import { useLive } from '../live';
 import { api } from '../api';
 import { TeamsAdmin, type AdminTeam } from './TeamsAdmin';
@@ -29,7 +30,6 @@ export function AccessAdmin() {
   const [email, setEmail] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
   const [changes, setChanges] = useState(0);
   const [selfApproval, setSelfApproval] = useState<boolean | null>(null);
 
@@ -44,7 +44,7 @@ export function AccessAdmin() {
   useEffect(() => void load(), []);
   useLive(load, true, ['access', 'teams']);
   const run = async (what: string, fn: () => Promise<unknown>) => {
-    try { await fn(); setSaved(what); setError(null); await load(); setChanges((n) => n + 1); } catch (e) { setError((e as Error).message); setSaved(null); }
+    try { await fn(); toast(what); setError(null); await load(); setChanges((n) => n + 1); } catch (e) { setError((e as Error).message);  }
   };
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
@@ -53,7 +53,6 @@ export function AccessAdmin() {
       <h2>{t('สิทธิ์ผู้ใช้', 'User access')}</h2>
       <p className="muted small">{t('เฉพาะอีเมลในรายชื่อนี้ (และผู้ดูแลระบบเริ่มต้น) เท่านั้นที่เข้าระบบได้ แม้จะมีบัญชีกลางแล้วก็ตาม การเปลี่ยนแปลงมีผลทันทีและถูกบันทึกใน Audit Log', 'Only the emails on this list (and the initial administrator) can sign in, even with a central account. Changes apply at once and are written to the audit log.')}</p>
       {error && <p className="error" role="alert">{error}</p>}
-      {saved && <p className="ok" role="status">{saved}</p>}
       <div className="card">
         <label className="chip-check">
           <input type="checkbox" checked={selfApproval ?? false} disabled={selfApproval === null}

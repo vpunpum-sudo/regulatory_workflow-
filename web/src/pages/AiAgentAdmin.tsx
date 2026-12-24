@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Skeleton } from '../skeleton';
+import { toast } from '../toast';
 import { api } from '../api';
 import { dateLocale, useLocale, useT } from '../locale';
 import '../aiadmin.css';
@@ -29,7 +31,6 @@ export function AiAgentAdmin() {
   const [form, setForm] = useState({ provider: 'off' as Provider, model: '', monthly: '', perUser: '' });
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
   const [test, setTest] = useState<Test | null>(null);
   const [busy, setBusy] = useState(false);
   const [newKey, setNewKey] = useState('');
@@ -41,11 +42,11 @@ export function AiAgentAdmin() {
   useEffect(() => void load(), []);
   const run = async (what: string, fn: () => Promise<View | Test | unknown>) => {
     setBusy(true);
-    try { const r = await fn(); setSaved(what); setError(null); if (r && typeof r === 'object' && 'config' in r) { setView(r as View); fill(r as View); setConfirm(false); } } catch (e) { setError((e as Error).message); setSaved(null); }
+    try { const r = await fn(); toast(what); setError(null); if (r && typeof r === 'object' && 'config' in r) { setView(r as View); fill(r as View); setConfirm(false); } } catch (e) { setError((e as Error).message);  }
     setBusy(false);
   };
 
-  if (!view) return error ? <p className="error pad" role="alert">{error}</p> : <p className="pad">{t('กำลังโหลด…', 'Loading…')}</p>;
+  if (!view) return error ? <p className="error pad" role="alert">{error}</p> : <Skeleton label={t('กำลังโหลด…', 'Loading…')} />;
 
   const going = form.provider === 'anthropic' && view.config.provider !== 'anthropic';
   const noKey = form.provider === 'anthropic' && !view.apiKeyConfigured;
@@ -68,7 +69,6 @@ export function AiAgentAdmin() {
           'The AI only drafts workflow changes; it never saves or publishes on its own, and a person must apply them and pass the normal approval. Changes here take effect at once, with no restart, and every change is written to the audit log.')}
       </p>
       {error && <p className="error" role="alert">{error}</p>}
-      {saved && <p className="ok" role="status">{saved}</p>}
 
       <div className="grid">
         <div className="card">

@@ -231,3 +231,38 @@ tr.sel, tr.sel:hover { background: var(--accent-soft); }
 
 /* Screen Designer: every column scrolls on its own to the very last item, with room under it (also under a phone's browser bar). */
 .designer .palette, .designer .preview, .designer .inspector { padding-bottom: 56px; overscroll-behavior: contain; }
+
+/* ---- Polish: toasts, skeletons, smoother motion ---- */
+html { scroll-behavior: smooth; }
+.toasts { position: fixed; z-index: 60; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; max-width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 11px 12px 11px 14px; background: var(--primary); color: var(--primary-ink); border-radius: var(--r); box-shadow: 0 8px 28px rgba(0, 0, 0, .22); font-size: 14px; animation: toast-in .24s var(--ease) both; }
+.toast > svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
+:root[data-theme='dark'] .toast > svg { color: var(--ok); }
+.toast.error { background: var(--bad); color: #fff; }
+.toast.error > svg { color: #fff; }
+.toast span { flex: 1; overflow-wrap: anywhere; }
+.toast .toast-x { min-height: 0; padding: 4px; border: 0; background: transparent; color: inherit; opacity: .7; border-radius: 50%; display: grid; place-items: center; }
+.toast .toast-x:hover:not(:disabled) { background: rgba(255, 255, 255, .16); opacity: 1; }
+.toast .toast-x svg { width: 14px; height: 14px; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (max-width: 700px) { .toasts { left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); max-width: none; } }
+
+.skeleton-wrap { display: flex; flex-direction: column; gap: 14px; }
+.skeleton { border-radius: var(--r-sm); background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
+.sk-title { height: 26px; width: 38%; }
+.sk-row { height: 54px; border-radius: var(--r); }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+/* Cards that link somewhere lift slightly; buttons that wait for the server show it */
+button:disabled { cursor: not-allowed; }
+button[aria-busy='true'] { cursor: progress; opacity: .75; }
+.card { transition: box-shadow .2s var(--ease), border-color .2s var(--ease); }
+details > summary { cursor: pointer; transition: color .15s var(--ease); }
+details[open] > :not(summary) { animation: rise .22s var(--ease) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .spin { animation-duration: 2s !important; animation-iteration-count: infinite !important; }
+  .skeleton { animation: none; }
+}
