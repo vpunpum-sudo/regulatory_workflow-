@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Inbox as InboxIcon } from 'lucide-react';
 import { useLive } from '../live';
 import { api, ApiError, download, upload } from '../api';
@@ -27,13 +28,15 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [onClose]);
-  return (
+  // Portal to <body>: the page's transition wrapper makes its own stacking context, which put the mobile bottom nav over the dialog.
+  return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
       <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head"><strong>{title}</strong><button type="button" className="modal-x" aria-label="×" onClick={onClose}>×</button></div>
         <div className="modal-body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
